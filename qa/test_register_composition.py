@@ -75,6 +75,27 @@ class RegisterTests(unittest.TestCase):
         s.history("undo")
         self.assertEqual(s.document["relations"],[])
 
+    def test_plain_paste_assigns_new_ids_without_requiring_existing_id(self):
+        doc=self.doc()
+        result=transaction(doc,{"op":"splice","index":0,"delete_count":0,
+                                "objects":[{"type":"word","signs":["𓅓"],"color":"#192433","bold":False,"lexicon_ref":None}]})
+        self.assertTrue(result["items"][0]["id"])
+        self.assertTrue(result["items"][0]["symbol_ids"][0])
+
+    def test_create_and_append_register_word_with_undo(self):
+        doc=self.doc()
+        session=DocumentSession()
+        session.open(doc)
+        session.edit({"op":"insert_register","height_mm":100,"width_mm":30})
+        obj=session.document["items"][0]
+        session.edit({"op":"append_register_word","id":obj["id"],"signs":["𓅓","𓏏"]})
+        stored=deepcopy(session.document["items"][0])
+        self.assertEqual(len(stored["items"]),1)
+        session.history("undo")
+        self.assertEqual(session.document["items"][0]["items"],[])
+        session.history("redo")
+        self.assertEqual(session.document["items"][0],stored)
+
     def test_print_protects_linked_text_and_art(self):
         layout={"surface":"papyrus","direction":"rtl","relations":[{"source_id":"text","target_id":"art"}],
           "pages":[{"index":0,"width":700,"height":300,"dividers":[],"columns":[

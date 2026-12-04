@@ -412,6 +412,7 @@ function paintPageContent(slot,p,shell,scope=null){
       node.classList.add('selected','in-range');
     node.setAttribute('role','button');node.tabIndex=0;node.setAttribute('aria-label','Register');
     node.addEventListener('click',e=>{e.stopPropagation();selectWord(item.id,e.shiftKey);});
+    node.addEventListener('dblclick',e=>{e.stopPropagation();selectWord(item.id);openNestedKeyboard();});
     node.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();selectWord(item.id);}});
     const content=document.createElement('div');content.className='register-content';
     paintPageContent(null,item.register,content,new Map((owner?.items||[]).map(child=>[child.id,child])));
@@ -598,7 +599,7 @@ function closePanels(){if(activePanel)switchPanel(null);}
 function keepWritingTargetVisible(){
  if(activePanel!=='keyboard'||editorScreen.hidden)return;
  const canvas=$('canvas-area'),panel=$('keyboard-panel');
- const target=canvas.querySelector('.word.selected')||canvas.querySelector('.insertion-caret')||[...canvas.querySelectorAll('.word')].at(-1);
+ const target=canvas.querySelector('.register-object.selected')||canvas.querySelector('.word.selected')||canvas.querySelector('.insertion-caret')||[...canvas.querySelectorAll('.word')].at(-1);
  if(!target)return;
  const box=target.getBoundingClientRect(),area=canvas.getBoundingClientRect();
  const limit=Math.min(area.bottom,panel.getBoundingClientRect().top)-14;
@@ -1533,13 +1534,26 @@ async function prepareImportedImage(file){
 // Table data is a nested word list. All edits are sent as one Python
 // transaction and the page only mirrors the resulting geometry.
 $('insert-cartouche').onclick=()=>beginInsertSheet('cartouche');
+function registerOptions(){
+ return {height_mm:Number($('register-height').value),width_mm:Number($('register-width').value),
+  direction:$('register-direction').value,border:$('register-border').checked};
+}
+$('register-create').onclick=async()=>{
+ if(!doc)return;
+ const index=caretIndex;
+ if(await apply({op:'insert_register',index,...registerOptions()})){
+  selectWord(doc.items[index].id);closePanels();
+ }
+};
+$('register-write').onclick=()=>{
+ if(selectedRegister())openNestedKeyboard();
+ else status('Select a register to write inside it',true);
+};
 $('register-wrap').onclick=async()=>{
  if(!doc)return;
  const range=selectedRange();
  if(!range){status('Select the text or objects to place in a register',true);return;}
- const height=Number($('register-height').value);
- const border=$('register-border').checked;
- if(await apply({op:'wrap_register',index:range.start,count:range.end-range.start,height_mm:height,border,width_mm:Number($('register-width').value),direction:$('register-direction').value})){
+ if(await apply({op:'wrap_register',index:range.start,count:range.end-range.start,...registerOptions()})){
   selectWord(doc.items[range.start].id);closePanels();
  }
 };
@@ -1557,6 +1571,8 @@ $('register-unwrap').onclick=async()=>{
  const index=logicalIndexById.get(item.id);
  if(await apply({op:'splice',index,delete_count:1,objects:item.items,fresh_ids:false}))closePanels();
 };
+function selectedRegister(){const selected=selectedItems();
+ return selected.length===1&&selected[0]?.type==='register'?selected[0]:null;}
 function selectedCartoucheObject(){const selected=selectedItems();
  return selected.length===1&&selected[0]?.type==='cartouche'?selected[0]:null;}
 $('insert-table').onclick=()=>beginInsertSheet('table');
@@ -2625,7 +2641,7 @@ function nearestWordToScreenPoint(x,y){
 }
 async function copySelection(event=null){
  const items=selectedItems();if(!items.length)return false;
- const plain=items.filter(item=>item.type==='word').map(item=>item.signs.join('')).join(' ');
+ const plain=items.map(item=>item.type==='word'?item.signs.join(''):item.type==='register'?textForSharing(item.items):'').filter(Boolean).join(' ');
  const rich=JSON.stringify({format:'mdwnfr-fragment-v1',objects:items});
  internalClipboard={text:plain,objects:items,systemWritten:false};
  if(event?.clipboardData){
@@ -2829,7 +2845,7 @@ function updateObjectQuickActions(){
  $('word-quick-actions').hidden=!words.length;
  if(selected){
   const label={clipart:'illustration',image:'image',table:'table',
-   cartouche:'cartouche'}[selected.type]||'object';
+   cartouche:'cartouche',register:'register'}[selected.type]||'object';
   $('object-action-edit').setAttribute('aria-label','Edit selected '+label);
  }
  if(words.length){
@@ -2844,7 +2860,11 @@ function updateObjectQuickActions(){
 }
 $('object-action-edit').onclick=()=>{
  const selected=selectedEmbeddedObject();
- if(selected&&!insertDraft)void beginInsertSheet(selected.type,selected.id);
+ if(selected?.type==='register'){
+  if(activePanel!=='format')switchPanel('format');
+  $('register-height').closest('details').open=true;
+  $('register-height').scrollIntoView({block:'nearest'});
+ }else if(selected&&!insertDraft)void beginInsertSheet(selected.type,selected.id);
 };
 $('object-action-copy').onclick=async()=>{
  if(selectedEmbeddedObject()&&!insertDraft)await copySelection();
@@ -2927,6 +2947,7 @@ function renderComposer(){
  const table=selectedTable();
  $('composer-title').textContent=table&&selectedTableCell?.tableId===table.id
   ? `Compose table cell ${String.fromCharCode(65+selectedTableCell.column)}${selectedTableCell.row+1}`
+  : selectedRegister()?'Compose register word'
   : selectedCartoucheObject()?'Compose cartouche word'
   : editingId?'Edit selected word':'Compose a word';
  const area=$('composer');area.replaceChildren();
@@ -3042,6 +3063,11 @@ async function commit(candidate){
  if(commitPending||!doc||!candidate?.signs?.length)return;
  commitPending=true;
  try{
+ const register=selectedRegister();
+ if(register){
+  if(!await apply({op:'append_register_word',id:register.id,signs:candidate.signs,lexicon_ref:candidate.lexicon_ref||null}))return;
+  await rememberChoice(candidate);buffer=[];editingId=null;renderComposer();return;
+ }
  const cart=selectedCartoucheObject();
  if(cart){
   const success=await apply({op:'set_cartouche_words',id:cart.id,

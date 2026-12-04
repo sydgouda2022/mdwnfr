@@ -22,3 +22,11 @@ Next: verify regression tests, separate print media from the logical document, i
 - A4/A3/A2 and orientation are print-only options. The print planner projects the complete canonical layout onto physical sheets, protects the horizontal extent of columns and existing art, and uses a uniform scale for all sheets. It does not reflow or alter the document.
 - Browser printing renders a separate complete projection rather than the editor's virtualized viewport.
 - This does not yet protect semantic linked-text groups (not yet implemented), support a continuous-roll printer, or provide complete historically researched profiles. The numeric profile is provisional, and old format support is temporary. Actual printer/browser page settings can override CSS media requests.
+
+## Phase 3 — recursive registers and relationship records
+
+Registers are editable nested logical streams with their own height, expandable minimum width, direction, style snapshot and optional visible border. The local document is projected using the existing Python compositor. Register creation, wrapping an existing selection, append-word, geometry edits and unwrapping are available through the current session and history; deep structural editing and direct nested-object gestures remain future work. A register is presently a protected solid rectangle in the parent flow. That restriction is **not** the final annotated-image rule: future linked ink composition must allow ordinary text in actual free regions of an illustration.
+
+The root and each register can store validated scope-local relationship records with stable source/target IDs and normalized relative anchors. Copying a complete register remaps internal endpoints. Cross-scope links and multiple geometric owners are rejected; deletion of an endpoint requires unlinking first. The print projection protects linked top-level endpoints and complete registers. Relationship anchors are not yet applied to object placement; no automatic containment, speech placement or linked-text priority is claimed. The relationship editing interface remains to be added. A maximum nesting depth of 12 protects recursive processing; local margins use one grid unit capped at 80 mm to fit the existing margin validator.
+
+Existing table/cartouche types remain supported during transition. The architecture is not yet the final three-type schema.

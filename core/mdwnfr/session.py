@@ -82,7 +82,7 @@ class DocumentSession:
                   'set_table_cell','table_insert_row','table_delete_row',
                   'table_insert_column','table_delete_column','set_table_width','replace_table',
                   'set_cartouche_orientation','set_cartouche_words','replace_cartouche',
-                  'set_nested_position','replace_register'):
+                  'set_nested_position','replace_register','append_register_word'):
             index = next(i for i,item in enumerate(after['items']) if item['id']==action['id'])
             return {'kind':'update','updates':[{'index':index,'object':after['items'][index]}]}
         if op in ('relocate_clipart','relocate_image','relocate_nested'):
@@ -97,11 +97,11 @@ class DocumentSession:
         if op == 'wrap_register':
             index=action['index']
             return {'kind':'splice','index':index,'delete_count':action['count'],'objects':[after['items'][index]]}
-        if op in ('splice','insert_word','insert_existing','insert_clipart','insert_image','insert_table','insert_cartouche','delete'):
+        if op in ('splice','insert_word','insert_existing','insert_clipart','insert_image','insert_table','insert_cartouche','insert_register','delete'):
             if op == 'splice':
                 index,count = action['index'],action['delete_count']
                 added = len(action.get('objects',[]))
-            elif op in ('insert_word','insert_existing','insert_clipart','insert_image','insert_table','insert_cartouche'):
+            elif op in ('insert_word','insert_existing','insert_clipart','insert_image','insert_table','insert_cartouche','insert_register'):
                 index,count,added = action.get('index',len(before['items'])),0,1
             else:
                 index=next(i for i,item in enumerate(before['items']) if item['id']==action['id'])

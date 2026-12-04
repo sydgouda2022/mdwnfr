@@ -39,11 +39,11 @@ def recorded_transaction(document: dict, action: dict) -> dict:
                 'objects':before[index:index+count],'fresh_ids':False}
         redo = {'op':'splice','index':index,'delete_count':count,
                 'objects':[after[index]],'fresh_ids':False}
-    elif op == 'replace_register':
+    elif op in ('replace_register','append_register_word'):
         old = next(item for item in before if item['id']==action['id'])
         updated = next(item for item in after if item['id']==action['id'])
-        undo = {'op':op,'id':old['id'],'object':deepcopy(old)}
-        redo = {'op':op,'id':updated['id'],'object':deepcopy(updated)}
+        undo = {'op':'replace_register','id':old['id'],'object':deepcopy(old)}
+        redo = {'op':'replace_register','id':updated['id'],'object':deepcopy(updated)}
     elif op == 'set_styles':
         ids = {change['id'] for change in action['styles']}
         original = {item['id']:item for item in before if item['id'] in ids}
@@ -52,7 +52,7 @@ def recorded_transaction(document: dict, action: dict) -> dict:
                                           'bold':original[ident]['bold']} for ident in sorted(ids)]}
         redo = {'op':'set_styles','styles':[{'id':ident,'color':final[ident]['color'],
                                           'bold':final[ident]['bold']} for ident in sorted(ids)]}
-    elif op in ('insert_word', 'insert_existing', 'insert_clipart', 'insert_image','insert_table','insert_cartouche'):
+    elif op in ('insert_word', 'insert_existing', 'insert_clipart', 'insert_image','insert_table','insert_cartouche','insert_register'):
         index = action.get('index', len(before))
         obj = deepcopy(after[index])
         undo = {'op':'delete', 'id':obj['id']}

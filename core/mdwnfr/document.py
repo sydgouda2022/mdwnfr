@@ -453,9 +453,9 @@ def _copy_object_with_new_ids(obj: dict) -> dict:
             for child in value: replace_ids(child)
         elif isinstance(value, dict):
             if value.get("type") in SUPPORTED or value.get('mode') in ('text','formula'):
-                old_id = value["id"]
+                old_id = value.get("id")
                 value["id"] = fresh_id()
-                id_map[old_id] = value["id"]
+                if isinstance(old_id,str): id_map[old_id] = value["id"]
             if value.get('type')=='word':
                 value['symbol_ids']=[fresh_id() for _ in value['signs']]
             for child in value.values(): replace_ids(child)
@@ -500,6 +500,21 @@ def transaction(document: dict, action: dict) -> dict:
         prepared = [_copy_object_with_new_ids(obj) if action.get("fresh_ids", True)
                     else deepcopy(obj) for obj in replacements]
         items[index:index + delete_count] = prepared
+    elif op == "insert_register":
+        index=action.get("index",len(items))
+        if type(index) is not int or not 0<=index<=len(items):
+            raise DocumentError("Invalid register insertion index")
+        items.insert(index,register(action.get("height_mm",100),action.get("width_mm",0),
+                      action.get("direction",document["direction"]),[],
+                      action.get("style_profile",document.get("style_profile")),
+                      action.get("font_size_pt",document["font_size_pt"]),action.get("border",False)))
+    elif op == "append_register_word":
+        idx=_locate(items,action.get("id",""))
+        if idx<0 or items[idx]["type"]!="register":
+            raise DocumentError("Selected register not found")
+        obj=deepcopy(items[idx])
+        obj["items"].append(word(action["signs"],lexicon_ref=action.get("lexicon_ref")))
+        items[idx]=obj
     elif op == "wrap_register":
         index, count = action.get("index"), action.get("count")
         if (type(index) is not int or type(count) is not int or count < 1
