@@ -72,8 +72,8 @@ const testSource=source.replace('const MAX_SNAPSHOT_BYTES=40*1024*1024;',
   'const MAX_SNAPSHOT_BYTES=4096;');
 assert.notEqual(testSource,source,'Expected production history budget');
 vm.runInContext(testSource.replaceAll('export async function ','async function ').replaceAll('export function ','function ')+
- 'globalThis.storage={save,load,list,remove,listSnapshots,restoreSnapshot,updateProfile,loadProfile};',context);
-const {save,load,list,remove,listSnapshots,restoreSnapshot,updateProfile,loadProfile}=context.storage;
+ 'globalThis.storage={save,load,list,remove,listSnapshots,restoreSnapshot,updateProfile,loadProfile,markOpened,setPinned,listTrash,moveToTrash,restoreSelected,emptyTrash,nextUntitled};',context);
+const {save,load,list,remove,listSnapshots,restoreSnapshot,updateProfile,loadProfile,markOpened,setPinned,listTrash,moveToTrash,restoreSelected,emptyTrash,nextUntitled}=context.storage;
 const doc=(rev)=>({id:'d1',name:'Papyrus',revision:rev,items:[{type:'word',id:'w1',signs:['𓅓']},...Array.from({length:rev},(_,i)=>({type:'word',id:`w${i+2}`,signs:['𓏏']}))],surface:'A4',direction:'rtl',created_at:'2026-01-01',updated_at:new DateFake(now).toISOString()});
 await save(doc(0));
 assert.equal((await listSnapshots('d1')).length,1,'first document gets a baseline snapshot');
@@ -117,10 +117,10 @@ await assert.rejects(restoreSnapshot('d1',checkpoint.key,4));
 assert.equal((await load('d1')).revision,6);
 
 // Repeated edits across many hours must thin the history and remain bounded.
-await save({...doc(0),id:'d2'});
+await save({...doc(0),id:'d2',name:'Papyrus 2'});
 for(let i=1;i<=100;i++){
  now+=60*60*1000;
- await save({...doc(i),id:'d2'});
+ await save({...doc(i),id:'d2',name:'Papyrus 2'});
 }
 const thinned=await listSnapshots('d2');
 assert(thinned.length<=48,'bounded checkpoint count');
@@ -128,8 +128,8 @@ assert(thinned.length<100,'aging checkpoints are thinned');
 
 // An illustrated document may exceed the automatic-history budget.
 // Restoring older content must first persist a full rollback copy.
-await save({...doc(0),id:'d3'});
-await save({...doc(1),id:'d3',embedded_image:'z'.repeat(8192)},0);
+await save({...doc(0),id:'d3',name:'Papyrus 3'});
+await save({...doc(1),id:'d3',name:'Papyrus 3',embedded_image:'z'.repeat(8192)},0);
 const original=(await listSnapshots('d3'))[0];
 assert(original,'A small earlier version can be restored');
 let restoredLarge=await restoreSnapshot('d3',original.key,1);
@@ -138,7 +138,7 @@ const largeCheckpoint=(await listSnapshots('d3')).find(x=>x.reason==='before-res
 assert(largeCheckpoint&&largeCheckpoint.bytes>4096,
  'A large pre-restore checkpoint must bypass the automatic snapshot budget');
 now+=6*60*1000;
-await save({...doc(3),id:'d3'},2);
+await save({...doc(3),id:'d3',name:'Papyrus 3'},2);
 const stillThere=(await listSnapshots('d3')).find(x=>x.key===largeCheckpoint.key);
 assert(stillThere,'Routine autosaves must not prune the latest restore checkpoint');
 restoredLarge=await restoreSnapshot('d3',largeCheckpoint.key,3);
@@ -166,18 +166,33 @@ assert.equal(profile.personal_entries.length,0);
 assert.equal(profile.document_choices['d1'],undefined);
 // Oversized automatic history is best effort: normal saves must succeed
 // even if the optional snapshot would exceed IndexedDB quota.
-await save({...doc(0),id:'d4',embedded_image:'z'.repeat(8192)});
+await save({...doc(0),id:'d4',name:'Papyrus 4',embedded_image:'z'.repeat(8192)});
 assert((await listSnapshots('d4')).some(x=>x.reason==='autosave-large'),
  'Initial oversized document must have a real automatic recovery point');
 now+=6*60*1000;
 failNextSnapshotWrite=true;
-await save({...doc(1),id:'d4',embedded_image:'y'.repeat(8192)},0);
+await save({...doc(1),id:'d4',name:'Papyrus 4',embedded_image:'y'.repeat(8192)},0);
 assert.equal((await load('d4')).revision,1,
  'Automatic recovery quota failure cannot discard a committed edit');
-await remove('d4',1);
+await assert.rejects(save({...doc(0),id:'duplicate',name:' papyrus '}),/already exists/);
+await markOpened('d1');await setPinned('d1',true);
+const opened=(await list()).find(x=>x.id==='d1').last_opened_at;
+await save(doc(7),6);
+assert.equal((await list()).find(x=>x.id==='d1').last_opened_at,opened);
+assert.equal((await list()).find(x=>x.id==='d1').pinned,true);
+await moveToTrash('d1',7);await moveToTrash('d4',1);
+await assert.rejects(save({...doc(0),id:'duplicate',name:'PAPYRUS'}),/already exists/);
+await assert.rejects(save(doc(8),7),/Trash/);
+await restoreSelected(await listTrash());
+assert.equal((await list()).find(x=>x.id==='d1').pinned,true);
+assert.equal((await list()).find(x=>x.id==='d1').last_opened_at,opened);
+await moveToTrash('d4',1);await emptyTrash(await listTrash());
+assert.equal(await load('d4'),undefined);
+assert.equal((await listTrash()).length,0);
+assert.equal(await nextUntitled(),'Untitled');
 await remove('d3',4);
 await remove('d2');
-await remove('d1',6);
+await remove('d1',7);
 assert.equal((await list()).length,0);
 assert.equal((await listSnapshots('d1')).length,0,'delete cleans recovery points');
 console.log('PASS: IndexedDB storage transactions, temporal snapshots, reversible restoration, rejected restore and deletion cleanup (simulated storage engine)');

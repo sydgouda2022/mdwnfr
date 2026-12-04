@@ -3,8 +3,7 @@
 MdwNfr is a touch-first, local hieroglyphic document editor, not a desktop
 publishing suite. The document is the canvas; Python owns its geometry.
 
-- **Documents:** compact list on iPhone, preview grid on iPad, floating +
-  for creation, and ellipsis for Rename/Delete.
+- **Documents:** first screen; list by default on phones, grid on tablets; either view is selectable and persisted locally with the sort preference. Floating + creates and opens a unique Untitled document. Tap a file to open and record Last Opened (not Last Modified). Pin/Unpin, Rename, Export and Delete are contextual actions. Pinned files always appear first alphabetically; others sort by name or descending Last Opened. Every thumbnail is white with a centered gold Y3 (𓏞), never a content preview. Names are unique across Documents and Trash, ignoring case, surrounding whitespace and NFC-equivalent Unicode; conflicting imports require a new name. Trash restores one or multiple files with their original names and pin/open metadata, or empties atomically after confirmation; no automatic purge.
 - **Editor:** one selected object/word at a time or a defined multi-word
   selection; contextual Edit/Copy/Delete actions appear only when relevant.
 - **Format:** typography, Egyptian colors, writing surface, direction, and

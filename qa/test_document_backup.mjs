@@ -30,8 +30,18 @@ for(const [label,engine] of [['chromium-phone',chromium],['webkit-ipad',webkit]]
   assert.ok(saved,'Exported editable file must exist');
 
   await page.locator('#library-import-file').setInputFiles(saved);
+  await page.locator('#dialog-ok').click();
   await page.waitForFunction(()=>document.querySelectorAll('#doc-list .document-card').length===2,null,{timeout:90000});
   assert.match(await page.locator('#doc-list').textContent(),/imported/);
+  await page.locator('#library-sort').selectOption('name');
+  await page.locator('#library-view-grid').click();
+  await page.waitForFunction(()=>document.querySelector('#doc-list')?.dataset.view==='grid');
+  await page.locator('#library-view-list').click();
+  await page.waitForFunction(()=>document.querySelector('#doc-list')?.dataset.view==='list');
+  assert.equal(await page.locator('#doc-list .document-logo').first().textContent(),'𓏞');
+  await page.locator('#doc-list .document-more').last().click();
+  await page.locator('#doc-list .document-menu:not([hidden]) button').filter({hasText:/^Pin$/}).click();
+  await page.waitForFunction(()=>document.querySelector('#doc-list .library-section-heading')?.textContent==='Pinned');
 
   await page.locator('#library-import-file').setInputFiles({
    name:'invalid.mdwnfr',mimeType:'application/json',
