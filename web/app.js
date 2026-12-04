@@ -790,6 +790,7 @@ function editableStyleWords(selection=selectedItems()){
 function updateFormatState(){
  updateHistoryState();
  updateLinkControls();
+ updateStageControls();
  const selection=selectedItems();
  const clip=selection.length===1&&['clipart','image'].includes(selection[0]?.type)?selection[0]:null;
  $('clipart-controls').hidden=!clip;
@@ -1615,6 +1616,59 @@ $('link-remove').onclick=async()=>{
  if(!item)return;
  if(await apply({op:'set_document',relations:(doc.relations||[]).filter(r=>r.source_id!==item.id)}))
   closePanels();
+};
+let lastStageSelection=null;
+function selectedStageArt(){
+ const items=selectedItems();
+ return items.length===1&&['clipart','image'].includes(items[0].type)?items[0]:null;
+}
+function loadStageFields(item){
+ const stage=item.stage||{importance:null,role:'free',medium:'free',scale:1,body_span:null,ground_y:1,
+  eye_y:null,alignment:'free',line:1,elevation_units:0,follow_owner_scale:false,reference_units:null};
+ $('stage-role').value=stage.role;$('stage-medium').value=stage.medium;
+ $('stage-importance').value=stage.importance??'';
+ $('stage-scale').value=stage.scale*100;$('stage-body').value=stage.body_span===null?'':stage.body_span*100;
+ $('stage-align').value=stage.alignment;$('stage-ground').value=stage.ground_y*100;
+ $('stage-eye').value=stage.eye_y===null?'':stage.eye_y*100;
+ $('stage-line').value=stage.line*100;$('stage-elevation').value=stage.elevation_units;
+ $('stage-follow').checked=stage.follow_owner_scale;
+ if(stage.reference_units!==null)$('stage-reference').value=stage.reference_units;
+}
+function updateStageControls(){
+ const item=selectedStageArt();
+ $('stage-properties').hidden=!item;
+ const key=item?doc.id+':'+item.id+':'+doc.revision:null;
+ if(item&&key!==lastStageSelection)loadStageFields(item);
+ lastStageSelection=key;
+ const selected=selectedItems();
+ const candidates=selected.length===1&&selected[0].type==='register'?selected[0].items:selected;
+ const figures=candidates.filter(o=>o.stage?.role==='figure'&&o.stage.body_span!==null);
+ $('stage-adjust').disabled=!figures.length;
+ $('stage-summary').textContent=figures.length?figures.length+' calibrated figure(s) in selected scope':'Select or calibrate a figure';
+}
+function stageFromFields(item){
+ const optional=(id,divisor=1)=>$(id).value.trim()===''?null:Number($(id).value)/divisor;
+ const stage={importance:optional('stage-importance'),role:$('stage-role').value,medium:$('stage-medium').value,
+  scale:Number($('stage-scale').value)/100,body_span:optional('stage-body',100),
+  ground_y:Number($('stage-ground').value)/100,eye_y:optional('stage-eye',100),alignment:$('stage-align').value,
+  line:Number($('stage-line').value)/100,elevation_units:Number($('stage-elevation').value),
+  follow_owner_scale:$('stage-follow').checked,reference_units:null};
+ if(item.stage&&item.stage.role===stage.role&&item.stage.scale===stage.scale&&item.stage.body_span===stage.body_span)
+  stage.reference_units=item.stage.reference_units;
+ return stage;
+}
+async function saveStage(adjust){
+ const item=selectedStageArt();if(!item)return;
+ const action={op:'set_stage',id:item.id,stage:stageFromFields(item)};
+ if(adjust)action.reference_units=Number($('stage-reference').value);
+ if(await apply(action))status(adjust?'Figure adjusted':'Stage properties saved');
+}
+$('stage-save').onclick=()=>saveStage(false);
+$('stage-save-adjust').onclick=()=>saveStage(true);
+$('stage-adjust').onclick=async()=>{
+ const range=selectedRange();if(!range)return;
+ if(await apply({op:'adjust_scene',index:range.start,count:range.end-range.start,reference_units:Number($('stage-reference').value)}))
+  status('Selected scene adjusted');
 };
 function selectedRegister(){const selected=selectedItems();
  return selected.length===1&&selected[0]?.type==='register'?selected[0]:null;}

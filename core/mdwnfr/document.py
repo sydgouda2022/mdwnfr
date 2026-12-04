@@ -299,6 +299,9 @@ def validate_relations(items: list[dict], relations: list) -> None:
         if not isinstance(source, str) or not isinstance(target, str) or source == target or source not in by_id or target not in by_id:
             raise DocumentError("Relationship endpoints must be distinct objects in the same scope")
         kind = relation["kind"]
+        source_stage=by_id[source].get("stage")
+        if source_stage and source_stage["alignment"]!="free":
+            raise DocumentError("Linked members use relative anchors; set independent alignment to Free first")
         if kind not in ("label", "speech", "describes", "attached", "contained"):
             raise DocumentError("Invalid relationship kind")
         if kind in ("label", "speech", "describes"):
@@ -512,6 +515,8 @@ def transaction(document: dict, action: dict) -> dict:
         validate_stage(stage)
         updated["stage"]=stage
         items[idx]=updated
+        if "reference_units" in action:
+            items[idx:idx+1]=adjust_items(result,idx,1,action["reference_units"])
     elif op == "adjust_scene":
         index,count=action.get("index"),action.get("count")
         if type(index) is not int or type(count) is not int or count<1 or index<0 or index+count>len(items):

@@ -101,3 +101,19 @@ class StageAdjustTests(unittest.TestCase):
         doc['items']=[calibrated]
         with self.assertRaises(ValueError):
             transaction(doc,{'op':'adjust_scene','index':0,'count':1,'reference_units':5})
+
+    def test_set_stage_and_adjust_in_one_transaction_and_manual_resize_undo(self):
+        doc=self.doc()
+        art=clipart('amun')
+        doc['items']=[art]
+        s=DocumentSession();s.open(doc)
+        s.edit({'op':'set_stage','id':art['id'],'stage':{**art['stage'],'role':'figure','body_span':.8},
+                'reference_units':6})
+        adjusted=deepcopy(s.document['items'][0])
+        self.assertEqual(adjusted['stage']['reference_units'],6)
+        s.edit({'op':'set_clipart','id':art['id'],'width_mm':20})
+        self.assertIsNone(s.document['items'][0]['stage']['reference_units'])
+        s.history('undo')
+        self.assertEqual(s.document['items'][0],adjusted)
+        s.history('undo')
+        self.assertEqual(s.document['items'][0],art)

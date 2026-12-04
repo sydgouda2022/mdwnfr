@@ -53,8 +53,24 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   },{artId,wordId},{timeout:90000});
   const [x,y]=await anchor();
   assert(Math.abs(x-.5)<.001);assert(Math.abs(y-.2)<.001);
+  await art.click({force:true});
+  if(!await page.locator('#format-panel').isVisible())await page.locator('#format-toggle').click();
+  await page.evaluate(()=>document.querySelector('#format-panel details.technical-controls').open=true);
+  await page.locator('#stage-role').selectOption('figure');
+  await page.locator('#stage-body').fill('80');
+  await page.locator('#stage-importance').fill('1');
+  await page.locator('#stage-scale').fill('66.6666666667');
+  await page.locator('#stage-reference').fill('6');
+  const originalWidth=await art.evaluate(node=>parseFloat(node.style.width));
+  await page.locator('#stage-save-adjust').click();
+  await page.waitForFunction(({artId,originalWidth})=>{
+   const a=document.querySelector('#pages [data-id="'+artId+'"]');
+   return a&&Math.abs(parseFloat(a.style.width)-originalWidth)>1;
+  },{artId,originalWidth},{timeout:90000});
+  const [adjustedX,adjustedY]=await anchor();
+  assert(Math.abs(adjustedX-.5)<.001);assert(Math.abs(adjustedY-.2)<.001);
   assert.deepEqual(errors,[]);
-  console.log('PASS '+name+' stable semantic link and relative geometry');
+  console.log('PASS '+name+' stable semantic link and calibrated stage adjustment');
   await context.close();
  }finally{await browser.close();}
 }

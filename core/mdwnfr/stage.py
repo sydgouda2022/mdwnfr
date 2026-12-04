@@ -117,17 +117,20 @@ def adjust_items(scope, index, count, reference_units):
     # it and its direct owner were selected. Iterate the forest in owner order.
     links={r["source_id"]:r for r in scope.get("relations") or []
            if r["source_id"] in by_id and r["target_id"] in by_id}
-    waiting=set(links)
-    while waiting:
-        ready=[ident for ident in waiting if links[ident]["target_id"] not in waiting]
-        if not ready:
-            raise DocumentError("Invalid stage relationship cycle")
-        for ident in ready:
-            waiting.remove(ident)
+    children={}
+    for ident,r in links.items():
+        children.setdefault(r["target_id"],[]).append(ident)
+    pending=[ident for ident in by_id if ident not in links]
+    cursor=0
+    while cursor<len(pending):
+        owner=pending[cursor]
+        cursor+=1
+        for ident in children.get(owner,()):
+            pending.append(ident)
             obj=by_id[ident]
             r=links[ident]
             s=obj.get("stage")
-            factor=factors.get(r["target_id"])
+            factor=factors.get(owner)
             if ident in factors or r["kind"] not in ("attached","contained") or factor is None:
                 continue
             if obj["type"] not in ART_TYPES or not s or s["role"]=="figure" or not s["follow_owner_scale"]:
@@ -137,4 +140,6 @@ def adjust_items(scope, index, count, reference_units):
                 raise DocumentError("Dependent artwork width outside supported 6–300 mm range")
             obj["width_mm"]=width
             factors[ident]=factor
+    if len(pending)!=len(by_id):
+        raise DocumentError("Invalid stage relationship cycle")
     return selected

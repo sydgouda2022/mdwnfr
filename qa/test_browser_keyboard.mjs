@@ -157,7 +157,7 @@ try{
    assert.equal(await more.getAttribute('aria-expanded'),'false');
    await more.click();
    assert.deepEqual(await page.locator('#doc-list .document-menu:not([hidden]) button').allTextContents(),['Pin','Rename','Export file','Move to Trash']);
-   await page.locator('.library-toolbar h2').click();
+   await page.locator('#library-menu-shade').click({position:{x:3,y:3}});
    assert.equal(await page.locator('#doc-list .document-menu:not([hidden])').count(),0);
    assert.equal(await page.locator('#doc-list .document-preview').count(),1);
    await page.reload({waitUntil:'domcontentloaded',timeout:30000});
