@@ -30,7 +30,7 @@ for(const [label,engine] of [['chromium-phone',chromium],['webkit-ipad',webkit]]
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await page.locator('#create-document').click();
   await page.locator('#editor-screen').waitFor({state:'visible',timeout:90000});
-  if(label.startsWith('chromium'))assert.equal(await page.locator('#zoom').inputValue(),'1');
+  assert.equal(await page.locator('#zoom').inputValue(),'fit-height');
   await page.locator('#library').click();
   await page.locator('#library-screen').waitFor({state:'visible',timeout:90000});
   await page.locator('#doc-list .document-more').first().click();

@@ -66,7 +66,9 @@ for(const engineName of engines){
      return {groups,width:r.width,left:r.left,right:r.right,top:r.top,bottom:r.bottom,bad,viewport:{width:innerWidth,height:innerHeight}};
     });
     assert.deepEqual(layout.groups,['size','colors','history','font','surface','direction','insert']);
-    assert.equal(await page.locator('#format-panel #surface').count(),1,'Writing surface belongs in Format');
+    assert.equal(await page.locator('#format-panel #surface').count(),0,'Paper size must not be an authoring option');
+    assert.equal(await page.locator('#format-panel #papyrus-height').count(),1);
+    assert.equal(await page.locator('#format-panel #grid-rows').inputValue(),'20');
     assert.equal(await page.locator('#pages-panel select,#pages-panel input').count(),0,'Pages contains only navigation');
     assert.ok(layout.width<=260,'The inspector must be slim');
     assert.ok(layout.left>=0&&layout.right<=viewport.width&&layout.top>=0&&layout.bottom<=viewport.height);

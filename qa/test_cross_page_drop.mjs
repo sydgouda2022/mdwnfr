@@ -65,6 +65,9 @@ for(const [name,engine,width,height] of [
      req.onsuccess=()=>{
       const document=req.result[0];
       document.font_size_pt=26;
+      // This is intentionally a saved fixed-paper regression fixture, not a new authoring document.
+      document.surface='A4';
+      delete document.style_profile;
       for(let i=0;i<1800;i++){
        document.items.push({
         id:'qa-word-'+i,type:'word',

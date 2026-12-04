@@ -2005,7 +2005,7 @@ function setUiFromDoc(){
  const oldFacing=$('editor-screen').dataset.writingDirection;
  $('editor-screen').dataset.writingDirection=doc.direction;
  if(oldFacing&&oldFacing!==doc.direction){drawKeys();renderComposer();}
- $('surface').value=doc.surface;$('font-size').value=doc.font_size_pt;
+ $('font-size').value=doc.font_size_pt;
  $('papyrus-height').value=doc.papyrus_height_mm;
  const papyrus=doc.surface==='papyrus';
  const margins=doc.margins_mm||{top:18,bottom:18,left:18,right:18};
@@ -2015,6 +2015,9 @@ function setUiFromDoc(){
  $('paper-margin-controls').hidden=papyrus;
  $('papyrus-margin-group').hidden=!papyrus;
  $('papyrus-group').hidden=!papyrus;
+ $('grid-rows').value=doc.style_profile?.grid_rows??20;
+ $('grid-rows').disabled=!doc.style_profile;
+ $('style-profile-name').textContent=doc.style_profile?.name??'Unprofiled document';
  const totalWords=countWords(doc.items);
  $('wordcount').textContent=totalWords+' '+(totalWords===1?'word':'words');
  $('revision').textContent='Revision '+doc.revision;
@@ -2281,7 +2284,7 @@ function resolveZoom(layout){
 function refreshZoomOptions(){
  const selector=$('zoom');
  const options=doc?.surface==='papyrus'
- ?[['fit-height','Fit Height'],['1','100%'],['1.5','150%'],['2','200%']]
+ ?[['fit-height','Fit Height']]
  :[['fit-page','Fit Page'],['fit-width','Fit Page Width'],['1','100%'],['1.5','150%'],['2','200%']];
  selector.replaceChildren();for(const [value,label] of options){const opt=document.createElement('option');opt.value=value;opt.textContent=label;selector.append(opt);}
  if(!options.some(([value])=>value===zoomChoice))zoomChoice=options[0][0];
@@ -2969,7 +2972,11 @@ for(const tab of document.querySelectorAll('.tab'))tab.onclick=()=>{activeGroup=
 $('zoom').onchange=e=>{zoomChoice=e.target.value;repaintCurrentLayout();};
 window.addEventListener('resize',()=>{if(!editorScreen.hidden&&zoomChoice.startsWith('fit-'))repaintCurrentLayout();});
 $('docname').onchange=async e=>{const name=e.target.value.trim();if(!doc)return;try{await checkName(name,doc.id);await apply({op:'set_document',name});if(doc)document.title='MdwNfr — '+doc.name;}catch(error){if(doc)e.target.value=doc.name;status(error.message,true);}};
-$('surface').onchange=async e=>{if(await apply({op:'set_document',surface:e.target.value})){refreshZoomOptions();repaintCurrentLayout();}};
+$('grid-rows').onchange=async e=>{
+  if(!doc?.style_profile)return;
+  const profile={...doc.style_profile,id:'custom-grid-v1',name:'Custom grid',status:'custom',grid_rows:Number(e.target.value)};
+  if(!await apply({op:'set_document',style_profile:profile})&&doc)setUiFromDoc();
+ };
 $('font-size').onchange=e=>apply({op:'set_document',font_size_pt:Number(e.target.value)});
 $('direction').onchange=e=>apply({op:'set_document',direction:e.target.value});
 $('papyrus-height').onchange=e=>apply({op:'set_document',papyrus_height_mm:Number(e.target.value)});
