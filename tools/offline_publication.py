@@ -12,7 +12,7 @@ from pathlib import Path
 SHELL = (
     'index.html', 'style.css', 'boot.mjs', 'app.js', 'keyboard_extra.mjs', 'editor_controls.mjs', 'hieroglyph_facing.mjs', 'worker.js', 'storage.js',
     'manifest.webmanifest', 'runtime-status.json','keyboard-prediction-worker.mjs','keyboard-release-pin.json',
-    'core/mdwnfr/__init__.py', 'core/mdwnfr/geometry.py', 'core/mdwnfr/document.py',
+    'core/mdwnfr/__init__.py', 'core/mdwnfr/geometry.py', 'core/mdwnfr/document.py', 'core/mdwnfr/printing.py',
     'core/mdwnfr/quadrat.py', 'core/mdwnfr/silhouette.py', 'core/mdwnfr/tables.py',
     'core/mdwnfr/cartouches.py',
     'core/mdwnfr/typography.py', 'core/mdwnfr/layout.py',

@@ -4,7 +4,8 @@ import json
 from copy import deepcopy
 from .document import new_document, transaction, assert_document, fresh_id
 from .geometry import default_style_profile, document_grid
-from .layout import LayoutSession
+from .layout import LayoutSession, layout_document
+from .printing import print_plan
 from .session import DocumentSession
 from .layout_sync import LayoutDocumentSession
 
@@ -70,6 +71,11 @@ def handle(request: dict) -> dict:
     if name=="layout_page":
         return _layout_document_session.page(request["document_id"],
                                              request["revision"], request["index"])
+    if name=="print_layout":
+        document=request["document"]
+        assert_document(document)
+        return {"print":print_plan(layout_document(document),request.get("paper","A4"),
+                                   request.get("orientation","landscape"))}
     if name=="layout":
         _discard_legacy_overlays(request["document"])
         layout, stats = _layout_session.calculate(request["document"], request.get("metrics"))
