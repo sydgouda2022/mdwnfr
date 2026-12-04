@@ -13,10 +13,11 @@ from pathlib import Path
 import json, math, re, base64
 from .tables import table, validate_table, cell_at, cell, MAX_ROWS, MAX_COLS, TableError
 from .cartouches import validate_cartouche, MAX_CARTOUCHE_WORDS
-from .geometry import DEFAULT_PAPYRUS_HEIGHT_MM, validate_style_profile
+from .geometry import DEFAULT_PAPYRUS_HEIGHT_MM, default_style_profile, validate_style_profile
 
 SURFACES = {"A4": (297.0, 210.0), "A3": (420.0, 297.0), "A2": (594.0, 420.0)}
-SUPPORTED = {"word", "table", "cartouche", "image", "clipart"}
+SUPPORTED = {"word", "table", "cartouche", "image", "clipart", "register"}
+MAX_REGISTER_DEPTH = 12
 # One clipboard operation may contain 100,000 complete words. The limit bounds
 # accidental/untrusted payloads; it does not fragment a paste into 100k edits.
 MAX_ATOMIC_OBJECTS = 150_000
@@ -281,7 +282,95 @@ def validate_word_record(obj: dict) -> None:
         raise DocumentError('Invalid symbol identity')
 
 
-def assert_document(doc: dict) -> None:
+def validate_relations(items: list[dict], relations: list) -> None:
+    """Scope-local stable links. Source depends on target, not vice versa."""
+    if not isinstance(relations, list) or len(relations) > MAX_ATOMIC_OBJECTS:
+        raise DocumentError("Invalid semantic relationships")
+    if not relations:
+        return
+    by_id = {item["id"]: item for item in items}
+    edges = {}
+    seen = set()
+    for relation in relations:
+        if not isinstance(relation, dict) or set(relation) != {"source_id", "target_id", "kind", "anchor"}:
+            raise DocumentError("Invalid semantic relationship record")
+        source, target = relation["source_id"], relation["target_id"]
+        if not isinstance(source, str) or not isinstance(target, str) or source == target or source not in by_id or target not in by_id:
+            raise DocumentError("Relationship endpoints must be distinct objects in the same scope")
+        kind = relation["kind"]
+        if kind not in ("label", "speech", "describes", "attached", "contained"):
+            raise DocumentError("Invalid relationship kind")
+        if kind in ("label", "speech", "describes"):
+            if by_id[source]["type"] != "word" or by_id[target]["type"] not in ("clipart", "image", "register"):
+                raise DocumentError("Linked text requires a word and an artistic target")
+        elif by_id[source]["type"] not in ("clipart", "image", "register") or by_id[target]["type"] not in ("clipart", "image", "register"):
+            raise DocumentError("Composition links require graphical objects")
+        anchor = relation["anchor"]
+        if (not isinstance(anchor, dict) or set(anchor) != {"x", "y"}
+                or any(type(v) not in (int, float) or not math.isfinite(v) or not -2 <= v <= 3
+                       for v in anchor.values())):
+            raise DocumentError("Invalid relative relationship anchor")
+        key = (source, target, kind)
+        if key in seen:
+            raise DocumentError("Duplicate semantic relationship")
+        seen.add(key)
+        # One geometric owner per object: no ambiguous competing transforms.
+        if source in edges:
+            raise DocumentError("An object may have only one geometric owner")
+        edges[source] = target
+    # Linear-time iterative cycle detection, including very long chains.
+    done = set()
+    for start in edges:
+        chain = set()
+        current = start
+        while current in edges and current not in done:
+            if current in chain:
+                raise DocumentError("Cyclic semantic relationship")
+            chain.add(current)
+            current = edges[current]
+        done.update(chain)
+
+
+def register(height_mm: float = 100.0, width_mm: float = 0.0,
+             direction: str = "rtl", items: list | None = None,
+             style_profile: dict | None = None, font_size_pt: float = 10.0,
+             border: bool = False) -> dict:
+    """Independent continuous writing field; width is a minimum, not a page."""
+    obj = {"id":fresh_id(), "type":"register", "height_mm":height_mm,
+           "width_mm":width_mm, "direction":direction, "font_size_pt":font_size_pt,
+           "style_profile":deepcopy(default_style_profile() if style_profile is None else style_profile),
+           "border":border, "items":deepcopy(items if items is not None else []),
+           "relations":[], "x_align":0.0, "y_align":0.0, "x_offset_mm":0.0}
+    validate_register(obj)
+    return obj
+
+
+def validate_register(obj: dict) -> None:
+    for key, low, high in (("height_mm",20,2000), ("width_mm",0,20000), ("font_size_pt",6,72)):
+        value = obj.get(key)
+        if type(value) not in (int,float) or not math.isfinite(value) or not low <= value <= high:
+            raise DocumentError("Invalid register " + key)
+    if obj.get("direction") not in ("rtl","ltr") or type(obj.get("border")) is not bool:
+        raise DocumentError("Invalid register direction or border")
+    validate_style_profile(obj.get("style_profile"))
+    if not isinstance(obj.get("items"),list) or not isinstance(obj.get("relations"),list):
+        raise DocumentError("Invalid register content")
+    validate_nested_position(obj)
+
+
+def register_document(obj: dict) -> dict:
+    """Derive a child document using the same grid and compositor as its parent."""
+    height = obj["height_mm"]
+    margin = height / obj["style_profile"]["grid_rows"]
+    # Root document minimum height remains 80 mm. Child documents may be smaller.
+    return {"schema":1,"id":obj["id"],"revision":0,"name":"Register",
+            "surface":"papyrus","direction":obj["direction"],"font_size_pt":obj["font_size_pt"],
+            "papyrus_height_mm":height,"margins_mm":{k:margin for k in DEFAULT_MARGINS_MM},
+            "style_profile":obj["style_profile"],"items":obj["items"],
+            "relations":obj["relations"],"_register_projection":True}
+
+
+def assert_document(doc: dict, *, register_projection: bool = False) -> None:
     if not isinstance(doc,dict):raise DocumentError('Invalid document payload')
     if not isinstance(doc.get('id'),str) or not doc['id'] or len(doc['id'])>128:
         raise DocumentError('Invalid document ID')
@@ -293,7 +382,7 @@ def assert_document(doc: dict) -> None:
     if type(size) not in (int,float) or not math.isfinite(size) or not 6<=size<=72:
         raise DocumentError('Invalid font size')
     height=doc.get('papyrus_height_mm')
-    if type(height) not in (int,float) or not math.isfinite(height) or not 80<=height<=2000:
+    if type(height) not in (int,float) or not math.isfinite(height) or not (20 if register_projection else 80)<=height<=2000:
         raise DocumentError('Invalid papyrus height')
     if doc.get("schema") != 1 or doc.get("direction") not in ("rtl", "ltr"):
         raise DocumentError("Invalid document schema")
@@ -305,7 +394,9 @@ def assert_document(doc: dict) -> None:
         except ValueError as exc:
             raise DocumentError(str(exc)) from exc
     ids: set[str] = set()
-    def check_stream(items: list) -> None:
+    def check_stream(items: list, depth: int = 0) -> None:
+        if depth > MAX_REGISTER_DEPTH:
+            raise DocumentError("Register nesting limit exceeded")
         if not isinstance(items, list):
             raise DocumentError("Document stream must be an array")
         for obj in items:
@@ -324,12 +415,16 @@ def assert_document(doc: dict) -> None:
                 validate_clipart(obj)
             elif obj["type"] == "image":
                 validate_image(obj)
+            elif obj["type"] == "register":
+                validate_register(obj)
+                check_stream(obj["items"], depth+1)
+                validate_relations(obj["items"], obj["relations"])
             elif obj["type"] == "cartouche":
                 validate_cartouche(obj, validate_cartouche_word)
                 validate_nested_position(obj)
-                check_stream(obj['items'])
+                check_stream(obj['items'], depth+1)
             elif obj["type"] == "table":
-                validate_table(obj, check_stream)
+                validate_table(obj, lambda children: check_stream(children, depth+1))
                 validate_nested_position(obj)
                 for row in obj['rows']:
                     for entry in row:
@@ -337,6 +432,7 @@ def assert_document(doc: dict) -> None:
                             raise DocumentError('Duplicate table cell identifier')
                         ids.add(entry['id'])
     check_stream(doc.get("items"))
+    validate_relations(doc["items"], doc.get("relations") or [])
 
 
 def _locate(items: list[dict], obj_id: str) -> int:
@@ -346,16 +442,29 @@ def _locate(items: list[dict], obj_id: str) -> int:
 def _copy_object_with_new_ids(obj: dict) -> dict:
     """Duplicate a clipboard object and any nested content without reusing identities."""
     item = deepcopy(obj)
+    id_map = {}
     def replace_ids(value: Any) -> None:
         if isinstance(value, list):
             for child in value: replace_ids(child)
         elif isinstance(value, dict):
             if value.get("type") in SUPPORTED or value.get('mode') in ('text','formula'):
+                old_id = value["id"]
                 value["id"] = fresh_id()
+                id_map[old_id] = value["id"]
             if value.get('type')=='word':
                 value['symbol_ids']=[fresh_id() for _ in value['signs']]
             for child in value.values(): replace_ids(child)
     replace_ids(item)
+    def remap_links(value):
+        if isinstance(value,list):
+            for child in value: remap_links(child)
+        elif isinstance(value,dict):
+            if value.get("type") == "register":
+                for relation in value["relations"]:
+                    relation["source_id"] = id_map[relation["source_id"]]
+                    relation["target_id"] = id_map[relation["target_id"]]
+            for child in value.values(): remap_links(child)
+    remap_links(item)
     return item
 
 
@@ -386,6 +495,30 @@ def transaction(document: dict, action: dict) -> dict:
         prepared = [_copy_object_with_new_ids(obj) if action.get("fresh_ids", True)
                     else deepcopy(obj) for obj in replacements]
         items[index:index + delete_count] = prepared
+    elif op == "wrap_register":
+        index, count = action.get("index"), action.get("count")
+        if (type(index) is not int or type(count) is not int or count < 1
+                or index < 0 or index+count > len(items)):
+            raise DocumentError("Invalid register selection")
+        selected = items[index:index+count]
+        chosen = {item["id"] for item in selected}
+        if any(r["source_id"] in chosen or r["target_id"] in chosen
+               for r in document.get("relations") or []):
+            raise DocumentError("Remove or transfer existing scope links before wrapping")
+        obj = register(action.get("height_mm",100),action.get("width_mm",0),
+                       action.get("direction",document["direction"]),selected,
+                       action.get("style_profile",document.get("style_profile")),
+                       action.get("font_size_pt",document["font_size_pt"]),
+                       action.get("border",False))
+        items[index:index+count] = [obj]
+    elif op == "replace_register":
+        idx = _locate(items,action.get("id",""))
+        obj = deepcopy(action.get("object"))
+        if (idx < 0 or items[idx]["type"] != "register" or not isinstance(obj,dict)
+                or obj.get("id") != action.get("id") or obj.get("type") != "register"):
+            raise DocumentError("Invalid register replacement")
+        validate_register(obj)
+        items[idx] = obj
     elif op == "set_styles":
         changes = action.get("styles")
         if not isinstance(changes, list) or not changes:
@@ -629,10 +762,10 @@ def transaction(document: dict, action: dict) -> dict:
             obj = items.pop(idx)
             items.insert(index, obj)
     elif op == "set_document":
-        allowed = ("name", "direction", "font_size_pt", "surface", "papyrus_height_mm", "margins_mm", "style_profile")
+        allowed = ("name", "direction", "font_size_pt", "surface", "papyrus_height_mm", "margins_mm", "style_profile", "relations")
         for key in allowed:
             if key in action:
-                result[key] = deepcopy(action[key]) if key == "style_profile" else action[key]
+                result[key] = deepcopy(action[key]) if key in ("style_profile","relations") else action[key]
         result["name"] = valid_name(result["name"])
         if result["direction"] not in ("ltr", "rtl"):
             raise DocumentError("Invalid direction")

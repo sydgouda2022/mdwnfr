@@ -67,6 +67,8 @@ class DocumentSession:
             props={key:after[key]
                    for key in ('name','direction','surface','font_size_pt','papyrus_height_mm')
                    if before[key] != after[key]}
+            if before.get('relations') != after.get('relations'):
+                props['relations'] = after.get('relations')
             if before.get('style_profile') != after.get('style_profile'):
                 props['style_profile'] = after.get('style_profile')
             if validated_margins(before) != validated_margins(after):
@@ -80,7 +82,7 @@ class DocumentSession:
                   'set_table_cell','table_insert_row','table_delete_row',
                   'table_insert_column','table_delete_column','set_table_width','replace_table',
                   'set_cartouche_orientation','set_cartouche_words','replace_cartouche',
-                  'set_nested_position'):
+                  'set_nested_position','replace_register'):
             index = next(i for i,item in enumerate(after['items']) if item['id']==action['id'])
             return {'kind':'update','updates':[{'index':index,'object':after['items'][index]}]}
         if op in ('relocate_clipart','relocate_image','relocate_nested'):
@@ -92,6 +94,9 @@ class DocumentSession:
             prior = next(i for i,item in enumerate(before['items']) if item['id']==action['id'])
             dest = next(i for i,item in enumerate(after['items']) if item['id']==action['id'])
             return {'kind':'move','from_index':prior,'to_index':dest,'object_id':action['id']}
+        if op == 'wrap_register':
+            index=action['index']
+            return {'kind':'splice','index':index,'delete_count':action['count'],'objects':[after['items'][index]]}
         if op in ('splice','insert_word','insert_existing','insert_clipart','insert_image','insert_table','insert_cartouche','delete'):
             if op == 'splice':
                 index,count = action['index'],action['delete_count']

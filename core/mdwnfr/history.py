@@ -8,7 +8,7 @@ from __future__ import annotations
 from copy import deepcopy
 from .document import transaction, validated_margins, symbol_ids_for_word
 
-DOCUMENT_PROPERTIES = ('name', 'direction', 'surface', 'font_size_pt', 'papyrus_height_mm', 'margins_mm', 'style_profile')
+DOCUMENT_PROPERTIES = ('name', 'direction', 'surface', 'font_size_pt', 'papyrus_height_mm', 'margins_mm', 'style_profile', 'relations')
 
 
 def recorded_transaction(document: dict, action: dict) -> dict:
@@ -33,6 +33,17 @@ def recorded_transaction(document: dict, action: dict) -> dict:
                 'objects':removed,'fresh_ids':False}
         redo = {'op':'splice','index':index,'delete_count':len(removed),
                 'objects':inserted,'fresh_ids':False}
+    elif op == 'wrap_register':
+        index, count = action['index'], action['count']
+        undo = {'op':'splice','index':index,'delete_count':1,
+                'objects':before[index:index+count],'fresh_ids':False}
+        redo = {'op':'splice','index':index,'delete_count':count,
+                'objects':[after[index]],'fresh_ids':False}
+    elif op == 'replace_register':
+        old = next(item for item in before if item['id']==action['id'])
+        updated = next(item for item in after if item['id']==action['id'])
+        undo = {'op':op,'id':old['id'],'object':deepcopy(old)}
+        redo = {'op':op,'id':updated['id'],'object':deepcopy(updated)}
     elif op == 'set_styles':
         ids = {change['id'] for change in action['styles']}
         original = {item['id']:item for item in before if item['id'] in ids}

@@ -20,7 +20,7 @@ def _discard_legacy_overlays(document: dict) -> None:
         for item in items:
             if item.get("type")=="word":
                 item.pop("overlays",None)
-            elif item.get("type")=="cartouche":
+            elif item.get("type") in ("cartouche","register"):
                 clean(item.get("items",[]))
     clean(document.get("items",[]))
 
@@ -37,6 +37,7 @@ def handle(request: dict) -> dict:
     if name=="new":
         document = new_document(request.get("name","Untitled"), surface="papyrus")
         document["style_profile"] = default_style_profile()
+        document["relations"] = []
         return {"document":document}
     if name=="papyrus_grid":
         document=request["document"]
