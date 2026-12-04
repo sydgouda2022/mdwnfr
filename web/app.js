@@ -46,6 +46,7 @@ let artworkEntries=null,artworkById=new Map();
 let insertDraft=null; // Python-projected temporary object; only Confirm may persist it.
 let linkTarget=null; // {documentId,objectId}; UI choice, not persisted geometry
 let selectedTableCell=null; // {tableId,row,column}; coordinates are UI-only
+let localPath=[],localSelectedId=null,localWordEdit=false,localDocumentId=null,localFieldsKey=null;
 // Selection endpoints are stable object IDs, never viewport coordinates.
 let selectionAnchorId=null,selectionFocusId=null;
 let internalClipboard=null;
@@ -377,7 +378,7 @@ function resolveRenderedWordHit(paper,target,x,y,maxDistance){
   return target.dataset.id;
  return ink;
 }
-function paintPageContent(slot,p,shell,scope=null){
+function paintPageContent(slot,p,shell,scope=null,registerPath=[]){
  const direction=p.direction||doc?.direction||'rtl';
  const renderOwner=id=>scope?scope.get(id):objectById(id);
  const paper=document.createElement('div');paper.className='paper';
@@ -413,11 +414,11 @@ function paintPageContent(slot,p,shell,scope=null){
     if(range&&itemIndexById.get(item.id)>=range.start&&itemIndexById.get(item.id)<range.end)
       node.classList.add('selected','in-range');
     node.setAttribute('role','button');node.tabIndex=0;node.setAttribute('aria-label','Register');
-    node.addEventListener('click',e=>{e.stopPropagation();selectWord(item.id,e.shiftKey);});
-    node.addEventListener('dblclick',e=>{e.stopPropagation();selectWord(item.id);openNestedKeyboard();});
+    node.addEventListener('click',e=>{e.stopPropagation();if(!scope&&localPath[0]===item.id&&localDocumentId===doc?.id){selectLocalAtPoint(node,e);return;}selectWord(item.id,e.shiftKey);});
+    node.addEventListener('dblclick',e=>{e.stopPropagation();if(!scope&&localPath[0]===item.id&&localDocumentId===doc?.id){selectLocalAtPoint(node,e);editLocalSelection();return;}selectWord(item.id);openNestedKeyboard();});
     node.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();selectWord(item.id);}});
     const content=document.createElement('div');content.className='register-content';
-    paintPageContent(null,item.register,content,new Map((owner?.items||[]).map(child=>[child.id,child])));
+    paintPageContent(null,item.register,content,new Map((owner?.items||[]).map(child=>[child.id,child])),[...registerPath,item.id]);
     node.append(content);paper.append(node);continue;
    }
    if(item.type==='table'){
@@ -546,7 +547,9 @@ function paintPageContent(slot,p,shell,scope=null){
   // All nested content remains in the canonical document; no DOM flattening.
   paper.classList.add('register-paper');
   for(const node of paper.querySelectorAll('[data-id]')){
-   node.dataset.childId=node.dataset.id;delete node.dataset.id;delete node.dataset.index;
+   node.dataset.childId=node.dataset.id;node.dataset.registerPath=JSON.stringify(registerPath);
+   node.classList.toggle('local-selected',localDocumentId===doc?.id&&node.dataset.childId===localSelectedId&&node.dataset.registerPath===JSON.stringify(localPath));
+   delete node.dataset.id;delete node.dataset.index;
   }
   for(const node of paper.querySelectorAll('.word')){node.classList.remove('word');node.classList.add('register-word');}
   for(const node of paper.querySelectorAll('[tabindex]'))node.removeAttribute('tabindex');
@@ -791,6 +794,7 @@ function updateFormatState(){
  updateHistoryState();
  updateLinkControls();
  updateStageControls();
+ refreshLocalEditor();
  const selection=selectedItems();
  const clip=selection.length===1&&['clipart','image'].includes(selection[0]?.type)?selection[0]:null;
  $('clipart-controls').hidden=!clip;
@@ -798,7 +802,7 @@ function updateFormatState(){
 
  const words=editableStyleWords(selection);
  const hasWords=words.length>0;
- $('bold').disabled=!hasWords;$('delete').disabled=!selection.length;
+ $('bold').disabled=!hasWords;$('delete').disabled=!selection.length||Boolean(currentLocalRegister());
  $('color-black').disabled=!hasWords;$('color-red').disabled=!hasWords;
  $('color-custom').disabled=!hasWords;$('color-picker').disabled=!hasWords;
  $('color-hex').disabled=!hasWords;
@@ -1540,6 +1544,158 @@ async function prepareImportedImage(file, trustedCatalogue=false){
 // Table data is a nested word list. All edits are sent as one Python
 // transaction and the page only mirrors the resulting geometry.
 $('insert-cartouche').onclick=()=>beginInsertSheet('cartouche');
+function resetLocalEditor(){
+ localPath=[];localSelectedId=null;localWordEdit=false;localDocumentId=null;localFieldsKey=null;
+}
+function currentLocalRegister(){
+ if(!doc||localDocumentId!==doc.id||!localPath.length||selectedId!==localPath[0])return null;
+ let items=doc.items,node=null;
+ for(const id of localPath){
+  node=items.find(i=>i.id===id&&i.type==='register');
+  if(!node)return null;
+  items=node.items;
+ }
+ return node;
+}
+function localObjectName(item){
+ if(item.type==='word')return item.signs.join('');
+ return item.asset_snapshot?.name||item.name||item.artwork_id||item.type;
+}
+function refreshLocalEditor(){
+ const local=currentLocalRegister();
+ $('local-register-editor').hidden=!local;
+ if(!local){if(localPath.length)resetLocalEditor();return;}
+ const key=doc.id+':'+doc.revision+':'+localPath.join('/')+':'+localSelectedId;
+ if(key!==localFieldsKey){
+  localFieldsKey=key;
+  if(!local.items.some(i=>i.id===localSelectedId))localSelectedId=null;
+  $('local-depth').textContent='Register level '+localPath.length+' · '+local.items.length+' objects';
+  const list=$('local-object');list.replaceChildren(new Option('Choose an item…',''));
+  for(const [i,item] of local.items.entries())list.add(new Option((i+1)+'. '+localObjectName(item),item.id));
+  list.value=localSelectedId||'';
+  const item=local.items.find(i=>i.id===localSelectedId);
+  $('local-word-properties').hidden=item?.type!=='word';
+  $('local-art-properties').hidden=!['image','clipart'].includes(item?.type);
+  $('local-enter').disabled=item?.type!=='register';
+  $('local-up').disabled=localPath.length===1;
+  $('local-delete').disabled=!item;
+  const idx=local.items.indexOf(item);
+  $('local-earlier').disabled=idx<=0;$('local-later').disabled=idx<0||idx>=local.items.length-1;
+  if(item?.type==='word'){$('local-ink').value=item.color;$('local-bold').checked=item.bold;}
+  if(['clipart','image'].includes(item?.type)){$('local-art-width').value=item.width_mm;$('local-art-flip').value=item.flip;}
+  const targets=$('local-link-target');targets.replaceChildren(new Option('No target',''));
+  for(const other of local.items.filter(o=>o.id!==item?.id&&['image','clipart','register'].includes(o.type)))
+   targets.add(new Option(localObjectName(other),other.id));
+  const link=local.relations.find(r=>r.source_id===item?.id);
+  targets.value=link?.target_id||'';
+  $('local-link-kind').value=link?.kind||(item?.type==='word'?'label':'attached');
+  $('local-link-x').value=(link?.anchor.x??.5)*100;$('local-link-y').value=(link?.anchor.y??0)*100;
+  $('local-link-save').disabled=!item||!['word','clipart','image','register'].includes(item.type);
+  $('local-link-remove').disabled=!link;
+ }
+ for(const node of $('pages').querySelectorAll('[data-register-path]'))
+  node.classList.toggle('local-selected',node.dataset.registerPath===JSON.stringify(localPath)&&node.dataset.childId===localSelectedId);
+}
+function selectLocalItem(id){
+ const local=currentLocalRegister();
+ if(!local)return;
+ localSelectedId=local.items.some(i=>i.id===id)?id:null;
+ localWordEdit=false;buffer=[];editingId=null;
+ refreshLocalEditor();renderComposer();
+}
+function selectLocalAtPoint(root,event){
+ const path=JSON.stringify(localPath);
+ const hits=[...root.querySelectorAll('[data-register-path]')].filter(n=>{
+  if(n.dataset.registerPath!==path)return false;
+  const b=n.getBoundingClientRect();
+  return event.clientX>=b.left&&event.clientX<=b.right&&event.clientY>=b.top&&event.clientY<=b.bottom;
+ });
+ selectLocalItem(hits.at(-1)?.dataset.childId||null);
+}
+function editLocalSelection(){
+ const local=currentLocalRegister();
+ const item=local?.items.find(i=>i.id===localSelectedId);
+ if(item?.type==='register'){localPath=[...localPath,item.id];localSelectedId=null;refreshLocalEditor();renderComposer();return;}
+ if(item?.type==='word'){
+  localWordEdit=true;editingId=null;buffer=item.signs.slice();renderComposer();
+  if(activePanel!=='keyboard')switchPanel('keyboard');
+ }else if(item&&activePanel!=='format'){
+  switchPanel('format');$('local-register-editor').closest('details').open=true;
+  $('local-register-editor').scrollIntoView({block:'nearest'});
+ }
+}
+async function editLocal(command){
+ const local=currentLocalRegister();if(!local)return false;
+ const path=localPath.slice(),id=localDocumentId;
+ const result=await apply({op:'edit_register',id:path[0],path,command});
+ if(result&&doc?.id===id)refreshLocalEditor();
+ return result;
+}
+$('register-edit-content').onclick=()=>{
+ const item=selectedRegister();if(!item){status('Select a register first',true);return;}
+ localDocumentId=doc.id;localPath=[item.id];localSelectedId=null;localWordEdit=false;localFieldsKey=null;
+ refreshLocalEditor();renderComposer();updateObjectQuickActions();
+ $('local-register-editor').scrollIntoView({block:'nearest'});
+};
+$('local-exit').onclick=()=>{resetLocalEditor();buffer=[];refreshLocalEditor();renderComposer();updateFormatState();};
+$('local-object').onchange=e=>selectLocalItem(e.target.value);
+$('local-enter').onclick=editLocalSelection;
+$('local-up').onclick=()=>{
+ if(localPath.length<2)return;
+ localSelectedId=localPath.pop();localWordEdit=false;buffer=[];refreshLocalEditor();renderComposer();
+};
+$('local-edit-word').onclick=editLocalSelection;
+$('local-write').onclick=()=>{localWordEdit=false;openNestedKeyboard();};
+$('local-save-word').onclick=()=>editLocal({op:'set_word_style',id:localSelectedId,color:$('local-ink').value,bold:$('local-bold').checked});
+$('local-save-art').onclick=()=>{
+ const item=currentLocalRegister()?.items.find(i=>i.id===localSelectedId);
+ if(!item||!['clipart','image'].includes(item.type))return;
+ void editLocal({op:item.type==='image'?'set_image':'set_clipart',id:item.id,width_mm:Number($('local-art-width').value),flip:$('local-art-flip').value});
+};
+$('local-delete').onclick=async()=>{
+ const item=currentLocalRegister()?.items.find(i=>i.id===localSelectedId);if(!item)return;
+ if(await editLocal({op:'delete',id:item.id}))selectLocalItem(null);
+};
+async function moveLocal(delta){
+ const local=currentLocalRegister();if(!local)return;
+ const index=local.items.findIndex(i=>i.id===localSelectedId),next=index+delta;
+ if(index>=0&&next>=0&&next<local.items.length)await editLocal({op:'move',id:localSelectedId,index:next});
+}
+$('local-earlier').onclick=()=>moveLocal(-1);
+$('local-later').onclick=()=>moveLocal(1);
+$('local-link-save').onclick=()=>{
+ const local=currentLocalRegister(),source=localSelectedId,target=$('local-link-target').value;
+ if(!local||!source||!target)return;
+ const relation={source_id:source,target_id:target,kind:$('local-link-kind').value,
+  anchor:{x:Number($('local-link-x').value)/100,y:Number($('local-link-y').value)/100}};
+ void editLocal({op:'set_document',relations:[...local.relations.filter(r=>r.source_id!==source),relation]});
+};
+$('local-link-remove').onclick=()=>{
+ const local=currentLocalRegister();if(local&&localSelectedId)void editLocal({op:'set_document',relations:local.relations.filter(r=>r.source_id!==localSelectedId)});
+};
+$('local-create-register').onclick=()=>{
+ const local=currentLocalRegister();if(!local)return;
+ const height=Number($('local-new-height').value);
+ void editLocal({op:'insert_register',height_mm:height,index:local.items.length});
+};
+$('local-load-art').onclick=async()=>{
+ try{
+  await ensureArtworkCatalog();
+  const list=$('local-art-choice');list.replaceChildren(new Option('Choose artwork…',''));
+  for(const asset of artworkEntries)list.add(new Option(asset.name,asset.id));
+  list.hidden=false;$('local-add-art').hidden=false;
+ }catch(e){status('Catalogue: '+e.message,true);}
+};
+$('local-add-art').onclick=async()=>{
+ const art=artworkById.get($('local-art-choice').value),local=currentLocalRegister();
+ if(!art||!local)return;
+ const path=localPath.join('/'),identity=doc.id;
+ try{
+  const embedded=await prepareCatalogueArtwork(art);
+  if(doc?.id!==identity||localPath.join('/')!==path||!currentLocalRegister())return;
+  await editLocal({op:'insert_clipart',artwork_id:art.id,embedded,width_mm:Number($('local-new-art-width').value)});
+ }catch(e){status('Artwork: '+e.message,true);}
+};
 function registerOptions(){
  return {height_mm:Number($('register-height').value),width_mm:Number($('register-width').value),
   direction:$('register-direction').value,border:$('register-border').checked};
@@ -1552,7 +1708,8 @@ $('register-create').onclick=async()=>{
  }
 };
 $('register-write').onclick=()=>{
- if(selectedRegister())openNestedKeyboard();
+ if(currentLocalRegister()){localWordEdit=false;openNestedKeyboard();}
+ else if(selectedRegister())openNestedKeyboard();
  else status('Select a register to write inside it',true);
 };
 $('register-wrap').onclick=async()=>{
@@ -2634,10 +2791,12 @@ function isIndexSelected(index){
  const range=selectedRange();return !!range&&index>=range.start&&index<range.end;
 }
 function clearSelection(){
+ resetLocalEditor();
  selectedId=null;selectionAnchorId=null;selectionFocusId=null;
 }
 function selectWord(id,extend=false){
  if(!doc||!logicalIndexById.has(id))return;
+ resetLocalEditor();
  if(!extend||!selectionAnchorId)selectionAnchorId=id;
  selectionFocusId=id;
  selectedId=selectionAnchorId===selectionFocusId?id:null;
@@ -2652,6 +2811,7 @@ function selectWord(id,extend=false){
 }
 function selectAll(){
  if(!doc?.items.length)return;
+ resetLocalEditor();
  selectionAnchorId=doc.items[0].id;selectionFocusId=doc.items.at(-1).id;
  selectedId=doc.items.length===1?selectionAnchorId:null;
  editingId=null;buffer=[];caretIndex=doc.items.length;
@@ -2763,6 +2923,7 @@ async function copySelection(event=null){
  return true;
 }
 async function deleteSelection(){
+ if(currentLocalRegister()){status('Exit register editing to delete the complete register',true);return false;}
  const range=selectedRange();if(!range)return false;
  const success=await apply({op:'splice',index:range.start,delete_count:range.end-range.start,objects:[]});
  if(success){clearSelection();editingId=null;buffer=[];caretIndex=range.start;updateSelection();renderComposer();}
@@ -2780,6 +2941,7 @@ async function cutSelection(event=null){
 }
 async function pasteSelection(event=null){
  if(!doc)return;
+ if(currentLocalRegister()){if(event)event.preventDefault();status('Use Write word to add local text, or exit register editing to paste into the papyrus',true);return;}
  let textValue=event?.clipboardData?.getData('text/plain')??null;
  let richValue=event?.clipboardData?.getData(RICH_MIME)||null;
  // A private MIME type proves rich-fragment provenance; text equality does not.
@@ -2938,7 +3100,7 @@ function selectedWholeWords(){
  return items.length&&items.every(item=>item.type==='word')?items:[];
 }
 function updateObjectQuickActions(){
- const available=!!doc&&!editorScreen.hidden&&!insertDraft&&!activePanel&&
+ const available=!!doc&&!editorScreen.hidden&&!insertDraft&&!activePanel&&!currentLocalRegister()&&
   $('edit-menu').hidden;
  const selected=available?selectedEmbeddedObject():null;
  const words=available&&!editingId?selectedWholeWords():[];
@@ -3050,6 +3212,7 @@ function renderComposer(){
  const table=selectedTable();
  $('composer-title').textContent=table&&selectedTableCell?.tableId===table.id
   ? `Compose table cell ${String.fromCharCode(65+selectedTableCell.column)}${selectedTableCell.row+1}`
+  : currentLocalRegister()?(localWordEdit?'Edit local word':'Compose local word')
   : selectedRegister()?'Compose register word'
   : selectedCartoucheObject()?'Compose cartouche word'
   : editingId?'Edit selected word':'Compose a word';
@@ -3166,6 +3329,13 @@ async function commit(candidate){
  if(commitPending||!doc||!candidate?.signs?.length)return;
  commitPending=true;
  try{
+ const local=currentLocalRegister();
+ if(local){
+  const selected=local.items.find(i=>i.id===localSelectedId);
+  const command=localWordEdit&&selected?.type==='word'?{op:'replace_signs',id:selected.id,signs:candidate.signs,lexicon_ref:candidate.lexicon_ref||null}:{op:'insert_word',index:local.items.length,signs:candidate.signs,lexicon_ref:candidate.lexicon_ref||null};
+  if(!await editLocal(command))return;
+  await rememberChoice(candidate);buffer=[];localWordEdit=false;editingId=null;renderComposer();return;
+ }
  const register=selectedRegister();
  if(register){
   if(!await apply({op:'append_register_word',id:register.id,signs:candidate.signs,lexicon_ref:candidate.lexicon_ref||null}))return;

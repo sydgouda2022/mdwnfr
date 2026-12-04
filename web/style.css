@@ -668,3 +668,7 @@ button:disabled{opacity:.42;cursor:not-allowed}
 @media print{.register-object:not(.register-bordered){outline:none}.register-object.register-bordered{outline:1px solid #9e9278}}
 
 #link-target-name{font-size:12px;overflow-wrap:anywhere;color:#526a80}.register-controls select{max-width:100%;width:100%;min-height:44px}.register-controls input[type=number]{min-height:44px;width:100%;max-width:100%}
+
+/* Local selection is a visual editing aid, not printed artwork. */
+.register-content .local-selected{outline:2px solid #3188c4;outline-offset:-1px;background:#3188c415}
+@media print{.register-content .local-selected{outline:none!important;background:transparent!important}}
