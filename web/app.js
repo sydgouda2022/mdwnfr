@@ -2287,7 +2287,7 @@ async function backToLibrary(){
   const choice=await modal({title:'Unsaved document',
    description:'The document could not be saved. Download a separate copy of your edits before reopening. The editor will remain open.',
    action:'Download unsaved copy'});
-  if(choice.confirmed)try{downloadUnsavedDocumentCopy();}
+  if(choice.confirmed)try{await downloadUnsavedDocumentCopy();}
   catch(error){status('Backup failed: '+error.message,true);}
   return;
  }

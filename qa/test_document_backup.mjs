@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {chromium,webkit} from 'playwright';
 
 const origin='http://127.0.0.1:8123/';
@@ -31,6 +32,14 @@ for(const [label,engine] of [['chromium-phone',chromium],['webkit-ipad',webkit]]
   await page.locator('#create-document').click();
   await page.locator('#editor-screen').waitFor({state:'visible',timeout:90000});
   assert.equal(await page.locator('#zoom').inputValue(),'fit-height');
+  await page.locator('#format-toggle').click();
+  await page.locator('#insert-clipart').click();
+  await page.locator('#artwork-grid .artwork-choice').first().click();
+  await page.waitForFunction(()=>!document.getElementById('insert-sheet-confirm')?.disabled,null,{timeout:90000});
+  await page.locator('#insert-sheet-confirm').click();
+  await page.locator('#insert-dialog-backdrop').waitFor({state:'hidden'});
+  await page.locator('.paper .clipart-object img').first().waitFor({state:'visible'});
+  await page.waitForFunction(()=>{const img=document.querySelector('.paper .clipart-object img');return img?.src.startsWith('data:image/png;base64,')&&img.complete&&img.naturalWidth>0;});
   await page.locator('#library').click();
   await page.locator('#library-screen').waitFor({state:'visible',timeout:90000});
   await page.locator('#doc-list .document-more').first().click();
@@ -44,6 +53,13 @@ for(const [label,engine] of [['chromium-phone',chromium],['webkit-ipad',webkit]]
   assert.ok(download.suggestedFilename().endsWith('.mdwnfr'));
   const saved=await download.path();
   assert.ok(saved,'Exported editable file must exist');
+  const backup=JSON.parse(await readFile(saved,'utf8'));
+  const artwork=backup.document.items.find(item=>item.type==='clipart');
+  assert.ok(artwork?.asset_snapshot?.data_url.startsWith('data:image/png;base64,'));
+  assert.equal(artwork.asset_snapshot.id,artwork.artwork_id);
+  assert.equal(artwork.asset_snapshot.sha256.length,64);
+  assert.equal(artwork.asset_snapshot.mask.length,10924);
+  await page.route('**/artwork/**',route=>route.abort());
 
   await page.locator('#library-import-file').setInputFiles(saved);
   await page.locator('#dialog-ok').click();
