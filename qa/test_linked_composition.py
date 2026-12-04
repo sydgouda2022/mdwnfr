@@ -1,0 +1,80 @@
+import unittest
+from copy import deepcopy
+from mdwnfr.api import handle
+from mdwnfr.document import artwork_catalog,clipart,word,transaction,register
+from mdwnfr.layout import layout_document
+from mdwnfr.layout_sync import LayoutDocumentSession
+from mdwnfr.printing import print_plan
+from mdwnfr.silhouette import union_object_mask,free_sectors
+
+
+def placements(layout):
+    return {p['id']:p for page in layout['pages'] for col in page['columns'] for p in col['placements']}
+
+
+def relation(source,target,kind='label',x=.2,y=.1):
+    return {'source_id':source['id'],'target_id':target['id'],'kind':kind,'anchor':{'x':x,'y':y}}
+
+
+class LinkedCompositionTests(unittest.TestCase):
+    def fixture(self,direction='rtl'):
+        doc=handle({'method':'new'})['document']
+        doc['direction']=direction
+        art=clipart(next(iter(artwork_catalog())),30)
+        label=word(['𓅓','𓏏'])
+        other=clipart(next(iter(artwork_catalog())),10)
+        doc['items']=[label,art,other]+[word(['𓈖']) for _ in range(40)]
+        doc['relations']=[relation(label,art),relation(other,art,'contained',.5,.2)]
+        return doc,art,label,other
+
+    def test_anchors_and_compact_parity_in_both_directions(self):
+        for direction in ('rtl','ltr'):
+            doc,art,label,other=self.fixture(direction)
+            before=deepcopy(doc)
+            full=layout_document(doc)
+            pos=placements(full)
+            a,b,c=(pos[item['id']] for item in (art,label,other))
+            self.assertAlmostEqual(b['x']-a['x'],.2*a['width_mm'],places=4)
+            self.assertAlmostEqual(b['y']-a['y'],.1*a['height'],places=4)
+            self.assertAlmostEqual(c['x']-a['x'],.5*a['width_mm'],places=4)
+            self.assertEqual(len(pos),len(doc['items']))
+            self.assertEqual(doc,before)
+            self.assertEqual(full,LayoutDocumentSession().open(deepcopy(doc))['layout'])
+
+    def test_owner_resize_updates_anchor_without_changing_word_ids(self):
+        doc,art,label,_=self.fixture()
+        resized=transaction(doc,{'op':'set_clipart','id':art['id'],'width_mm':40})
+        pos=placements(layout_document(resized))
+        self.assertAlmostEqual(pos[label['id']]['x']-pos[art['id']]['x'],8,places=4)
+        self.assertEqual([s['id'] for s in pos[label['id']]['quadrat']['signs']],label['symbol_ids'])
+        plan=print_plan(layout_document(resized))
+        owners=[{p['id'] for c in s['page']['columns'] for p in c['placements']} for s in plan['sheets']]
+        self.assertTrue(any({art['id'],label['id']}<=ids for ids in owners))
+
+    def test_linked_word_color_refreshes_cached_compact_layout(self):
+        doc,art,label,_=self.fixture()
+        mirror=LayoutDocumentSession()
+        mirror.open(doc)
+        changed=transaction(doc,{'op':'set_word_style','id':label['id'],'color':'#ac2533'})
+        self.assertEqual(placements(mirror.open(changed)['layout'])[label['id']]['color'],'#ac2533')
+
+    def test_union_preserves_free_region_and_reserves_labels(self):
+        mask=union_object_mask(100,100,[
+            {'x':0,'y':0,'width':20,'height':100},
+            {'x':40,'y':20,'width':10,'height':10}])
+        gaps=free_sectors(None,image_width=100,image_height=100,x_offset=0,
+                          slot_left=42,slot_right=48,top=0,bottom=100,clearance=0,mask=mask)
+        self.assertEqual(len(gaps),2)
+        self.assertGreater(gaps[1][1]-gaps[1][0],65)
+        self.assertEqual(free_sectors(None,image_width=100,image_height=100,x_offset=0,
+                          slot_left=80,slot_right=90,top=0,bottom=100,clearance=0,mask=mask),[(0,100)])
+
+    def test_local_register_uses_same_linked_compositor(self):
+        doc,art,label,other=self.fixture()
+        group=register(180,80,items=doc['items'][:3])
+        group['relations']=doc['relations']
+        doc['items']=[group]
+        doc['relations']=[]
+        inner=placements(layout_document(doc))[group['id']]['register']
+        pos={p['id']:p for c in inner['columns'] for p in c['placements']}
+        self.assertAlmostEqual(pos[label['id']]['x']-pos[art['id']]['x'],.2*pos[art['id']]['width_mm'],places=4)

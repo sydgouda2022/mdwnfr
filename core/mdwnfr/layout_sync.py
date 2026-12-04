@@ -22,6 +22,8 @@ def summarize_layout(snapshot: dict) -> dict:
                             column.get('table_fragment_index',0)>0))
         word_count = sum(len(column["placements"]) for column in page["columns"]
                          if column.get('kind','words') == 'words')
+        word_count += sum(p['type']=='word' for column in page['columns']
+                          if column.get('kind')=='composition' for p in column['placements'])
         summary = {"index": page["index"], "width": page["width"],
                    "height": page["height"], "column_count": len(page["columns"]),
                    "word_count": word_count, "object_count": count-word_count,

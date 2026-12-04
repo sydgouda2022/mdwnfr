@@ -18,7 +18,7 @@ def _column_bounds(col: dict) -> tuple[float, float]:
     left, right = col["x"], col["x"] + col["width"]
     for item in col["placements"]:
         x = item["x"]
-        w = col["width"] if item["type"] == "word" else item["width_mm"]
+        w = item.get("width_mm",col["width"])
         left, right = min(left, x), max(right, x+w)
     return left, right
 
@@ -73,7 +73,7 @@ def print_plan(layout: dict, paper: str = "A4", orientation: str = "landscape",
     for page in pages:
         for col in page["columns"]:
             for item in col["placements"]:
-                w = col["width"] if item["type"]=="word" else item["width_mm"]
+                w = item.get("width_mm",col["width"])
                 positions.setdefault(item["id"], []).append((page["index"],item["x"],item["x"]+w))
     linked_bounds = {}
     for relation in layout.get("relations", []):
@@ -112,6 +112,7 @@ def print_plan(layout: dict, paper: str = "A4", orientation: str = "landscape",
                     raise DocumentError("Unsafe print cut through a column")
                 out=deepcopy(col)
                 out["x"]-=left
+                if "composition_x" in out: out["composition_x"]-=left
                 for item in out["placements"]:
                     item["x"]-=left
                 cols.append(out)

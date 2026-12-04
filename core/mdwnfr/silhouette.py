@@ -289,3 +289,46 @@ def silhouettes_collide(first: dict, second: dict, clearance: float) -> bool:
                     if left_a < right_b + clearance and left_b < right_a + clearance:
                         return True
     return False
+
+
+def union_object_mask(width: float, height: float, parts: list[dict]) -> str:
+    """Conservative union of physical component silhouettes on a shared grid.
+
+    Each source pixel's whole area is reserved, including when downsampled.
+    Transparent holes remain available to ordinary writing; the enclosing
+    rectangle is never filled just because its members share a relationship.
+    """
+    if width <= 0 or height <= 0:
+        raise ValueError("Invalid composition bounds")
+    rows = [0] * SIZE
+
+    def reserve(x0, y0, x1, y1):
+        a = max(0, min(SIZE, floor(x0 / width * SIZE)))
+        b = max(0, min(SIZE, ceil(x1 / width * SIZE)))
+        c = max(0, min(SIZE, floor(y0 / height * SIZE)))
+        d = max(0, min(SIZE, ceil(y1 / height * SIZE)))
+        if a >= b or c >= d:
+            return
+        bits = ((1 << (b-a))-1) << (SIZE-b)
+        for j in range(c,d):
+            rows[j] |= bits
+
+    for part in parts:
+        x,y,w,h = (part[k] for k in ("x","y","width","height"))
+        if w <= 0 or h <= 0:
+            continue
+        encoded = part.get("mask")
+        if encoded is None and part.get("artwork_id"):
+            encoded = _profiles()[part["artwork_id"]]["mask"]
+        if encoded is None:
+            reserve(x,y,x+w,y+h)
+            continue
+        for j,runs in enumerate(_mask_row_runs(encoded)):
+            for a,b in runs:
+                if part.get("flip") == "mirror":
+                    a,b = SIZE-b,SIZE-a
+                reserve(x+w*a/SIZE,y+h*j/SIZE,x+w*b/SIZE,y+h*(j+1)/SIZE)
+    result=base64.b64encode(b"".join(row.to_bytes(32,"big") for row in rows)).decode("ascii")
+    if not validate_mask(result):
+        raise ValueError("Empty composition silhouette")
+    return result
