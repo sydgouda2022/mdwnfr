@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from copy import deepcopy
 from .document import new_document, transaction, assert_document, fresh_id
+from .geometry import Grid
 from .layout import LayoutSession
 from .session import DocumentSession
 from .layout_sync import LayoutDocumentSession
@@ -33,7 +34,14 @@ def handle(request: dict) -> dict:
     if name=="session_history":
         return _document_session.history(request["direction"])
     if name=="new":
-        return {"document":new_document(request.get("name","Untitled"))}
+        return {"document":new_document(request.get("name","Untitled"), surface="papyrus")}
+    if name=="papyrus_grid":
+        document=request["document"]
+        assert_document(document)
+        if document["surface"] != "papyrus":
+            raise ValueError("Grid requires a papyrus document")
+        grid=Grid(document["papyrus_height_mm"])
+        return {"grid":{"height_mm":grid.height_mm,"rows":grid.rows,"unit_mm":grid.unit_mm}}
     if name=="import_document":
         # Strict current-schema import: reuse the canonical document validator.
         incoming=request["document"]

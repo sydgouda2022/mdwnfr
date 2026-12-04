@@ -13,6 +13,7 @@ from pathlib import Path
 import json, math, re, base64
 from .tables import table, validate_table, cell_at, cell, MAX_ROWS, MAX_COLS, TableError
 from .cartouches import validate_cartouche, MAX_CARTOUCHE_WORDS
+from .geometry import DEFAULT_PAPYRUS_HEIGHT_MM
 
 SURFACES = {"A4": (297.0, 210.0), "A3": (420.0, 297.0), "A2": (594.0, 420.0)}
 SUPPORTED = {"word", "table", "cartouche", "image", "clipart"}
@@ -186,7 +187,7 @@ def new_document(name: str = "Untitled", direction: str = "rtl",
     return {
         "schema": 1, "id": fresh_id(), "revision": 0, "name": valid_name(name),
         "direction": direction, "surface": surface, "font_size_pt": float(font_size_pt),
-        "papyrus_height_mm": 300.0, "margins_mm": DEFAULT_MARGINS_MM.copy(), "items": []
+        "papyrus_height_mm": DEFAULT_PAPYRUS_HEIGHT_MM, "margins_mm": DEFAULT_MARGINS_MM.copy(), "items": []
     }
 
 
