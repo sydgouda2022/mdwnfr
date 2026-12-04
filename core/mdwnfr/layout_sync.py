@@ -192,6 +192,13 @@ class LayoutDocumentSession:
             raise DocumentError('Invalid bounded column window')
         stop = min(count, start + limit)
         cols = page['columns'][start:stop]
+        if cols:
+            lo=min(c['x'] for c in cols)
+            hi=max(c['x']+c['width'] for c in cols)
+            selected={c['index'] for c in cols}
+            cols=sorted([*cols,*(c for c in page['columns'] if c.get('kind')=='composition'
+                and c['index'] not in selected and c['composition_x']<hi
+                and c['composition_x']+c['composition_width']>lo)],key=lambda c:c['index'])
         # Divider boundaries belong to the *completed* layout; never infer
         # them from the requested subset or reflow missing columns.
         if cols:
