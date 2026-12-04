@@ -12,6 +12,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/app-192.png" />
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
   <link rel="stylesheet" href="/style.css" />
+  <style id="print-page-style"></style>
 </head>
 <body>
 <div class="app" id="app">
@@ -245,5 +246,6 @@
   <div class="dialog-backdrop hidden" id="dialog-backdrop" role="presentation"><div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" aria-describedby="dialog-desc"><h2 id="dialog-title">Document</h2><p id="dialog-desc"></p><input id="dialog-input" class="dialog-input" aria-label="Document name" maxlength="120" hidden/><div class="dialog-actions"><button id="dialog-cancel" type="button">Cancel</button><button id="dialog-ok" type="button">Continue</button></div></div></div>
 </div>
 <script type="module" src="/boot.mjs"></script>
+<section id="print-projection" aria-hidden="true"></section>
 </body>
 </html>

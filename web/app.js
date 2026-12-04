@@ -599,8 +599,8 @@ $('share-copy').onclick=async()=>{if(!doc)return;try{await navigator.clipboard.w
 $('share-native').onclick=async()=>{if(!doc)return;try{const text=textForSharing(doc.items);if(navigator.share)await navigator.share({title:doc.name,text});else{await navigator.clipboard.writeText(text);status('Sharing unavailable: text copied');}closePanels();}catch(e){if(e.name!=='AbortError')status('Share failed: '+e.message,true);}};
 let printBusy=false;
 function clearPrintProjection(){
- document.getElementById('print-projection')?.remove();
- document.getElementById('print-page-style')?.remove();
+ $('print-projection').replaceChildren();
+ $('print-page-style').textContent='';
  document.body.classList.remove('printing-projection');
 }
 window.addEventListener('afterprint',clearPrintProjection);
@@ -618,8 +618,8 @@ $('share-print').onclick=async()=>{
    throw Error('Document changed during print preparation; please print again');
   const plan=result.print;
   clearPrintProjection();
-  const root=document.createElement('section');root.id='print-projection';root.setAttribute('aria-hidden','true');
-  const pageStyle=document.createElement('style');pageStyle.id='print-page-style';
+  const root=$('print-projection');
+  const pageStyle=$('print-page-style');
   pageStyle.textContent='@page { size: '+plan.sheet_width_mm+'mm '+plan.sheet_height_mm+'mm; margin:0; }';
   const previousZoom=zoom;
   try{
@@ -636,7 +636,6 @@ $('share-print').onclick=async()=>{
     physical.append(shell);root.append(physical);
    }
   }finally{zoom=previousZoom;}
-  document.head.append(pageStyle);document.body.append(root);
   await Promise.all([...root.querySelectorAll('img')].map(img=>img.decode()));
   if(document.fonts?.ready)await document.fonts.ready;
   if(!doc||doc.id!==snapshot.id||doc.revision!==snapshot.revision)
