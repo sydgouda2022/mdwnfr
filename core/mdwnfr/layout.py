@@ -599,7 +599,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
             'text_runs': [(round(a, 5), round(b, 5)) for a, b in runs],
             'terminal_gap_removed': True,
             'sector_terminal_ids': sector_terminal_ids,
-            **({'adaptive_variants':{item['id']:variants[item['id']] for item,_,_ in projected if item['id'] in variants}} if variants else {}),
+            **({'adaptive_variants':{item['id']:variants[item['id']] for item,_,_,_ in projected if item['id'] in variants}} if variants else {}),
             **({'symbol_gap_justify': True} if expanded else {}),
             **({'ink_bottom_aligned': True} if aligned else {})})
         stats['computed_columns'] += 1
