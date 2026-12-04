@@ -203,7 +203,7 @@ def _shape_ratio(sign:str,glyph_metrics:Mapping[str,object]|None=None)->float:
 
 def compose(signs:list[str],column_width:float,
             glyph_metrics:Mapping[str,object]|None=None,
-            gap:float|None=None)->Quadrat:
+            gap:float|None=None, *, regroup:tuple[int,int]|None=None)->Quadrat:
     if (not signs or not isinstance(column_width,(int,float)) or
         not math.isfinite(column_width) or column_width<=0):
         raise ValueError('Nonempty signs and positive finite column width required')
@@ -455,7 +455,7 @@ def compose(signs:list[str],column_width:float,
         if index==len(signs):
             return (0,0.0,0.0,(),())
         possibilities=[]
-        for length,layout in (
+        for mode,(length,layout) in enumerate((
             (1,(single_dimensions(index)[1],
                 ((index,(width-single_dimensions(index)[0])/2,0.0,
                   *single_dimensions(index)),))),
@@ -463,11 +463,17 @@ def compose(signs:list[str],column_width:float,
             (2,vertical_pair(index)),
             (3,small_grid(index,3)),
             (4,small_grid(index,4)),
-            (3,tall_stack(index))):
+            (3,tall_stack(index)))):
             if layout is None:
                 continue
+            if regroup is not None:
+                at,selected=regroup
+                if index<at<index+length or (index==at and mode!=selected):
+                    continue
             row_height,placed=layout
-            nrows,remaining,area,rows,placements=choose(index+length)
+            tail=choose(index+length)
+            if tail is None:continue
+            nrows,remaining,area,rows,placements=tail
             total_area=visible_ink_area(placed)+area
             total_height=row_height+gap+remaining
             possibilities.append((nrows+1,total_height,total_area,
@@ -476,12 +482,15 @@ def compose(signs:list[str],column_width:float,
         # Prefer a valid shared quadrat over splitting the same ordered signs
         # into separate rows; then minimize column height, then maximize the
         # measured visible ink area. No subjective balance weights are used.
+        if not possibilities:return None
         return min(possibilities,
                    key=lambda result:(result[0],round(result[1],9),
                                       -round(result[2],9),
                                       -len(result[3][0])))
 
-    _,_,_,rows,layouts=choose(0)
+    selected=choose(0)
+    if selected is None:raise ValueError('Unavailable legal regrouping')
+    _,_,_,rows,layouts=selected
     heights=[h for h,_ in layouts]
     gaps=[gap for _ in heights]
     placed=[None]*len(signs)
@@ -551,3 +560,17 @@ def expand_to_ink_bottom(quadrat:Quadrat,extra:float)->Quadrat:
     if share < -1e-8:raise ValueError('Cannot shrink inner row gaps')
     changes=[max(0.0,share)*len(row) for row in quadrat.rows[:-1]]+[-last_gap]
     return _adjust_row_gaps(quadrat,changes)
+
+
+def regrouping_cost(before: Quadrat, after: Quadrat) -> int:
+    """Count affected signs, ignoring translation of otherwise unchanged rows."""
+    def signature(shape):
+        result={}
+        for row in shape.rows:
+            top=min(shape.signs[j].y for j in row)
+            for j in row:
+                g=shape.signs[j]
+                result[j]=(row,round(g.x,8),round(g.y-top,8),round(g.width,8),round(g.height,8))
+        return result
+    a,b=signature(before),signature(after)
+    return sum(a[j]!=b[j] for j in a)

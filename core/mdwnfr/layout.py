@@ -10,7 +10,7 @@ from copy import deepcopy
 from functools import lru_cache
 from math import ceil
 from .document import SURFACES, assert_document, DocumentError, artwork_catalog, validated_margins, symbol_ids_for_word, register_document
-from .quadrat import compose, expand_internal, expand_to_ink_bottom, _shape_ratio, gap_for_column
+from .quadrat import compose, expand_internal, expand_to_ink_bottom, _shape_ratio, gap_for_column, regrouping_cost
 from .silhouette import free_sectors, free_word_starts, solid_object_mask, cartouche_object_mask, silhouettes_collide, union_object_mask
 from .tables import typeset_table, paginate_table, TableError
 from .cartouches import typeset_cartouche, CartoucheError
@@ -162,11 +162,32 @@ def _logical_auto_flip(owner:dict, logical_x:float, image_w:float,
 @lru_cache(maxsize=32768)
 def _cached_quadrat(spelling: tuple[str, ...], width: float,
                     ratios: tuple[float, ...],
-                    gap: float | None = None):
+                    gap: float | None = None, regroup: tuple[int,int] | None = None):
     # Using normalized outline ratios and the shared gap in the key prevents
     # stale geometry after either font metrics or column spacing changes.
     return compose(list(spelling), width, dict(zip(spelling, ratios)),
-                   gap=gap)
+                   gap=gap,regroup=regroup)
+
+
+@lru_cache(maxsize=2048)
+def _adaptive_candidates(spelling, width, ratios):
+    """Bounded local alternatives using only the canonical row constructors."""
+    natural=_cached_quadrat(spelling,width,ratios)
+    if len(spelling)<2:return ()
+    # Inspect the beginning/end and nearby natural group boundaries. A long
+    # word must not turn one line break into an unbounded combinatorial search.
+    starts=sorted({j for row in natural.rows for j in (row[0],row[-1])})
+    if len(starts)>10:starts=starts[:5]+starts[-5:]
+    seen={natural};options=[]
+    for i in starts:
+        for mode in range(6):
+            try:shape=_cached_quadrat(spelling,width,ratios,regroup=(i,mode))
+            except ValueError:continue
+            if shape in seen:continue
+            seen.add(shape)
+            cost=regrouping_cost(natural,shape)
+            if cost:options.append((cost,(i,mode),shape))
+    return tuple(sorted(options,key=lambda v:(v[0],abs(v[2].height-natural.height),v[1])))
 
 
 def _pack_pages(doc: dict, columns: list[dict], width: float, page_width: float,
@@ -256,6 +277,7 @@ def _pack_pages(doc: dict, columns: list[dict], width: float, page_width: float,
                                **({'ink_bottom_aligned':True} if seed.get('ink_bottom_aligned') else {}),
                                **({'terminal_gap_removed':True} if seed.get('terminal_gap_removed') else {}),
                                **({'sector_terminal_ids':seed['sector_terminal_ids']} if 'sector_terminal_ids' in seed else {}),
+                               **({'adaptive_variants':seed['adaptive_variants']} if 'adaptive_variants' in seed else {}),
                                **({'symbol_gap_justify':True} if seed.get('symbol_gap_justify') else {}),
                                **({'table_fragment_index':seed['table_fragment_index']} if 'table_fragment_index' in seed else {}),
                                'x':round(x,5), 'width':col_width,'index':ci,
@@ -422,6 +444,8 @@ def _layout(doc: dict, glyph_metrics: dict | None,
     origin_cache = {}
     slot = 0
     pending = []             # (object, quadrat, y) in one reading-order lane
+    adaptive=papyrus and doc.get('style_profile') is not None
+    variants={}              # chosen row plans for this lane only
     lane_start = top
     lane_cursor = top
     overlay = None            # [base_slot, object_span, current_slot_index]
@@ -516,7 +540,9 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                         len(final_quadrat.rows[-1]))
             target = (max(0.0, bound - final_ink) / eligible
                       if overflow and eligible > 0 else 0.0)
-            share = target
+            # Profile-backed papyri use normal rhythm, not arbitrary page-fill
+            # stretching. Only a small optical correction is allowed.
+            share = min(target,gap*.25) if adaptive else target
             if share > 0 and not sector_safe(project_sector(entries, share), bound):
                 # Artwork collision can be nonuniform by height. Find the
                 # first legal limit without making the whole column rigid.
@@ -573,10 +599,12 @@ def _layout(doc: dict, glyph_metrics: dict | None,
             'text_runs': [(round(a, 5), round(b, 5)) for a, b in runs],
             'terminal_gap_removed': True,
             'sector_terminal_ids': sector_terminal_ids,
+            **({'adaptive_variants':{item['id']:variants[item['id']] for item,_,_ in projected if item['id'] in variants}} if variants else {}),
             **({'symbol_gap_justify': True} if expanded else {}),
             **({'ink_bottom_aligned': True} if aligned else {})})
         stats['computed_columns'] += 1
         pending = []
+        variants.clear()
         lane_cursor = top
         slot += 1
 
@@ -591,7 +619,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
     def word_origins(shape,item):
         """Legal ink origins reused until the obstacle field changes."""
         bold=bool(item.get('bold',False))
-        key=(slot,tuple(item['signs']),bold)
+        key=(slot,shape,bold)
         cached=origin_cache.get(key)
         if cached is not None:
             return cached
@@ -608,24 +636,78 @@ def _layout(doc: dict, glyph_metrics: dict | None,
         origin_cache[key]=allowed
         return allowed
 
+    def alternatives(item):
+        signs=tuple(item['signs'])
+        ratios=tuple(_shape_ratio(sign,metrics) for sign in signs)
+        return _adaptive_candidates(signs,width,ratios)
+
+    def first_origin(shape,item,start):
+        return next((max(a,start) for a,b in word_origins(shape,item)
+                     if max(a,start)<=b+1e-7),None)
+
+    def legal_at(shape,item,origin):
+        return any(a-1e-6<=origin<=b+1e-6 for a,b in word_origins(shape,item))
+
     def insert_word(item):
         nonlocal lane_cursor,slot
         shape=quadrat_for(item)
-        if shape.height>usable_height+1e-8:
+        if shape.height>usable_height+1e-8 and not adaptive:
             raise DocumentError('Quadrat exceeds writing height; reduce font size')
+        if adaptive and shape.height>usable_height+1e-8 and not any(
+                candidate.height<=usable_height+1e-8 for _,_,candidate in alternatives(item)):
+            raise DocumentError('No legal whole-word grouping fits the writing height; reduce font size')
         while True:
             if capacity is not None and slot>=capacity:
                 clear_page()
-            permitted=word_origins(shape,item)
-            # The final trailing row gap has no painted ink. It is removed
-            # when the lane finishes, so only the visible signs must fit.
-            chosen=next((max(a,lane_cursor) for a,b in permitted
-                         if max(a,lane_cursor)<=b+1e-7),None)
+            # Natural grouping wins unless a nearby boundary would force a
+            # jump. Try one changed word, not a global reshuffle of the lane.
+            chosen=first_origin(shape,item,lane_cursor)
+            chosen_shape=shape
+            plan=None
+            if adaptive and (chosen is None or chosen>lane_cursor+gap+1e-6):
+                choices=[]
+                for cost,code,candidate in alternatives(item):
+                    if candidate.height>=shape.height-1e-8:continue
+                    origin=first_origin(candidate,item,lane_cursor)
+                    if origin is not None and (chosen is None or origin<chosen-gap+1e-6):
+                        choices.append((cost,origin,abs(candidate.height-shape.height),0,code,candidate,None))
+                if pending and pending[-1][0]['id'] not in variants:
+                    previous,old,old_y=pending[-1]
+                    # Only the immediately preceding word in this same lane
+                    # may be regrouped; preserve its origin and all prior words.
+                    for cost,code,candidate in alternatives(previous):
+                        if candidate.height>=old.height-1e-8 or not legal_at(candidate,previous,old_y):continue
+                        start=round(old_y+candidate.height,5)
+                        origin=first_origin(shape,item,start)
+                        if origin is None or origin>start+1e-5:continue
+                        if chosen is None or origin<chosen-gap+1e-6:
+                            choices.append((cost,origin,abs(candidate.height-old.height),1,code,shape,candidate))
+                if choices:
+                    _,chosen,_,kind,code,chosen_shape,previous_shape=min(choices,key=lambda v:v[:5])
+                    if kind==0:plan=code
+                    else:
+                        previous,_,old_y=pending[-1]
+                        pending[-1]=(previous,previous_shape,old_y)
+                        variants[previous['id']]=list(code)
             if chosen is not None:
-                pending.append((item,shape,round(chosen,5)))
-                lane_cursor=round(chosen+shape.height,5)
+                if plan is not None:variants[item['id']]=list(plan)
+                pending.append((item,chosen_shape,round(chosen,5)))
+                lane_cursor=round(chosen+chosen_shape.height,5)
                 return
             if pending:
+                # If the incoming whole word cannot fit, prefer a legitimate
+                # expansion of the last word over arbitrary whitespace. Keep
+                # its origin and never cross the actual obstacle boundary.
+                if adaptive:
+                    previous,old,old_y=pending[-1]
+                    if previous['id'] not in variants:
+                        choices=[(cost,candidate.height-old.height,code,candidate)
+                                 for cost,code,candidate in alternatives(previous)
+                                 if candidate.height>old.height+gap-1e-8 and legal_at(candidate,previous,old_y)]
+                        if choices:
+                            _,_,code,candidate=min(choices,key=lambda v:v[:3])
+                            pending[-1]=(previous,candidate,old_y)
+                            variants[previous['id']]=list(code)
                 advance_lane(overflow=True)
             else:
                 # A genuinely unavailable complete column: scan the next one.
@@ -1244,7 +1326,8 @@ def expand_compact_page(page: dict, document_by_id: dict[str, dict],
             signs = obj['signs']
             spelling = tuple(signs)
             ratios = tuple(_shape_ratio(sign, glyph_metrics) for sign in spelling)
-            source=_cached_quadrat(spelling,column_width,ratios)
+            plan=column.get('adaptive_variants',{}).get(ident)
+            source=_cached_quadrat(spelling,column_width,ratios,regroup=tuple(plan) if plan is not None else None)
             last_ink=(ident in column.get('sector_terminal_ids',())
                       or (column.get('terminal_gap_removed')
                           and entry_index==len(column['placements'])-1))
