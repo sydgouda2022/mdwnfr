@@ -53,10 +53,10 @@ def validate_stage(stage):
 
 def asset_ratio(obj):
     """Full artwork height / width, not its anatomical body span."""
-    from .document import artwork_catalog
+    from .document import asset_for
     if obj["type"]=="image":
         return obj["pixel_height"]/obj["pixel_width"]
-    asset=artwork_catalog()[obj["artwork_id"]]
+    asset=asset_for(obj)
     return asset["default_height_mm"]/asset["default_width_mm"]
 
 

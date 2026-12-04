@@ -10,7 +10,7 @@ from copy import deepcopy
 from functools import lru_cache
 from math import ceil
 import json
-from .document import SURFACES, assert_document, DocumentError, artwork_catalog, validated_margins, symbol_ids_for_word, register_document
+from .document import SURFACES, assert_document, DocumentError, artwork_catalog, validated_margins, symbol_ids_for_word, register_document, asset_for, asset_mask
 from .quadrat import compose, expand_internal, expand_to_ink_bottom, _shape_ratio, gap_for_column, regrouping_cost
 from .silhouette import free_sectors, free_word_starts, solid_object_mask, cartouche_object_mask, silhouettes_collide, union_object_mask
 from .tables import typeset_table, paginate_table, TableError
@@ -143,7 +143,7 @@ def _physical_auto_flip(owner: dict, physical_x: float, page_w: float,
     """
     if owner['flip']!='auto':return owner['flip']
     if owner['type']=='image':natural='left'
-    else:natural=artwork_catalog()[owner['artwork_id']]['native_facing']
+    else:natural=asset_for(owner)['native_facing']
     if natural=='neutral':return 'normal'
     if papyrus:inward='left' if direction=='rtl' else 'right'
     else:
@@ -299,11 +299,11 @@ def _pack_pages(doc: dict, columns: list[dict], width: float, page_width: float,
                     'height':col['text_bottom']-col['text_top'],'flip':'normal'})
             elif col['kind']=='clipart' and col['placements']:
                 art=col['placements'][0]
-                if isinstance(art,dict): artworks.append({**art, 'flip':art['resolved_flip'], 'mask':clipart_by_id[art['id']].get('mask')})
+                if isinstance(art,dict): artworks.append({**art, 'flip':art['resolved_flip'], 'mask':asset_mask(clipart_by_id[art['id']])})
                 else:
                     ident, ay, ah, aw=art
                     obj=clipart_by_id[ident]
-                    artworks.append({'id':ident,'artwork_id':obj.get('artwork_id'), 'mask':obj.get('mask'),
+                    artworks.append({'id':ident,'artwork_id':obj.get('artwork_id'), 'mask':asset_mask(obj),
                       'flip':_physical_auto_flip(obj,_art_x(col['x'],col['width'],aw,obj,doc['direction'],col.get('float_offset')),page_w,doc['direction'],page_capacity is None),'y':ay,'height':ah,
                       'width_mm':aw,'x':_art_x(col['x'],col['width'],aw,obj,doc['direction'],
                                                col.get('float_offset'))})
@@ -725,7 +725,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
     def measure(item):
         kind = item['type']
         if kind in ('clipart','image'):
-            asset = artwork_catalog()[item['artwork_id']] if kind=='clipart' else None
+            asset = asset_for(item) if kind=='clipart' else None
             iw = float(item['width_mm'])
             ih = iw*(asset['default_height_mm']/asset['default_width_mm']
                      if asset else item['pixel_height']/item['pixel_width'])
@@ -735,7 +735,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                 raise DocumentError('Calibrated or aligned artwork exceeds its local writing frame')
             iw *= scale
             ih *= scale
-            return [(iw,ih,{'mask':item.get('mask')},None)]
+            return [(iw,ih,{'mask':asset_mask(item)},None)]
         if kind=='register':
             geometry=typeset_register(item,metrics)
             iw,ih=geometry['width'],geometry['height']

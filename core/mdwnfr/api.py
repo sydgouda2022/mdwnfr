@@ -2,7 +2,7 @@
 from __future__ import annotations
 import json
 from copy import deepcopy
-from .document import new_document, transaction, assert_document, fresh_id
+from .document import new_document, transaction, assert_document, fresh_id, portable_document
 from .geometry import default_style_profile, document_grid
 from .layout import LayoutSession, layout_document, validate_linked_geometry
 from .printing import print_plan
@@ -44,6 +44,8 @@ def handle(request: dict) -> dict:
         assert_document(document)
         grid=document_grid(document)
         return {"grid":{"height_mm":grid.height_mm,"rows":grid.rows,"unit_mm":grid.unit_mm}}
+    if name=="portable_document":
+        return {"document":portable_document(request["document"],request.get("resources",{}))}
     if name=="import_document":
         # Strict current-schema import: reuse the canonical document validator.
         incoming=request["document"]

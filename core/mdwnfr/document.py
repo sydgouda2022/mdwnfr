@@ -10,7 +10,7 @@ from uuid import uuid4
 from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import Path
-import json, math, re, base64
+import json, math, re, base64, hashlib
 from .tables import table, validate_table, cell_at, cell, MAX_ROWS, MAX_COLS, TableError
 from .cartouches import validate_cartouche, MAX_CARTOUCHE_WORDS
 from .geometry import DEFAULT_PAPYRUS_HEIGHT_MM, default_style_profile, validate_style_profile
@@ -68,7 +68,7 @@ def artwork_catalog() -> dict:
 
 
 def clipart(artwork_id: str, width_mm: float | None = None,
-            flip: str = 'auto') -> dict:
+            flip: str = 'auto', embedded: dict | None = None) -> dict:
     asset = artwork_catalog().get(artwork_id)
     if asset is None:
         raise DocumentError('Unknown clip-art identifier')
@@ -77,13 +77,20 @@ def clipart(artwork_id: str, width_mm: float | None = None,
     width = float(asset['default_width_mm'] if width_mm is None else width_mm)
     if not math.isfinite(width) or not 6 <= width <= 300:
         raise DocumentError('Clip-art width must be 6–300 mm')
-    return {'id':fresh_id(), 'type':'clipart', 'artwork_id':artwork_id,
+    item={'id':fresh_id(), 'type':'clipart', 'artwork_id':artwork_id,
             'width_mm':width, 'flip':flip,
             'x_align':0.5, 'y_align':0.5, 'x_offset_mm':0.0, 'stage':default_stage(asset)}
+    if embedded is not None: item['asset_snapshot']=snapshot_artwork(artwork_id,embedded)
+    return item
 
 
 def validate_clipart(item: dict) -> None:
-    if item.get('artwork_id') not in artwork_catalog():
+    ident=item.get('artwork_id')
+    if not isinstance(ident,str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,120}',ident):
+        raise DocumentError('Invalid artwork identifier')
+    if 'asset_snapshot' in item:
+        validate_asset_snapshot(ident,item['asset_snapshot'])
+    elif ident not in artwork_catalog():
         raise DocumentError('Document references missing clip art')
     width = item.get('width_mm')
     if type(width) not in (int, float) or not math.isfinite(width) or not 6 <= width <= 300:
@@ -104,6 +111,89 @@ def validate_clipart(item: dict) -> None:
 # normalized to PNG by the browser; no OS path, blob URL, or remote resource is
 # retained. Bound the byte count to prevent accidental multi-gigabyte saves.
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
+
+def asset_for(item: dict) -> dict:
+    """Embedded resource geometry takes precedence over mutable catalogue."""
+    return item["asset_snapshot"] if "asset_snapshot" in item else artwork_catalog()[item["artwork_id"]]
+
+
+def asset_mask(item: dict):
+    if item.get("type")=="clipart" and "asset_snapshot" in item:
+        return item["asset_snapshot"]["mask"]
+    return item.get("mask")
+
+
+@lru_cache(maxsize=16)
+def _validate_snapshot_png(data_url, pixel_width, pixel_height, digest, mask):
+    validate_image({"name":"Embedded artwork","data_url":data_url,"pixel_width":pixel_width,
+        "pixel_height":pixel_height,"mask":mask,"width_mm":20,"flip":"normal"})
+    binary=base64.b64decode(data_url.split(",",1)[1],validate=True)
+    if hashlib.sha256(binary).hexdigest()!=digest:
+        raise DocumentError("Embedded artwork checksum mismatch")
+
+
+def validate_asset_snapshot(ident, snapshot):
+    fields={"id","name","default_width_mm","default_height_mm","native_facing",
+            "source_sha256","sha256","data_url","pixel_width","pixel_height","mask"}
+    if not isinstance(snapshot,dict) or set(snapshot)!=fields or snapshot["id"]!=ident:
+        raise DocumentError("Invalid embedded artwork record")
+    if not isinstance(snapshot["name"],str) or not 1<=len(snapshot["name"])<=120:
+        raise DocumentError("Invalid embedded artwork name")
+    for key in ("default_width_mm","default_height_mm"):
+        n=snapshot[key]
+        if type(n) not in (int,float) or not math.isfinite(n) or not 0<n<=2000:
+            raise DocumentError("Invalid embedded artwork dimensions")
+    if snapshot["native_facing"] not in ("left","right","neutral"):
+        raise DocumentError("Invalid embedded artwork direction")
+    for key in ("source_sha256","sha256"):
+        if not isinstance(snapshot[key],str) or not re.fullmatch(r"[a-f0-9]{64}",snapshot[key]):
+            raise DocumentError("Invalid embedded artwork checksum")
+    if (not isinstance(snapshot["data_url"],str) or not isinstance(snapshot["mask"],str)
+            or type(snapshot["pixel_width"]) is not int or type(snapshot["pixel_height"]) is not int):
+        raise DocumentError("Invalid embedded artwork image")
+    _validate_snapshot_png(snapshot["data_url"],snapshot["pixel_width"],
+                           snapshot["pixel_height"],snapshot["sha256"],snapshot["mask"])
+
+
+def snapshot_artwork(ident, embedded):
+    from .silhouette import _profiles
+    asset=artwork_catalog().get(ident)
+    if asset is None or not isinstance(embedded,dict):
+        raise DocumentError("Missing installed artwork for embedding")
+    if set(embedded)!={"data_url","pixel_width","pixel_height","source_sha256","sha256"}:
+        raise DocumentError("Invalid artwork embedding request")
+    if embedded["source_sha256"]!=asset["sha256"]:
+        raise DocumentError("Artwork source changed before embedding")
+    snapshot={k:asset[k] for k in ("id","name","default_width_mm","default_height_mm","native_facing")}
+    snapshot.update(embedded,mask=_profiles()[ident]["mask"])
+    validate_asset_snapshot(ident,snapshot)
+    return snapshot
+
+
+def portable_document(document, resources):
+    """Upgrade unsnapshotted artwork in an isolated export copy, recursively."""
+    assert_document(document)
+    if not isinstance(resources,dict):
+        raise DocumentError("Invalid artwork resources")
+    copy=deepcopy(document)
+    snapshots={}
+    def visit(items):
+        for obj in items:
+            if obj["type"]=="clipart" and "asset_snapshot" not in obj:
+                ident=obj["artwork_id"]
+                if ident not in snapshots:
+                    snapshots[ident]=snapshot_artwork(ident,resources.get(ident))
+                obj["asset_snapshot"]=deepcopy(snapshots[ident])
+            elif obj["type"] in ("register","cartouche"):
+                visit(obj["items"])
+            elif obj["type"]=="table":
+                for row in obj["rows"]:
+                    for cell in row:
+                        if cell.get("mode")=="text":visit(cell["items"])
+    visit(copy["items"])
+    assert_document(copy)
+    return copy
+
 
 def image(data_url: str, pixel_width: int, pixel_height: int,
           width_mm: float = 65.0, name: str = 'Imported image', mask: str | None = None) -> dict:
@@ -734,7 +824,7 @@ def transaction(document: dict, action: dict) -> dict:
         index = action.get('index', len(items))
         if type(index) is not int or not 0 <= index <= len(items):
             raise DocumentError('Invalid insertion index')
-        items.insert(index, clipart(action['artwork_id'], action.get('width_mm'), action.get('flip','auto')))
+        items.insert(index, clipart(action['artwork_id'], action.get('width_mm'), action.get('flip','auto'),action.get('embedded')))
     elif op in ('set_clipart','set_image'):
         idx = _locate(items, action.get('id', ''))
         if idx < 0 or items[idx]['type'] != ('image' if op=='set_image' else 'clipart'):
