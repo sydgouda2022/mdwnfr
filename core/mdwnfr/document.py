@@ -807,4 +807,8 @@ def transaction(document: dict, action: dict) -> dict:
         raise DocumentError(f"Unknown command: {op}")
     result["revision"] += 1
     assert_document(result)
+    # Geometry preflight is deliberately delegated to the same compositor,
+    # never approximated with a competing document-side layout algorithm.
+    from .layout import validate_linked_geometry
+    validate_linked_geometry(document,result)
     return result

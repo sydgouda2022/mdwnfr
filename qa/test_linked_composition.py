@@ -78,3 +78,29 @@ class LinkedCompositionTests(unittest.TestCase):
         inner=placements(layout_document(doc))[group['id']]['register']
         pos={p['id']:p for c in inner['columns'] for p in c['placements']}
         self.assertAlmostEqual(pos[label['id']]['x']-pos[art['id']]['x'],.2*pos[art['id']]['width_mm'],places=4)
+
+    def test_unplaceable_link_rejected_atomically(self):
+        doc=handle({'method':'new'})['document']
+        catalog=artwork_catalog()
+        ident=max(catalog,key=lambda k:catalog[k]['default_height_mm']/catalog[k]['default_width_mm'])
+        art=clipart(ident,200)
+        label=word(['𓅓'])
+        doc['items']=[art,label]
+        original=deepcopy(doc)
+        with self.assertRaisesRegex(ValueError,'Linked composition exceeds'):
+            transaction(doc,{'op':'set_document','relations':[relation(label,art,y=3)]})
+        self.assertEqual(doc,original)
+
+    def test_nested_invalid_link_rejected_before_register_replacement(self):
+        doc=handle({'method':'new'})['document']
+        catalog=artwork_catalog()
+        ident=max(catalog,key=lambda k:catalog[k]['default_height_mm']/catalog[k]['default_width_mm'])
+        art=clipart(ident,150)
+        label=word(['𓅓'])
+        block=register(100,items=[art,label])
+        doc['items']=[block]
+        bad=deepcopy(block)
+        bad['relations']=[relation(label,art,y=3)]
+        with self.assertRaisesRegex(ValueError,'Linked composition exceeds'):
+            transaction(doc,{'op':'replace_register','id':block['id'],'object':bad})
+        self.assertEqual(block['relations'],[])

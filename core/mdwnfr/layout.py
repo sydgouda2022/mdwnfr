@@ -933,6 +933,37 @@ def typeset_register(item: dict, glyph_metrics: dict | None = None) -> dict:
     return page
 
 
+def validate_linked_geometry(before: dict | None, after: dict, *,
+                             register_projection: bool = False) -> None:
+    """Reject an unplaceable changed relationship scope before committing it.
+
+    Reuse the authoritative compositor on the affected linked members only.
+    An ordinary text edit outside the relationship graph does not recompose
+    the linked groups here; unrelated text remains the layout worker's job.
+    """
+    relations=after.get('relations') or []
+    prior=before or {}
+    if relations:
+        endpoints={r[k] for r in relations for k in ('source_id','target_id')}
+        relevant=[obj for obj in after['items'] if obj['id'] in endpoints]
+        previous=[obj for obj in prior.get('items',[]) if obj['id'] in endpoints]
+        if (relations != prior.get('relations') or relevant != previous
+                or any(after.get(k)!=prior.get(k) for k in LAYOUT_PARAMETERS)):
+            candidate={**after,'items':relevant}
+            _layout(candidate,None,None,register_projection=register_projection)
+    # Changed register streams own separate geometry; inspect only altered
+    # branches. A relationship nested two or more levels is equally protected.
+    previous_registers={obj['id']:obj for obj in prior.get('items',[])
+                        if obj['type']=='register'}
+    for obj in after['items']:
+        if obj['type']!='register':
+            continue
+        old=previous_registers.get(obj['id'])
+        if obj!=old:
+            validate_linked_geometry(register_document(old) if old is not None else None,
+                                     register_document(obj),register_projection=True)
+
+
 def layout_document(doc: dict, glyph_metrics: dict | None = None) -> dict:
     """Full deterministic layout, also used as the parity oracle for tests."""
     return _layout(doc, glyph_metrics, None)[0]

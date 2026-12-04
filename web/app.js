@@ -111,6 +111,7 @@ let itemIndexById=new Map(),placementById=new Map();
 // Stable logical indices are independent of viewport and page-detail eviction.
 let logicalIndexById=new Map();
 function objectById(id){
+ if(id==null)return null;
  if(insertDraft?.object?.id===id)return insertDraft.object;
  const idx=logicalIndexById.get(id);
  return idx===undefined?null:doc?.items[idx];
@@ -1574,7 +1575,7 @@ $('register-unwrap').onclick=async()=>{
  if(await apply({op:'splice',index,delete_count:1,objects:item.items,fresh_ids:false}))closePanels();
 };
 function updateLinkControls(){
- if(linkTarget?.documentId!==doc?.id||!objectById(linkTarget?.objectId))linkTarget=null;
+ if(!linkTarget||!doc||linkTarget.documentId!==doc.id||!objectById(linkTarget.objectId))linkTarget=null;
  const target=linkTarget?objectById(linkTarget.objectId):null;
  const selected=selectedItems();
  const item=selected.length===1?selected[0]:null;
