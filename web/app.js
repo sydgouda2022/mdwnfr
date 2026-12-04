@@ -285,7 +285,7 @@ async function renderPapyrusWindow(){
 // One verified font determines exact glyph ink and SVG baseline coordinates.
 // Single SVG rendering path for ordinary, table, cartouche and preview glyphs.
 const renderedWordInk = new WeakMap();
-function drawQuadratInk(host,quadrat,color,bold){
+function drawQuadratInk(host,quadrat,color,bold,localDirection=null){
  // Attach the compositor's temporary geometry to the rendered word only.
  // It is a view projection, never saved document data.
  if(host.classList.contains('word'))renderedWordInk.set(host,quadrat);
@@ -293,7 +293,7 @@ function drawQuadratInk(host,quadrat,color,bold){
  svg.classList.add('glyph-ink-svg');
  svg.setAttribute('viewBox',`0 0 ${quadrat.width} ${quadrat.height}`);
  svg.setAttribute('aria-hidden','true');
- const direction=doc?.direction||'ltr';
+ const direction=localDirection||doc?.direction||'ltr';
  const layer=document.createElementNS(ns,'g');
  layer.classList.add('hieroglyph-direction-layer');
  layer.setAttribute('data-writing-direction',direction);
@@ -375,9 +375,11 @@ function resolveRenderedWordHit(paper,target,x,y,maxDistance){
   return target.dataset.id;
  return ink;
 }
-function paintPageContent(slot,p,shell){
+function paintPageContent(slot,p,shell,scope=null){
+ const direction=p.direction||doc?.direction||'rtl';
+ const renderOwner=id=>scope?scope.get(id):objectById(id);
  const paper=document.createElement('div');paper.className='paper';
- paper.style.width=mm(p.width);paper.style.height=mm(p.height);paper.style.transform=`scale(${zoom})`;
+ paper.style.width=mm(p.width);paper.style.height=mm(p.height);paper.style.transform=scope?'none':`scale(${zoom})`;
  // A tiny quadrat may have visible SVG ink OUTSIDE the hit rectangle:
  // a paper tap within 12 CSS px of painted glyph ink selects that word.
  // Farther-away paper taps still place the ordinary insertion caret.
@@ -396,9 +398,25 @@ function paintPageContent(slot,p,shell){
   const id=resolveRenderedWordHit(paper,target,e.clientX,e.clientY,target?Infinity:12);
   if(id){e.stopPropagation();openWord(id);}
  },true);
- const range=selectedRange();
+ const range=scope?null:selectedRange();
  for(const c of p.columns){
   for(const item of c.placements){
+   if(item.type==='register'){
+    const owner=renderOwner(item.id);
+    const node=document.createElement('div');node.className='register-object selectable-item';
+    node.dataset.id=item.id;node.dataset.index=String(itemIndexById.get(item.id));
+    node.style.left=mm(item.x);node.style.top=mm(item.y);
+    node.style.width=mm(item.width_mm);node.style.height=mm(item.height);
+    node.classList.toggle('register-bordered',Boolean(item.register.border));
+    if(range&&itemIndexById.get(item.id)>=range.start&&itemIndexById.get(item.id)<range.end)
+      node.classList.add('selected','in-range');
+    node.setAttribute('role','button');node.tabIndex=0;node.setAttribute('aria-label','Register');
+    node.addEventListener('click',e=>{e.stopPropagation();selectWord(item.id,e.shiftKey);});
+    node.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();selectWord(item.id);}});
+    const content=document.createElement('div');content.className='register-content';
+    paintPageContent(null,item.register,content,new Map((owner?.items||[]).map(child=>[child.id,child])));
+    node.append(content);paper.append(node);continue;
+   }
    if(item.type==='table'){
     const node=document.createElement('div');node.className='table-object selectable-item';
     node.dataset.id=item.id;const itemIndex=itemIndexById.get(item.id);
@@ -431,7 +449,7 @@ function paintPageContent(slot,p,shell){
       const wordNode=document.createElement('div');wordNode.className='table-cell-word';
       wordNode.style.left=mm(w.x);wordNode.style.top=mm(w.y);
       wordNode.style.width=mm(w.quadrat.width);wordNode.style.height=mm(w.height);
-      drawQuadratInk(wordNode,w.quadrat,w.color,w.bold);
+      drawQuadratInk(wordNode,w.quadrat,w.color,w.bold,direction);
       box.append(wordNode);
      }
      if(cell.error){const err=document.createElement('span');err.className='table-cell-error';err.textContent='⚠';err.title=cell.error;box.append(err);}
@@ -466,7 +484,7 @@ function paintPageContent(slot,p,shell){
      const wordNode=document.createElement('div');wordNode.className='cartouche-word';
      wordNode.style.left=mm(w.x);wordNode.style.top=mm(w.y);
      wordNode.style.width=mm(w.quadrat.width);wordNode.style.height=mm(w.height);
-     drawQuadratInk(wordNode,w.quadrat,w.color,w.bold);
+     drawQuadratInk(wordNode,w.quadrat,w.color,w.bold,direction);
      node.append(wordNode);
     }
     addObjectResizeHandles(node,item,c,p);
@@ -494,7 +512,7 @@ function paintPageContent(slot,p,shell){
     const asset=artworkById.get(item.artwork_id);
     const img=document.createElement('img');img.className='clipart-image';
     // IDs are validated against the bundled catalog by the Python core.
-    const original=objectById(item.id);
+    const original=renderOwner(item.id);
     img.src=item.type==='image'?(original?.data_url||(insertDraft?.object?.id===item.id?insertDraft.object.data_url:null)):'/artwork/'+(asset?.file||item.artwork_id+'.png');
     img.alt=item.type==='image'?(original?.name||'Imported image'):(asset?.name||item.artwork_id);img.draggable=false;
     // Python provides the same resolved orientation used for 2D clearance.
@@ -503,7 +521,7 @@ function paintPageContent(slot,p,shell){
     node.append(img);
     addObjectResizeHandles(node,item,c,p);
    }else{
-    drawQuadratInk(node,item.quadrat,item.color,item.bold);
+    drawQuadratInk(node,item.quadrat,item.color,item.bold,direction);
    }
    paper.append(node);
   }
@@ -519,6 +537,18 @@ function paintPageContent(slot,p,shell){
   el.style.left=leftPx+'px';el.style.width=widthPx+'px';
   el.style.top=mm(line.y1);el.style.height=mm(line.y2-line.y1);
   paper.append(el);
+ }
+ if(scope){
+  // A nested projection is locally positioned and not a top-level hit target.
+  // All nested content remains in the canonical document; no DOM flattening.
+  paper.classList.add('register-paper');
+  for(const node of paper.querySelectorAll('[data-id]')){
+   node.dataset.childId=node.dataset.id;delete node.dataset.id;delete node.dataset.index;
+  }
+  for(const node of paper.querySelectorAll('.word')){node.classList.remove('word');node.classList.add('register-word');}
+  for(const node of paper.querySelectorAll('[tabindex]'))node.removeAttribute('tabindex');
+  for(const node of paper.querySelectorAll('.selectable-item'))node.classList.remove('selectable-item','selected','in-range');
+  for(const node of paper.querySelectorAll('.art-resize,.art-move'))node.remove();
  }
  shell.append(paper);
 }
@@ -591,6 +621,7 @@ function textForSharing(items){
  return (items||[]).map(item=>{
   if(item.type==='word')return (item.signs||[]).map(s=>typeof s==='string'?s:(s.glyph||s.sign||'')).join('');
   if(item.type==='cartouche')return '𓍹'+textForSharing(item.items)+'𓍺';
+  if(item.type==='register')return textForSharing(item.items);
   if(item.type==='table')return (item.rows||[]).map(row=>row.map(cell=>textForSharing(cell.items)).join('\t')).join('\n');
   return '';
  }).filter(Boolean).join(' ');
@@ -1502,6 +1533,30 @@ async function prepareImportedImage(file){
 // Table data is a nested word list. All edits are sent as one Python
 // transaction and the page only mirrors the resulting geometry.
 $('insert-cartouche').onclick=()=>beginInsertSheet('cartouche');
+$('register-wrap').onclick=async()=>{
+ if(!doc)return;
+ const range=selectedRange();
+ if(!range){status('Select the text or objects to place in a register',true);return;}
+ const height=Number($('register-height').value);
+ const border=$('register-border').checked;
+ if(await apply({op:'wrap_register',index:range.start,count:range.end-range.start,height_mm:height,border,width_mm:Number($('register-width').value),direction:$('register-direction').value})){
+  selectWord(doc.items[range.start].id);closePanels();
+ }
+};
+$('register-update').onclick=async()=>{
+ const item=selectedId?objectById(selectedId):null;
+ if(item?.type!=='register'){status('Select a register to edit its geometry',true);return;}
+ const object={...item,height_mm:Number($('register-height').value),border:$('register-border').checked,
+  width_mm:Number($('register-width').value),direction:$('register-direction').value};
+ if(await apply({op:'replace_register',id:item.id,object}))closePanels();
+};
+$('register-unwrap').onclick=async()=>{
+ const item=selectedId?objectById(selectedId):null;
+ if(item?.type!=='register'){status('Select a register',true);return;}
+ if(item.relations?.length){status('Remove or transfer local semantic links before unwrapping',true);return;}
+ const index=logicalIndexById.get(item.id);
+ if(await apply({op:'splice',index,delete_count:1,objects:item.items,fresh_ids:false}))closePanels();
+};
 function selectedCartoucheObject(){const selected=selectedItems();
  return selected.length===1&&selected[0]?.type==='cartouche'?selected[0]:null;}
 $('insert-table').onclick=()=>beginInsertSheet('table');
@@ -2472,6 +2527,11 @@ function selectWord(id,extend=false){
  editingId=null;buffer=[];
  const range=selectedRange();caretIndex=range.end;
  updateSelection();renderComposer();
+ const register=selectedId?objectById(selectedId):null;
+ if(register?.type==='register'){
+  $('register-height').value=register.height_mm;$('register-width').value=register.width_mm;
+  $('register-direction').value=register.direction;$('register-border').checked=register.border;
+ }
 }
 function selectAll(){
  if(!doc?.items.length)return;

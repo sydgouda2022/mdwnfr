@@ -654,3 +654,15 @@ button:disabled{opacity:.42;cursor:not-allowed}
  #print-projection .print-content{position:absolute;overflow:hidden}
  #print-projection .paper{border:0;print-color-adjust:exact;-webkit-print-color-adjust:exact}
 }
+
+/* A register owns local geometry, with no second scaling transform. */
+.register-object{position:absolute;cursor:pointer;box-sizing:border-box;outline:1px dashed #9e927844}
+.register-object.register-bordered{outline:1px solid #9e9278}
+.register-object.selected{outline:2px solid #3188c4}
+.register-content{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.register-content *{pointer-events:none!important}
+.register-content .register-paper{border:0;background:transparent;transform:none!important}
+.register-word{position:absolute;pointer-events:none}
+.register-controls{display:grid;grid-template-columns:1fr;gap:5px;margin:8px 0;padding:7px;border:1px solid #cbd5df;border-radius:8px}
+.register-controls button{min-height:44px;border:1px solid #cbd5df;background:white;border-radius:7px;color:#21496b}
+@media print{.register-object:not(.register-bordered){outline:none}.register-object.register-bordered{outline:1px solid #9e9278}}

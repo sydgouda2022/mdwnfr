@@ -63,7 +63,7 @@ export function countWords(items){
  if(!Array.isArray(items))return 0;
  return items.reduce((total,item)=>{
   if(item.type==='word')return total+1;
-  if(item.type==='cartouche')return total+countWords(item.items);
+  if(item.type==='cartouche'||item.type==='register')return total+countWords(item.items);
   if(item.type==='table')return total+(item.rows||[]).reduce((sum,row)=>sum+
    row.reduce((n,cell)=>n+(cell.mode==='text'?countWords(cell.items):0),0),0);
   return total;
@@ -78,7 +78,7 @@ function previewWords(items){
    if(item.type==='word'&&Array.isArray(item.signs)){
     const sequence=item.signs.filter(x=>typeof x==='string').slice(0,16).join('');
     if(sequence)words.push(sequence);
-   }else if(item.type==='cartouche')collect(item.items);
+   }else if(item.type==='cartouche'||item.type==='register')collect(item.items);
    else if(item.type==='table'&&Array.isArray(item.rows))
     for(const row of item.rows)for(const cell of row){if(words.length>=12)break;collect(cell.items);}
   }

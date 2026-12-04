@@ -394,7 +394,7 @@ def assert_document(doc: dict, *, register_projection: bool = False) -> None:
         except ValueError as exc:
             raise DocumentError(str(exc)) from exc
     ids: set[str] = set()
-    def check_stream(items: list, depth: int = 0) -> None:
+    def check_stream(items: list, depth: int = 0, available_height: float | None = None) -> None:
         if depth > MAX_REGISTER_DEPTH:
             raise DocumentError("Register nesting limit exceeded")
         if not isinstance(items, list):
@@ -417,7 +417,10 @@ def assert_document(doc: dict, *, register_projection: bool = False) -> None:
                 validate_image(obj)
             elif obj["type"] == "register":
                 validate_register(obj)
-                check_stream(obj["items"], depth+1)
+                if available_height is not None and obj["height_mm"] > available_height + 1e-8:
+                    raise DocumentError("Register exceeds its parent writing height")
+                local_margin=min(80.0,obj["height_mm"]/obj["style_profile"]["grid_rows"])
+                check_stream(obj["items"], depth+1, obj["height_mm"]-2*local_margin)
                 validate_relations(obj["items"], obj["relations"])
             elif obj["type"] == "cartouche":
                 validate_cartouche(obj, validate_cartouche_word)
@@ -431,7 +434,9 @@ def assert_document(doc: dict, *, register_projection: bool = False) -> None:
                         if entry['id'] in ids:
                             raise DocumentError('Duplicate table cell identifier')
                         ids.add(entry['id'])
-    check_stream(doc.get("items"))
+    margins=validated_margins(doc)
+    physical_height=doc["papyrus_height_mm"] if doc["surface"]=="papyrus" else SURFACES[doc["surface"]][1]
+    check_stream(doc.get("items"),available_height=physical_height-margins["top"]-margins["bottom"])
     validate_relations(doc["items"], [] if doc.get("relations") is None else doc["relations"])
 
 
