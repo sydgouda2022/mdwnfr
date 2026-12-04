@@ -3,6 +3,7 @@ from copy import deepcopy
 from mdwnfr.api import handle
 from mdwnfr.document import register,word,clipart,transaction
 from mdwnfr.session import DocumentSession
+from mdwnfr.stage import asset_ratio
 from mdwnfr.layout import layout_document
 from mdwnfr.layout_sync import LayoutDocumentSession
 
@@ -59,3 +60,26 @@ class RegisterEditingTests(unittest.TestCase):
             transaction(doc,self.action(outer,inner,{'op':'set_document','surface':'A4'}))
         with self.assertRaises(ValueError):
             transaction(doc,self.action(outer,inner,{'op':'replace_signs','id':doc['items'][1]['id'],'signs':['𓅓']}))
+
+    def test_deep_stage_adjustment_uses_local_grid_and_history(self):
+        doc,outer,inner,w,art=self.fixture()
+        s=DocumentSession();s.open(doc)
+        stage={**art['stage'],'role':'figure','body_span':.8}
+        s.edit(self.action(outer,inner,{'op':'set_stage','id':art['id'],
+            'stage':stage,'reference_units':6}))
+        changed=deepcopy(s.document)
+        adjusted=changed['items'][0]['items'][0]['items'][1]
+        units=inner['style_profile']['grid_rows']
+        self.assertAlmostEqual(adjusted['width_mm']*asset_ratio(adjusted)*.8,50/units*6)
+        self.assertEqual(adjusted['id'],art['id'])
+        self.assertEqual(changed['items'][1],doc['items'][1])
+        self.assertEqual(changed['items'][0]['items'][0]['items'][0],w)
+        self.assertEqual(layout_document(changed),LayoutDocumentSession().open(changed)['layout'])
+        s.history('undo')
+        self.assertEqual(s.document['items'],doc['items'])
+        s.history('redo')
+        self.assertEqual(s.document['items'],changed['items'])
+        s.edit(self.action(outer,inner,{'op':'adjust_scene','index':0,'count':2,'reference_units':4}))
+        resized=s.document['items'][0]['items'][0]['items'][1]
+        self.assertAlmostEqual(resized['width_mm']*asset_ratio(resized)*.8,50/units*4)
+        self.assertEqual(s.document['items'][1],doc['items'][1])

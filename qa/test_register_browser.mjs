@@ -48,8 +48,30 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await page.locator('#redo').click();
   await child.locator('svg text[fill="#ac2533"]').first().waitFor({state:'attached',timeout:90000});
   assert.equal(await page.locator('.register-word').count(),2);
+  if(!await page.locator('#format-panel').isVisible())await page.locator('#format-toggle').click();
+  await page.evaluate(()=>document.querySelector('#format-panel details.technical-controls').open=true);
+  if(!await page.locator('#local-register-editor').isVisible())await page.locator('#register-edit-content').click();
+  const png=await page.evaluate(()=>{
+   const canvas=document.createElement('canvas');canvas.width=32;canvas.height=32;
+   const ctx=canvas.getContext('2d');ctx.fillStyle='#4686aa';ctx.fillRect(0,0,32,32);
+   return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await page.locator('#local-new-art-width').fill('12');
+  await page.locator('#local-image-file').setInputFiles({name:'diagram.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
+  const localChoice=page.locator('#local-object option').filter({hasText:'diagram.png'});
+  await localChoice.waitFor({state:'attached',timeout:90000});
+  const imageId=await localChoice.getAttribute('value');
+  await page.locator('#local-object').selectOption(imageId);
+  await page.locator('#stage-role').selectOption('figure');
+  await page.locator('#stage-body').fill('100');
+  await page.locator('#stage-reference').fill('3');
+  await page.locator('#stage-save-adjust').click();
+  await page.waitForFunction(()=>document.querySelector('#stage-summary').textContent.includes('1 calibrated figure'),null,{timeout:90000});
+  assert.equal(await page.locator('#stage-role').inputValue(),'figure');
+  assert.equal(await page.locator('.register-object').count(),1);
+  assert.equal(await page.locator('.register-word').count(),2);
   assert.deepEqual(errors,[]);
-  console.log('PASS '+name+' register wrap, stable IDs, scoped word editing and undo/redo');
+  console.log('PASS '+name+' register wrap, scoped word editing, undo/redo, embedded local image and stage adjustment');
   await context.close();
  }finally{await browser.close();}
 }

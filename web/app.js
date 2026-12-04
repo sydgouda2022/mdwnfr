@@ -794,7 +794,6 @@ function editableStyleWords(selection=selectedItems()){
 function updateFormatState(){
  updateHistoryState();
  updateLinkControls();
- updateStageControls();
  refreshLocalEditor();
  const selection=selectedItems();
  const clip=selection.length===1&&['clipart','image'].includes(selection[0]?.type)?selection[0]:null;
@@ -1566,7 +1565,7 @@ function refreshLocalEditor(){
  const local=currentLocalRegister();
  $('local-register-editor').hidden=!local;
  for(const id of ['register-create','register-wrap','register-update','register-unwrap','register-edit-content'])$(id).disabled=Boolean(local);
- if(!local){if(localPath.length)resetLocalEditor();for(const node of $('pages').querySelectorAll('.local-selected'))node.classList.remove('local-selected');return;}
+ if(!local){if(localPath.length)resetLocalEditor();for(const node of $('pages').querySelectorAll('.local-selected'))node.classList.remove('local-selected');updateStageControls();return;}
  const key=doc.id+':'+doc.revision+':'+localPath.join('/')+':'+localSelectedId;
  if(key!==localFieldsKey){
   localFieldsKey=key;
@@ -1597,6 +1596,7 @@ function refreshLocalEditor(){
  }
  for(const node of $('pages').querySelectorAll('[data-register-path]'))
   node.classList.toggle('local-selected',node.dataset.registerPath===JSON.stringify(localPath)&&node.dataset.childId===localSelectedId);
+ updateStageControls();
 }
 function selectLocalItem(id){
  const local=currentLocalRegister();
@@ -1698,6 +1698,22 @@ $('local-add-art').onclick=async()=>{
   await editLocal({op:'insert_clipart',artwork_id:art.id,embedded,width_mm:Number($('local-new-art-width').value)});
  }catch(e){status('Artwork: '+e.message,true);}
 };
+$('local-image-choose').onclick=()=>$('local-image-file').click();
+$('local-image-file').addEventListener('change',async event=>{
+ const file=event.target.files?.[0];event.target.value='';
+ if(!file||!currentLocalRegister()||$('local-image-choose').disabled)return;
+ const path=JSON.stringify(localPath),identity=doc.id,revision=doc.revision;
+ const width=Number($('local-new-art-width').value);
+ $('local-image-choose').disabled=true;
+ try{
+  const image=await prepareImportedImage(file);
+  if(doc?.id!==identity||doc.revision!==revision||JSON.stringify(localPath)!==path||!currentLocalRegister()){
+   status('Register changed; choose the image again',true);return;
+  }
+  if(await editLocal({op:'insert_image',...image,width_mm:width}))status('Image added to register');
+ }catch(error){status('Image: '+error.message,true);}
+ finally{$('local-image-choose').disabled=false;}
+});
 function beginLinkPlacement(path,source){
  const scope=path.length?currentLocalRegister():doc;
  const relation=scope?.relations?.find(r=>r.source_id===source);
@@ -1819,9 +1835,17 @@ $('link-remove').onclick=async()=>{
   closePanels();
 };
 let lastStageSelection=null;
+function stageSelection(){
+ const local=currentLocalRegister();
+ if(!local)return {local:false,items:selectedItems(),range:selectedRange()};
+ const index=local.items.findIndex(i=>i.id===localSelectedId);
+ // No selected child means the explicit current register scope.
+ const range=index<0?{start:0,end:local.items.length}:{start:index,end:index+1};
+ return {local:true,items:local.items.slice(range.start,range.end),range};
+}
 function selectedStageArt(){
- const items=selectedItems();
- return items.length===1&&['clipart','image'].includes(items[0].type)?items[0]:null;
+ const selection=stageSelection();
+ return selection.items.length===1&&(!selection.local||localSelectedId)&&['clipart','image'].includes(selection.items[0].type)?selection.items[0]:null;
 }
 function loadStageFields(item){
  const stage=item.stage||{importance:null,role:'free',medium:'free',scale:1,body_span:null,ground_y:1,
@@ -1838,14 +1862,15 @@ function loadStageFields(item){
 function updateStageControls(){
  const item=selectedStageArt();
  $('stage-properties').hidden=!item;
- const key=item?doc.id+':'+item.id+':'+doc.revision:null;
+ const key=item?doc.id+':'+item.id+':'+doc.revision+':'+JSON.stringify(localPath):null;
  if(item&&key!==lastStageSelection)loadStageFields(item);
  lastStageSelection=key;
- const selected=selectedItems();
+ const selection=stageSelection(),selected=selection.items;
  const candidates=selected.length===1&&selected[0].type==='register'?selected[0].items:selected;
  const figures=candidates.filter(o=>o.stage?.role==='figure'&&o.stage.body_span!==null);
+ const scope=selection.local?(localSelectedId?'local selection':'current register'):'selected scope';
  $('stage-adjust').disabled=!figures.length;
- $('stage-summary').textContent=figures.length?figures.length+' calibrated figure(s) in selected scope':'Select or calibrate a figure';
+ $('stage-summary').textContent=figures.length?figures.length+' calibrated figure(s) in '+scope:'Select or calibrate a figure in '+scope;
 }
 function stageFromFields(item){
  const optional=(id,divisor=1)=>$(id).value.trim()===''?null:Number($(id).value)/divisor;
@@ -1862,14 +1887,15 @@ async function saveStage(adjust){
  const item=selectedStageArt();if(!item)return;
  const action={op:'set_stage',id:item.id,stage:stageFromFields(item)};
  if(adjust)action.reference_units=Number($('stage-reference').value);
- if(await apply(action))status(adjust?'Figure adjusted':'Stage properties saved');
+ if(await (currentLocalRegister()?editLocal(action):apply(action)))status(adjust?'Figure adjusted':'Stage properties saved');
 }
 $('stage-save').onclick=()=>saveStage(false);
 $('stage-save-adjust').onclick=()=>saveStage(true);
 $('stage-adjust').onclick=async()=>{
- const range=selectedRange();if(!range)return;
- if(await apply({op:'adjust_scene',index:range.start,count:range.end-range.start,reference_units:Number($('stage-reference').value)}))
-  status('Selected scene adjusted');
+ const selection=stageSelection(),range=selection.range;
+ if(!range||range.end<=range.start)return;
+ const action={op:'adjust_scene',index:range.start,count:range.end-range.start,reference_units:Number($('stage-reference').value)};
+ if(await (selection.local?editLocal(action):apply(action)))status(selection.local?'Local scene adjusted':'Selected scene adjusted');
 };
 function selectedRegister(){const selected=selectedItems();
  return selected.length===1&&selected[0]?.type==='register'?selected[0]:null;}
