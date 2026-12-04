@@ -1564,7 +1564,8 @@ function localObjectName(item){
 function refreshLocalEditor(){
  const local=currentLocalRegister();
  $('local-register-editor').hidden=!local;
- for(const id of ['register-create','register-wrap','register-update','register-unwrap','register-edit-content'])$(id).disabled=Boolean(local);
+ for(const id of ['register-create','register-wrap'])$(id).disabled=Boolean(local);
+ for(const id of ['register-update','register-unwrap','register-edit-content'])$(id).disabled=Boolean(local)||!selectedRegister();
  if(!local){if(localPath.length)resetLocalEditor();for(const node of $('pages').querySelectorAll('.local-selected'))node.classList.remove('local-selected');updateStageControls();return;}
  const key=doc.id+':'+doc.revision+':'+localPath.join('/')+':'+localSelectedId;
  if(key!==localFieldsKey){
@@ -1635,6 +1636,8 @@ async function editLocal(command){
 }
 $('register-edit-content').onclick=()=>{
  const item=selectedRegister();if(!item){status('Select a register first',true);return;}
+ // Reconcile the single-selection ID with the range before entering the scope.
+ selectionAnchorId=item.id;selectionFocusId=item.id;selectedId=item.id;
  localDocumentId=doc.id;localPath=[item.id];localSelectedId=null;localWordEdit=false;localFieldsKey=null;
  refreshLocalEditor();updateFormatState();renderComposer();updateObjectQuickActions();
  $('local-register-editor').scrollIntoView({block:'nearest'});
@@ -1866,7 +1869,7 @@ function updateStageControls(){
  if(item&&key!==lastStageSelection)loadStageFields(item);
  lastStageSelection=key;
  const selection=stageSelection(),selected=selection.items;
- const candidates=selected.length===1&&selected[0].type==='register'?selected[0].items:selected;
+ const candidates=selected.length===1&&selected[0].type==='register'&&(!selection.local||localSelectedId)?selected[0].items:selected;
  const figures=candidates.filter(o=>o.stage?.role==='figure'&&o.stage.body_span!==null);
  const scope=selection.local?(localSelectedId?'local selection':'current register'):'selected scope';
  $('stage-adjust').disabled=!figures.length;
@@ -1893,7 +1896,7 @@ $('stage-save').onclick=()=>saveStage(false);
 $('stage-save-adjust').onclick=()=>saveStage(true);
 $('stage-adjust').onclick=async()=>{
  const selection=stageSelection(),range=selection.range;
- if(!range||range.end<=range.start)return;
+ if(!range||range.end<=range.start||$('stage-adjust').disabled)return;
  const action={op:'adjust_scene',index:range.start,count:range.end-range.start,reference_units:Number($('stage-reference').value)};
  if(await (selection.local?editLocal(action):apply(action)))status(selection.local?'Local scene adjusted':'Selected scene adjusted');
 };

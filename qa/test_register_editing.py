@@ -66,11 +66,11 @@ class RegisterEditingTests(unittest.TestCase):
         s=DocumentSession();s.open(doc)
         stage={**art['stage'],'role':'figure','body_span':.8}
         s.edit(self.action(outer,inner,{'op':'set_stage','id':art['id'],
-            'stage':stage,'reference_units':6}))
+            'stage':stage,'reference_units':8}))
         changed=deepcopy(s.document)
         adjusted=changed['items'][0]['items'][0]['items'][1]
         units=inner['style_profile']['grid_rows']
-        self.assertAlmostEqual(adjusted['width_mm']*asset_ratio(adjusted)*.8,50/units*6)
+        self.assertAlmostEqual(adjusted['width_mm']*asset_ratio(adjusted)*.8,50/units*8)
         self.assertEqual(adjusted['id'],art['id'])
         self.assertEqual(changed['items'][1],doc['items'][1])
         self.assertEqual(changed['items'][0]['items'][0]['items'][0],w)
@@ -79,7 +79,7 @@ class RegisterEditingTests(unittest.TestCase):
         self.assertEqual(s.document['items'],doc['items'])
         s.history('redo')
         self.assertEqual(s.document['items'],changed['items'])
-        s.edit(self.action(outer,inner,{'op':'adjust_scene','index':0,'count':2,'reference_units':4}))
+        s.edit(self.action(outer,inner,{'op':'adjust_scene','index':0,'count':2,'reference_units':7}))
         resized=s.document['items'][0]['items'][0]['items'][1]
-        self.assertAlmostEqual(resized['width_mm']*asset_ratio(resized)*.8,50/units*4)
+        self.assertAlmostEqual(resized['width_mm']*asset_ratio(resized)*.8,50/units*7)
         self.assertEqual(s.document['items'][1],doc['items'][1])

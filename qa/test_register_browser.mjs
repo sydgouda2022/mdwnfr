@@ -33,7 +33,8 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await page.locator('#redo').click();
   await page.locator('.register-object').waitFor({state:'visible',timeout:90000});
   assert.equal(await page.locator('.register-word').count(),2);
-  await page.locator('.register-object').click({force:true});
+  await page.locator('.register-object').press('Enter');
+  await page.locator('.register-object.selected').waitFor({state:'visible'});
   if(!await page.locator('#format-panel').isVisible())await page.locator('#format-toggle').click();
   await page.evaluate(()=>document.querySelector('#format-panel details.technical-controls').open=true);
   await page.locator('#register-edit-content').click();
@@ -50,7 +51,14 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   assert.equal(await page.locator('.register-word').count(),2);
   if(!await page.locator('#format-panel').isVisible())await page.locator('#format-toggle').click();
   await page.evaluate(()=>document.querySelector('#format-panel details.technical-controls').open=true);
-  if(!await page.locator('#local-register-editor').isVisible())await page.locator('#register-edit-content').click();
+  if(!await page.locator('#local-register-editor').isVisible()){
+   if(!await page.locator('.register-object.selected').count()){
+    await page.locator('.register-object').press('Enter');
+    if(!await page.locator('#format-panel').isVisible())await page.locator('#format-toggle').click();
+    await page.evaluate(()=>document.querySelector('#format-panel details.technical-controls').open=true);
+   }
+   await page.locator('#register-edit-content').click();
+  }
   const png=await page.evaluate(()=>{
    const canvas=document.createElement('canvas');canvas.width=32;canvas.height=32;
    const ctx=canvas.getContext('2d');ctx.fillStyle='#4686aa';ctx.fillRect(0,0,32,32);
