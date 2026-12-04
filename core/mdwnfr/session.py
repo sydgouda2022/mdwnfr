@@ -67,6 +67,8 @@ class DocumentSession:
             props={key:after[key]
                    for key in ('name','direction','surface','font_size_pt','papyrus_height_mm')
                    if before[key] != after[key]}
+            if before.get('style_profile') != after.get('style_profile'):
+                props['style_profile'] = after.get('style_profile')
             if validated_margins(before) != validated_margins(after):
                 props['margins_mm'] = validated_margins(after)
             return {'kind':'properties','properties':props}

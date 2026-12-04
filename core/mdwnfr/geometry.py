@@ -53,3 +53,51 @@ class Grid:
         if not 0 < units <= self.rows:
             raise ValueError("Child grid height must fit the parent")
         return Grid(self.to_mm(units), self.rows if rows is None else rows)
+
+
+# A snapshot belongs to the document, not to a mutable global catalogue.
+# This draft uses the agreed Middle Kingdom reference, but its numerical
+# defaults are engineering parameters pending verification against sources.
+def default_style_profile() -> dict:
+    return {"id": "middle-kingdom-draft-v1", "name": "Middle Kingdom (draft)",
+            "period": "middle-kingdom", "status": "provisional",
+            "grid_rows": DEFAULT_GRID_ROWS, "reference_unit_mm": 15.0}
+
+
+def validate_style_profile(profile: dict) -> None:
+    if not isinstance(profile, dict) or set(profile) != set(default_style_profile()):
+        raise ValueError("Invalid style profile snapshot")
+    for key in ("id", "name", "period"):
+        value = profile[key]
+        if not isinstance(value, str) or not value.strip() or len(value) > 120:
+            raise ValueError("Invalid style profile " + key)
+    if profile["status"] not in ("provisional", "custom"):
+        raise ValueError("Invalid style profile status")
+    rows = profile["grid_rows"]
+    if type(rows) is not int or not 8 <= rows <= 80:
+        raise ValueError("Profile grid must have 8–80 rows")
+    reference = _finite_number(profile["reference_unit_mm"], "profile reference unit")
+    if not 5 <= reference <= 40:
+        raise ValueError("Profile reference unit must be 5–40 mm")
+
+
+def document_grid(document: dict) -> Grid:
+    if document.get("surface") != "papyrus":
+        raise ValueError("Grid requires a papyrus document")
+    profile = document.get("style_profile")
+    if profile is not None:
+        validate_style_profile(profile)
+    return Grid(document["papyrus_height_mm"],
+                DEFAULT_GRID_ROWS if profile is None else profile["grid_rows"])
+
+
+def writing_scale(document: dict) -> float:
+    """Ratio between the current grid and the stored reference grid.
+
+    The font-size control remains a relative multiplier; unprofiled saved
+    documents and physical paper fixtures retain their original geometry.
+    """
+    profile = document.get("style_profile")
+    if document.get("surface") != "papyrus" or profile is None:
+        return 1.0
+    return document_grid(document).unit_mm / profile["reference_unit_mm"]

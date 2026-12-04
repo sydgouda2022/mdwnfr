@@ -13,7 +13,7 @@ from pathlib import Path
 import json, math, re, base64
 from .tables import table, validate_table, cell_at, cell, MAX_ROWS, MAX_COLS, TableError
 from .cartouches import validate_cartouche, MAX_CARTOUCHE_WORDS
-from .geometry import DEFAULT_PAPYRUS_HEIGHT_MM
+from .geometry import DEFAULT_PAPYRUS_HEIGHT_MM, validate_style_profile
 
 SURFACES = {"A4": (297.0, 210.0), "A3": (420.0, 297.0), "A2": (594.0, 420.0)}
 SUPPORTED = {"word", "table", "cartouche", "image", "clipart"}
@@ -299,6 +299,11 @@ def assert_document(doc: dict) -> None:
         raise DocumentError("Invalid document schema")
     valid_name(doc.get("name"))
     validated_margins(doc)
+    if doc.get("style_profile") is not None:
+        try:
+            validate_style_profile(doc["style_profile"])
+        except ValueError as exc:
+            raise DocumentError(str(exc)) from exc
     ids: set[str] = set()
     def check_stream(items: list) -> None:
         if not isinstance(items, list):
@@ -624,10 +629,10 @@ def transaction(document: dict, action: dict) -> dict:
             obj = items.pop(idx)
             items.insert(index, obj)
     elif op == "set_document":
-        allowed = ("name", "direction", "font_size_pt", "surface", "papyrus_height_mm", "margins_mm")
+        allowed = ("name", "direction", "font_size_pt", "surface", "papyrus_height_mm", "margins_mm", "style_profile")
         for key in allowed:
             if key in action:
-                result[key] = action[key]
+                result[key] = deepcopy(action[key]) if key == "style_profile" else action[key]
         result["name"] = valid_name(result["name"])
         if result["direction"] not in ("ltr", "rtl"):
             raise DocumentError("Invalid direction")

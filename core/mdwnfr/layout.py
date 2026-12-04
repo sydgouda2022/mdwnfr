@@ -15,10 +15,11 @@ from .silhouette import free_sectors, free_word_starts, solid_object_mask, carto
 from .tables import typeset_table, paginate_table, TableError
 from .cartouches import typeset_cartouche, CartoucheError
 from .typography import divider_stroke_mm
+from .geometry import writing_scale
 
 MARGIN_MM = 18.0
 PT_TO_MM = 25.4 / 72.0
-LAYOUT_PARAMETERS = ('id', 'direction', 'surface', 'font_size_pt', 'papyrus_height_mm', 'margins_mm')
+LAYOUT_PARAMETERS = ('id', 'direction', 'surface', 'font_size_pt', 'papyrus_height_mm', 'margins_mm', 'style_profile')
 
 
 def object_clearance_mm(column_width: float) -> float:
@@ -292,7 +293,7 @@ def _pack_pages(doc: dict, columns: list[dict], width: float, page_width: float,
                 continue
             index = round((col['x']-margins['left'])/width)
             word_slots.setdefault(index, []).extend(col.get('text_runs', ()))
-        divider_thickness = divider_stroke_mm(doc['font_size_pt'])
+        divider_thickness = divider_stroke_mm(doc['font_size_pt']) * writing_scale(doc)
         clearance = gap
         for index in sorted(word_slots):
             if index+1 not in word_slots:
@@ -356,7 +357,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
     surface = doc['surface']
     papyrus = surface == 'papyrus'
     margins = validated_margins(doc)
-    width = column_width_mm(doc['font_size_pt'])
+    width = column_width_mm(doc['font_size_pt']) * writing_scale(doc)
     if papyrus:
         page_width, page_height, capacity = 0.0, float(doc['papyrus_height_mm']), None
     else:

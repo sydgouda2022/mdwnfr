@@ -50,7 +50,7 @@ def summarize_layout(snapshot: dict) -> dict:
             "warnings": snapshot["warnings"], "pages": pages}
 
 
-PROPERTY_KEYS = frozenset(('name', 'direction', 'surface', 'font_size_pt', 'papyrus_height_mm', 'margins_mm'))
+PROPERTY_KEYS = frozenset(('name', 'direction', 'surface', 'font_size_pt', 'papyrus_height_mm', 'margins_mm', 'style_profile'))
 
 
 class LayoutRevisionConflict(DocumentError):
