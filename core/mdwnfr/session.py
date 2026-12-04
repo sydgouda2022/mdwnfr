@@ -82,7 +82,7 @@ class DocumentSession:
                   'set_table_cell','table_insert_row','table_delete_row',
                   'table_insert_column','table_delete_column','set_table_width','replace_table',
                   'set_cartouche_orientation','set_cartouche_words','replace_cartouche',
-                  'set_nested_position','replace_register','append_register_word'):
+                  'set_nested_position','replace_register','append_register_word','edit_register'):
             index = next(i for i,item in enumerate(after['items']) if item['id']==action['id'])
             return {'kind':'update','updates':[{'index':index,'object':after['items'][index]}]}
         if op in ('relocate_clipart','relocate_image','relocate_nested'):

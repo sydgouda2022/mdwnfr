@@ -44,7 +44,7 @@ def recorded_transaction(document: dict, action: dict) -> dict:
                 'objects':before[index:index+count],'fresh_ids':False}
         redo = {'op':'splice','index':index,'delete_count':count,
                 'objects':[after[index]],'fresh_ids':False}
-    elif op in ('replace_register','append_register_word'):
+    elif op in ('replace_register','append_register_word','edit_register'):
         old = next(item for item in before if item['id']==action['id'])
         updated = next(item for item in after if item['id']==action['id'])
         undo = {'op':'replace_register','id':old['id'],'object':deepcopy(old)}

@@ -569,13 +569,13 @@ def _copy_object_with_new_ids(obj: dict) -> dict:
     return item
 
 
-def transaction(document: dict, action: dict) -> dict:
+def transaction(document: dict, action: dict, *, register_projection: bool = False) -> dict:
     """Apply one atomic edit to an isolated copy; never mutate the input.
 
     The caller provides base_revision to prevent stale UI transactions. Items
     retain stable IDs when edited/moved; their numeric indices may change.
     """
-    assert_document(document)
+    assert_document(document, register_projection=register_projection)
     base = action.get("base_revision", document["revision"])
     if base != document["revision"]:
         raise RevisionConflict(f"Expected revision {base}; current {document['revision']}")
@@ -583,7 +583,36 @@ def transaction(document: dict, action: dict) -> dict:
     result = document.copy()
     items = document["items"].copy()
     result["items"] = items
-    if op == "splice":
+    if op == 'edit_register':
+        path=action.get('path')
+        command=action.get('command')
+        if (not isinstance(path,list) or not 1<=len(path)<=MAX_REGISTER_DEPTH
+                or any(not isinstance(i,str) for i in path) or path[0]!=action.get('id')
+                or not isinstance(command,dict)):
+            raise DocumentError('Invalid register edit path')
+        allowed={'insert_word','replace_signs','set_word_style','set_styles','delete','move',
+                 'insert_register','replace_register','wrap_register','insert_existing','splice',
+                 'insert_clipart','insert_image','set_clipart','set_image','set_nested_position',
+                 'set_stage','adjust_scene','set_document'}
+        if command.get('op') not in allowed or 'base_revision' in command:
+            raise DocumentError('Unsupported local register command')
+        if command['op']=='set_document' and set(command)-{'op','relations','direction','style_profile','font_size_pt'}:
+            raise DocumentError('Edit register geometry through its parent')
+        def edit_branch(stream, depth):
+            index=_locate(stream,path[depth])
+            if index<0 or stream[index]['type']!='register':
+                raise DocumentError('Register path no longer exists')
+            node=stream[index].copy()
+            if depth+1<len(path):
+                node['items']=stream[index]['items'].copy()
+                edit_branch(node['items'],depth+1)
+            else:
+                changed=transaction(register_document(node),command,register_projection=True)
+                for key in ('items','relations','direction','font_size_pt','style_profile'):
+                    node[key]=changed[key]
+            stream[index]=node
+        edit_branch(items,0)
+    elif op == "splice":
         # A single atomic replacement of a contiguous logical selection.
         # Clipboard imports get fresh IDs; history replay restores exact IDs.
         index = action.get("index")
@@ -918,7 +947,7 @@ def transaction(document: dict, action: dict) -> dict:
             raise DocumentError("Invalid surface")
         if not 6 <= float(result["font_size_pt"]) <= 72:
             raise DocumentError("Font size must be 6–72 pt")
-        if not 80 <= float(result["papyrus_height_mm"]) <= 2000:
+        if not (20 if register_projection else 80) <= float(result["papyrus_height_mm"]) <= 2000:
             raise DocumentError("Papyrus height outside allowed range")
         if result['surface'] == 'papyrus':
             # A papyrus has one margin on every side. Convert the current
@@ -931,9 +960,9 @@ def transaction(document: dict, action: dict) -> dict:
     else:
         raise DocumentError(f"Unknown command: {op}")
     result["revision"] += 1
-    assert_document(result)
+    assert_document(result, register_projection=register_projection)
     # Geometry preflight is deliberately delegated to the same compositor,
     # never approximated with a competing document-side layout algorithm.
     from .layout import validate_linked_geometry
-    validate_linked_geometry(document,result)
+    validate_linked_geometry(document,result,register_projection=register_projection)
     return result
