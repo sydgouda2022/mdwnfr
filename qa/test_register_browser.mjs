@@ -33,8 +33,23 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await page.locator('#redo').click();
   await page.locator('.register-object').waitFor({state:'visible',timeout:90000});
   assert.equal(await page.locator('.register-word').count(),2);
+  await page.locator('.register-object').click({force:true});
+  if(!await page.locator('#format-panel').isVisible())await page.locator('#format-toggle').click();
+  await page.evaluate(()=>document.querySelector('#format-panel details.technical-controls').open=true);
+  await page.locator('#register-edit-content').click();
+  await page.locator('#local-object').selectOption(ids[0]);
+  await page.locator('#local-ink').fill('#ac2533');
+  await page.locator('#local-save-word').click();
+  const child=page.locator('.register-word[data-child-id="'+ids[0]+'"]');
+  await child.locator('svg text[fill="#ac2533"]').first().waitFor({state:'attached',timeout:90000});
+  await page.locator('#format-toggle').click();
+  await page.locator('#undo').click();
+  await page.waitForFunction(id=>document.querySelector('.register-word[data-child-id="'+id+'"] svg text')?.getAttribute('fill')==='#192433',ids[0],{timeout:90000});
+  await page.locator('#redo').click();
+  await child.locator('svg text[fill="#ac2533"]').first().waitFor({state:'attached',timeout:90000});
+  assert.equal(await page.locator('.register-word').count(),2);
   assert.deepEqual(errors,[]);
-  console.log('PASS '+name+' register wrap, stable IDs, recursive rendering and undo/redo');
+  console.log('PASS '+name+' register wrap, stable IDs, scoped word editing and undo/redo');
   await context.close();
  }finally{await browser.close();}
 }

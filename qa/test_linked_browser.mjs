@@ -69,8 +69,23 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   },{artId,originalWidth},{timeout:90000});
   const [adjustedX,adjustedY]=await anchor();
   assert(Math.abs(adjustedX-.5)<.001);assert(Math.abs(adjustedY-.2)<.001);
+  await word.click({force:true});
+  if(!await page.locator('#format-panel').isVisible())await page.locator('#format-toggle').click();
+  await page.evaluate(()=>document.querySelector('#format-panel details.technical-controls').open=true);
+  await page.locator('#link-place').click();
+  // Dispatch a pointer-position click through the same page capture route.
+  await art.evaluate(node=>{
+   const r=node.getBoundingClientRect();
+   node.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,clientX:r.left+.3*r.width,clientY:r.top+.4*r.height}));
+  });
+  await page.waitForFunction(({artId,wordId})=>{
+   const a=document.querySelector('#pages [data-id="'+artId+'"]'),b=document.querySelector('#pages [data-id="'+wordId+'"]');
+   return a&&b&&Math.abs((parseFloat(b.style.left)-parseFloat(a.style.left))/parseFloat(a.style.width)-.3)<.01;
+  },{artId,wordId},{timeout:90000});
+  const [placedX,placedY]=await anchor();
+  assert(Math.abs(placedX-.3)<.01);assert(Math.abs(placedY-.4)<.01);
   assert.deepEqual(errors,[]);
-  console.log('PASS '+name+' stable semantic link and calibrated stage adjustment');
+  console.log('PASS '+name+' semantic link, stage adjustment and visual anchor placement');
   await context.close();
  }finally{await browser.close();}
 }
