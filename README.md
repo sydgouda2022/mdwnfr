@@ -6,9 +6,7 @@ published application is https://mdwnfr.sydgouda.workers.dev/.
 
 ## Canonical application
 
-The Documents library is the initial view: an iPhone list and iPad document
-grid, a floating lower-right + to create a document, and contextual ellipsis
-actions for Rename and Delete. Documents and learning preferences are saved
+The Documents library is the initial view: iPhone list and iPad grid defaults, persistent view/sort choices, a floating lower-right +, uniform white/gold Y3 thumbnails, and contextual Pin/Unpin, Rename, Export and Delete. Pinned names sort alphabetically above other files; unpinned files sort by name or last opened. Names are unique across Documents and Trash. Trash supports individual and multiple restoration and confirmed atomic emptying. Documents and learning preferences are saved
 locally in the canonical `mdwnfr-documents` IndexedDB database. No earlier
 document database is opened or migrated. Documents can be exported as complete
 editable files and imported into the current schema. Deleted files stay in local Trash

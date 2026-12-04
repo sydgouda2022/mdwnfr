@@ -1,4 +1,4 @@
-import {save,load,list,listTrash,moveToTrash,restoreFromTrash,remove,loadProfile,updateProfile,countWords} from './storage.js';
+import {save,load,list,listTrash,moveToTrash,restoreFromTrash,restoreSelected,emptyTrash,markOpened,setPinned,checkName,nextUntitled,loadProfile,updateProfile,countWords} from './storage.js';
 import {createKeyboardFromData} from './vendor/hieroglyphic/keyboard_api.mjs';
 import {OTHER_SIGNS} from './keyboard_extra.mjs';
 import {NO_MIRROR_HIEROGLYPHS,mirrorSign,reverseVisualQuadrat} from './hieroglyph_facing.mjs';
@@ -526,6 +526,15 @@ function showPageInViewport(index){
  renderPageDetails(index);drawInsertionCaret();drawSelectionHandles();
 }
 let libraryBusy=false;
+const libraryPrefs=(()=>{
+ try{const p=JSON.parse(localStorage.getItem('mdwnfr-library-view')||'{}');return {sort:p.sort==='name'?'name':'recent',view:['list','grid'].includes(p.view)?p.view:null};}
+ catch{return {sort:'recent',view:null};}
+})();
+function libraryView(){return libraryPrefs.view||(matchMedia('(max-width: 720px)').matches?'list':'grid');}
+function libraryPreferencesChanged(){
+ try{localStorage.setItem('mdwnfr-library-view',JSON.stringify(libraryPrefs));}catch{}
+ void renderDocList().catch(e=>showLibraryError(e.message));
+}
 const libraryScreen=$('library-screen');
 const editorScreen=$('editor-screen');
 // Exactly one floating inspector is visible at a time; panels never resize the page.
@@ -2041,6 +2050,7 @@ async function openDocument(id){
   caretIndex=doc.items.length;
   showEditor();alignInitialWritingSurface=true;refreshZoomOptions();setUiFromDoc();drawKeys();renderComposer();
   await reflow();
+  await markOpened(id);
  }catch(e){
   showLibrary();showLibraryError('Unable to open document: '+e.message);
   status('Could not open document',true);
@@ -2066,9 +2076,7 @@ async function createDocument(){
  if(libraryBusy||!ready)return;
  setLibraryBusy(true);showLibraryError();
  try{
-  const names=new Set((await list()).map(d=>d.name));
-  let name='Untitled';
-  for(let i=2;names.has(name);i++)name='Untitled '+i;
+  const name=await nextUntitled();
   const entry=(await rpc('new',{name})).document;
   await save(entry,null);
   setLibraryBusy(false);
@@ -2960,7 +2968,7 @@ $('backspace').onclick=()=>{if(commitPending)return;buffer.pop();renderComposer(
 for(const tab of document.querySelectorAll('.tab'))tab.onclick=()=>{activeGroup=tab.dataset.tab;drawKeys();requestAnimationFrame(keepWritingTargetVisible);};
 $('zoom').onchange=e=>{zoomChoice=e.target.value;repaintCurrentLayout();};
 window.addEventListener('resize',()=>{if(!editorScreen.hidden&&zoomChoice.startsWith('fit-'))repaintCurrentLayout();});
-$('docname').onchange=async e=>{const name=e.target.value.trim();if(!name){e.target.value=doc.name;return;}await apply({op:'set_document',name});if(doc)document.title='MdwNfr — '+doc.name;};
+$('docname').onchange=async e=>{const name=e.target.value.trim();if(!doc)return;try{await checkName(name,doc.id);await apply({op:'set_document',name});if(doc)document.title='MdwNfr — '+doc.name;}catch(error){if(doc)e.target.value=doc.name;status(error.message,true);}};
 $('surface').onchange=async e=>{if(await apply({op:'set_document',surface:e.target.value})){refreshZoomOptions();repaintCurrentLayout();}};
 $('font-size').onchange=e=>apply({op:'set_document',font_size_pt:Number(e.target.value)});
 $('direction').onchange=e=>apply({op:'set_document',direction:e.target.value});
@@ -3088,38 +3096,60 @@ $('library-import-file').onchange=async event=>{
   if(record?.schema!==1||!Array.isArray(record?.items))
    throw Error('Not a current MdwNfr document backup');
   const response=await rpc('import_document',{document:record});
-  await save(response.document,null);
+  let imported=response.document,name=record.name;
+  for(;;){
+   try{await checkName(name);break;}
+   catch(error){
+    const choice=await modal({title:'Choose a unique document name',description:error.message,action:'Import',initialValue:imported.name});
+    if(!choice.confirmed)return;
+    name=choice.value;
+   }
+  }
+  if(imported.name!==name)imported=(await rpc('transact',{document:imported,action:{op:'set_document',name,base_revision:imported.revision}})).document;
+  await save(imported,null);
   await renderDocList();
  }catch(error){showLibraryError('Import failed: '+error.message);}
  finally{setLibraryBusy(false);}
 };
+let trashBusy=false;
 async function showTrash(){
- const panel=$('library-trash-dialog'),root=$('library-trash-items');
- const entries=await listTrash();root.replaceChildren();
+ const panel=$('library-trash-dialog'),root=$('library-trash-items'),error=$('trash-error');
+ const entries=(await listTrash()).sort((a,b)=>(b.deleted_at||'').localeCompare(a.deleted_at||'')||a.name.localeCompare(b.name));
+ root.replaceChildren();error.hidden=true;
+ const selected=new Set(),restoreButton=$('trash-restore-selected'),emptyButton=$('trash-empty');
+ function refresh(){restoreButton.disabled=trashBusy||!selected.size;restoreButton.textContent=selected.size?'Restore selected ('+selected.size+')':'Restore selected';emptyButton.disabled=trashBusy||!entries.length;}
+ async function perform(action){
+  if(trashBusy)return;trashBusy=true;refresh();
+  try{await action();await renderDocList();trashBusy=false;await showTrash();}
+  catch(e){trashBusy=false;error.textContent=e.message;error.hidden=false;refresh();}
+ }
  if(!entries.length)root.textContent='Trash is empty.';
  for(const entry of entries){
   const row=document.createElement('div');row.className='trash-entry';
+  const check=document.createElement('input');check.type='checkbox';check.setAttribute('aria-label','Select '+entry.name);
+  check.onchange=()=>{if(check.checked)selected.add(entry.id);else selected.delete(entry.id);refresh();};
   const title=document.createElement('strong');title.textContent=entry.name;
   const restore=document.createElement('button');restore.type='button';restore.textContent='Restore';
-  restore.onclick=async()=>{try{await restoreFromTrash(entry.id,entry.revision);await renderDocList();await showTrash();}
-   catch(error){showLibraryError('Restore failed: '+error.message);}};
-  const purge=document.createElement('button');purge.type='button';purge.textContent='Delete forever';
-  purge.onclick=async()=>{
-   panel.hidden=true;
-   const decision=await modal({title:'Delete permanently?',description:'Delete “'+entry.name+'” and its local checkpoints permanently?',action:'Delete forever',destructive:true});
-   if(decision.confirmed){try{await remove(entry.id,entry.revision);}
-    catch(error){showLibraryError('Permanent deletion failed: '+error.message);}}
-   await showTrash();
-  };
-  row.append(title,restore,purge);root.append(row);
+  restore.onclick=()=>perform(()=>restoreFromTrash(entry.id,entry.revision));
+  row.append(check,title,restore);root.append(row);
  }
- panel.hidden=false;$('library-trash-close').focus();
+ restoreButton.onclick=()=>perform(()=>restoreSelected(entries.filter(e=>selected.has(e.id))));
+ emptyButton.onclick=async()=>{
+  if(trashBusy||!entries.length)return;
+  trashBusy=true;refresh();panel.hidden=true;
+  const decision=await modal({title:'Empty Trash?',description:'Permanently delete all '+entries.length+' documents and their local checkpoints? This cannot be undone.',action:'Empty Trash',destructive:true});
+  panel.hidden=false;trashBusy=false;refresh();
+  if(decision.confirmed)await perform(()=>emptyTrash(entries));
+ };
+ refresh();panel.hidden=false;$('library-trash-close').focus();
 }
 $('library-trash').onclick=()=>{void showTrash().catch(e=>showLibraryError('Trash unavailable: '+e.message));};
-$('library-trash-close').onclick=()=>$('library-trash-dialog').hidden=true;
-$('library-trash-dialog').addEventListener('click',e=>{
- if(e.target===$('library-trash-dialog'))$('library-trash-dialog').hidden=true;
-});
+$('library-trash-close').onclick=()=>{if(!trashBusy)$('library-trash-dialog').hidden=true;};
+$('library-trash-dialog').addEventListener('click',e=>{if(!trashBusy&&e.target===$('library-trash-dialog'))$('library-trash-dialog').hidden=true;});
+$('library-sort').onchange=e=>{libraryPrefs.sort=e.target.value;libraryPreferencesChanged();};
+$('library-view-list').onclick=()=>{libraryPrefs.view='list';libraryPreferencesChanged();};
+$('library-view-grid').onclick=()=>{libraryPrefs.view='grid';libraryPreferencesChanged();};
+window.addEventListener('resize',()=>{if(!libraryPrefs.view&&!libraryScreen.hidden){const v=libraryView();$('doc-list').dataset.view=v;$('library-view-list').setAttribute('aria-pressed',String(v==='list'));$('library-view-grid').setAttribute('aria-pressed',String(v==='grid'));}});
 function closeLibraryMenus(){
  for(const more of document.querySelectorAll('#doc-list .document-more')){
   more.setAttribute('aria-expanded','false');
@@ -3133,42 +3163,28 @@ document.addEventListener('pointerdown',e=>{
 document.addEventListener('keydown',e=>{if(!libraryScreen.hidden&&e.key==='Escape')closeLibraryMenus();});
 async function renderDocList(){
  const root=$('doc-list');root.replaceChildren();
- const entries=(await list()).sort((a,b)=>(b.updated_at||b.created_at||'').localeCompare(a.updated_at||a.created_at||'')||
-  (b.revision||0)-(a.revision||0)||a.name.localeCompare(b.name));
+ const byName=(a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:'base'})||a.name.localeCompare(b.name)||a.id.localeCompare(b.id);
+ const entries=(await list()).sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)||(a.pinned||libraryPrefs.sort==='name'?byName(a,b):(b.last_opened_at||'').localeCompare(a.last_opened_at||'')||byName(a,b)));
+ const view=libraryView();root.dataset.view=view;$('library-sort').value=libraryPrefs.sort;
+ $('library-view-list').setAttribute('aria-pressed',String(view==='list'));$('library-view-grid').setAttribute('aria-pressed',String(view==='grid'));
  $('library-empty').hidden=entries.length>0;
  $('library-count').textContent=entries.length?entries.length+' document'+(entries.length===1?'':'s'):'';
+ let section=null;
  for(const entry of entries){
+  const pinned=!!entry.pinned;
+  if(section!==pinned){section=pinned;const heading=document.createElement('h2');heading.className='library-section-heading';heading.textContent=pinned?'Pinned':'Documents';root.append(heading);}
   const title=entry.name||'Untitled';
   const card=document.createElement('article');card.className='document-card';
   const open=document.createElement('button');open.className='document-open';open.type='button';
   open.setAttribute('aria-label','Open '+title);open.onclick=()=>{closeLibraryMenus();void openDocument(entry.id);};
   const preview=document.createElement('span');preview.className='document-preview';preview.setAttribute('aria-hidden','true');
-  const paper=document.createElement('span');paper.className='document-preview-page';paper.dataset.surface=entry.surface||'A4';
-  paper.dir=entry.direction==='ltr'?'ltr':'rtl';
-  const words=Array.isArray(entry.preview_words)?entry.preview_words.slice(0,12):[];
-  const types=Array.isArray(entry.object_types)?entry.object_types:[];
-  preview.title='Text excerpt and object types; not a page-layout thumbnail';
-  if(words.length){
-   const ink=document.createElement('span');ink.className='document-preview-ink';
-   for(let i=0;i<words.length;i+=3){const row=document.createElement('span');row.className='document-preview-line';row.textContent=words.slice(i,i+3).join(' ');ink.append(row);}
-   paper.append(ink);
-  }else if(types.length){
-   const sample=document.createElement('span');sample.className='document-preview-types';
-   sample.textContent=types.map(t=>({image:'▧',clipart:'𓅓',table:'▦',cartouche:'𓍹'})[t]||'◇').join('  ');
-   sample.title=types.join(', ')+' (contents not shown)';paper.append(sample);
-  }else{
-   const empty=document.createElement('span');empty.className='document-preview-placeholder';empty.textContent='𓏞';paper.append(empty);
-  }
-  preview.append(paper);
+  const logo=document.createElement('span');logo.className='document-logo';logo.textContent='𓏞';preview.append(logo);
   const detail=document.createElement('span');detail.className='document-details';
   const name=document.createElement('strong');name.className='document-name';name.textContent=title;
   const date=document.createElement('span');date.className='document-date';
-  const stamp=new Date(entry.updated_at||entry.created_at||'');
-  date.textContent=Number.isNaN(stamp.getTime())?'Saved locally':'Edited '+new Intl.DateTimeFormat(undefined,{year:'numeric',month:'short',day:'numeric'}).format(stamp);
-  const meta=document.createElement('span');meta.className='document-meta';
-  const total=entry.word_count??0;
-  meta.textContent=(entry.surface||'A4')+' · '+total+' '+(total===1?'word':'words')+(types.length?' · '+types.join(', '):'');
-  detail.append(name,date,meta);open.append(preview,detail);
+  const stamp=new Date(entry.last_opened_at||'');
+  date.textContent=Number.isNaN(stamp.getTime())?'Never opened':'Opened '+new Intl.DateTimeFormat(undefined,{year:'numeric',month:'short',day:'numeric'}).format(stamp);
+  detail.append(name,date);open.append(preview,detail);
   const controls=document.createElement('div');controls.className='document-actions';
   const more=document.createElement('button');more.type='button';more.className='document-more';
   more.textContent='⋯';more.setAttribute('aria-label','More options for '+title);more.setAttribute('aria-expanded','false');more.setAttribute('aria-haspopup','menu');
@@ -3187,7 +3203,9 @@ async function renderDocList(){
   };
   const del=document.createElement('button');del.type='button';del.className='document-action delete-action';del.textContent='Move to Trash';del.setAttribute('role','menuitem');
   del.onclick=()=>{closeLibraryMenus();void deleteDocument(entry.id);};
-  menu.append(rename,exportBtn,del);controls.append(more,menu);card.append(open,controls);root.append(card);
+  const pin=document.createElement('button');pin.type='button';pin.className='document-action';pin.textContent=entry.pinned?'Unpin':'Pin';pin.setAttribute('role','menuitem');
+  pin.onclick=async()=>{closeLibraryMenus();if(libraryBusy)return;try{await setPinned(entry.id,!entry.pinned);await renderDocList();}catch(e){showLibraryError(e.message);}};
+  menu.append(pin,rename,exportBtn,del);controls.append(more,menu);card.append(open,controls);root.append(card);
  }
  setLibraryBusy(libraryBusy);
 }

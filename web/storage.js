@@ -47,6 +47,17 @@ function pruneSnapshotMetadata(records,now,protectedKey=null){
 }
 
 let connection=null;
+export function nameKey(name){return String(name??'').trim().normalize('NFC').toLowerCase();}
+function assertUniqueName(name,id,entries){
+ if(!nameKey(name))throw Error('Document name cannot be empty.');
+ if(entries.some(entry=>entry.id!==id&&nameKey(entry.name)===nameKey(name)))throw Error('A document with this name already exists (including Trash).');
+}
+export async function checkName(name,id=null){assertUniqueName(name,id,await operation('readonly',s=>s.getAll(),INDEX));}
+export async function nextUntitled(){
+ const names=new Set((await operation('readonly',s=>s.getAll(),INDEX)).map(x=>nameKey(x.name)));
+ let name='Untitled';for(let i=2;names.has(nameKey(name));i++)name='Untitled '+i;
+ return name;
+}
 // A small indexed Unicode snippet enables previews without loading embedded images.
 export function countWords(items){
  if(!Array.isArray(items))return 0;
@@ -168,10 +179,10 @@ async function mutateDocument(id,doc,expectedRevision=undefined){
      req.onsuccess=()=>{for(const meta of req.result){snapshots.delete(meta.key);metas.delete(meta.key);}};
     };
    }else{
-    const oldReq=docs.get(id),summaryReq=index.get(id);
+    const oldReq=docs.get(id),summaryReq=index.get(id),namesReq=index.getAll();
     let previous,oldIndex,loaded=0;
     const ready=()=>{
-     if(++loaded!==2)return;
+     if(++loaded!==3)return;
      const now=Date.now();
      // Compare the exact stored revision, not just whether it is lower
      // than the editor's revision. Several local edits may be coalesced.
@@ -180,6 +191,8 @@ async function mutateDocument(id,doc,expectedRevision=undefined){
      if(actual!==expected||(previous&&doc.revision<=previous.revision)){
       fail(new Error('Another tab modified this document. Unsaved edits remain here; export a backup before reopening.'));return;
      }
+     if(oldIndex?.deleted_at){fail(Error('Document is in Trash. Restore it before editing.'));return;}
+     try{assertUniqueName(doc.name,id,namesReq.result);}catch(e){fail(e);return;}
       const due=!oldIndex?.last_snapshot_at || now-oldIndex.last_snapshot_at>=SNAPSHOT_INTERVAL_MS;
      const previousDocument=previous||doc;
      const eligible=due&&previousDocument&&(!previous||previous.revision!==doc.revision);
@@ -187,7 +200,7 @@ async function mutateDocument(id,doc,expectedRevision=undefined){
      const canCapture=eligible&&bytes<=MAX_SNAPSHOT_BYTES;
      if(eligible&&bytes>MAX_SNAPSHOT_BYTES&&bytes<=MAX_LARGE_SNAPSHOT_BYTES)
       largeCandidate={document:previousDocument,at:now,bytes};
-     const updatedIndex={...summary(doc),...(oldIndex?.deleted_at?{deleted_at:oldIndex.deleted_at}:{}),created_at:oldIndex?.created_at||doc.created_at||new Date(now).toISOString(),updated_at:new Date(now).toISOString(),last_snapshot_at:oldIndex?.last_snapshot_at||0};
+     const updatedIndex={...summary(doc),pinned:!!oldIndex?.pinned,last_opened_at:oldIndex?.last_opened_at||'',created_at:oldIndex?.created_at||doc.created_at||new Date(now).toISOString(),updated_at:new Date(now).toISOString(),last_snapshot_at:oldIndex?.last_snapshot_at||0};
      docs.put(doc);
      if(canCapture){
       const key=snapshotKey(id,now),bytes=snapshotBytes(previousDocument);
@@ -207,7 +220,7 @@ async function mutateDocument(id,doc,expectedRevision=undefined){
      index.put(updatedIndex);
     };
     oldReq.onsuccess=()=>{previous=oldReq.result;ready();};
-    summaryReq.onsuccess=()=>{oldIndex=summaryReq.result;ready();};
+    summaryReq.onsuccess=()=>{oldIndex=summaryReq.result;ready();};namesReq.onsuccess=ready;
    }
   }catch(e){fail(e);return;}
   tx.oncomplete=()=>{
@@ -241,12 +254,13 @@ export async function restoreSnapshot(id,key,expectedRevision=undefined){
   const docs=tx.objectStore(STORE),index=tx.objectStore(INDEX);
   const snapshots=tx.objectStore(SNAPSHOTS),metas=tx.objectStore(SNAPSHOT_META);
   let restored=null;
-  const currentReq=docs.get(id),sourceReq=snapshots.get(key);
+  const currentReq=docs.get(id),sourceReq=snapshots.get(key),indexReq=index.get(id),namesReq=index.getAll();
   let current,source,count=0;
   const ready=()=>{
-   if(++count!==2)return;
-   if(!current||!source||source.document_id!==id||
+   if(++count!==4)return;
+   if(!current||!source||!indexReq.result||indexReq.result.deleted_at||source.document_id!==id||
        (expectedRevision!==undefined&&current.revision!==expectedRevision)){tx.abort();return;}
+   try{assertUniqueName(current.name,id,namesReq.result);}catch(e){tx.abort();return;}
    const now=Date.now(),checkpointBytes=snapshotBytes(current);
    // The 40 MiB budget limits AUTOMATIC history, not a mandatory rollback
    // checkpoint. IndexedDB quota is the real limit, and the single
@@ -255,10 +269,10 @@ export async function restoreSnapshot(id,key,expectedRevision=undefined){
    snapshots.put({key:originalKey,document_id:id,document:structuredClone(current)});
    metas.put({key:originalKey,document_id:id,captured_at:now,revision:current.revision,
               name:current.name||'Untitled',bytes:checkpointBytes,reason:'before-restore'});
-   restored={...structuredClone(source.document),id,revision:current.revision+1,
+   restored={...structuredClone(source.document),id,name:current.name,revision:current.revision+1,
              updated_at:new Date(now).toISOString()};
    docs.put(restored);
-   index.put({...summary(restored),last_snapshot_at:now});
+   index.put({...indexReq.result,...summary(restored),last_snapshot_at:now});
    const req=metas.index('by_document').getAll(IDBKeyRange.only(id));
    req.onsuccess=()=>{
     const checkpoint={key:originalKey,document_id:id,captured_at:now,revision:current.revision,
@@ -270,7 +284,7 @@ export async function restoreSnapshot(id,key,expectedRevision=undefined){
    };
   };
   currentReq.onsuccess=()=>{current=currentReq.result;ready();};
-  sourceReq.onsuccess=()=>{source=sourceReq.result;ready();};
+  sourceReq.onsuccess=()=>{source=sourceReq.result;ready();};indexReq.onsuccess=ready;namesReq.onsuccess=ready;
   tx.oncomplete=()=>resolve(restored);
   tx.onerror=()=>reject(tx.error||new Error('Restore failed'));
   tx.onabort=()=>reject(new Error('Restore could not preserve the current document; nothing was changed'));
@@ -294,7 +308,7 @@ async function changeTrash(id,expectedRevision,deleted){
   function ready(){
    if(++done!==2)return;
    const doc=docReq.result,summary=indexReq.result;
-   if(!doc||!summary||doc.revision!==expectedRevision){tx.abort();return;}
+   if(!doc||!summary||doc.revision!==expectedRevision||!!summary.deleted_at===deleted){tx.abort();return;}
    if(deleted)summary.deleted_at=new Date().toISOString();
    else delete summary.deleted_at;
    index.put(summary);
@@ -306,7 +320,48 @@ async function changeTrash(id,expectedRevision,deleted){
  });
 }
 export async function moveToTrash(id,revision){return changeTrash(id,revision,true);}
-export async function restoreFromTrash(id,revision){return changeTrash(id,revision,false);}
+async function activeMetadata(id,change){
+ const db=await database();
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction(INDEX,'readwrite'),store=tx.objectStore(INDEX),req=store.get(id);
+  req.onsuccess=()=>{const entry=req.result;if(!entry||entry.deleted_at){tx.abort();return;}store.put({...entry,...change});};
+  tx.oncomplete=()=>resolve();tx.onabort=()=>reject(Error('Document is no longer in the library.'));tx.onerror=()=>reject(tx.error||Error('Library update failed'));
+ });
+}
+export async function markOpened(id){return activeMetadata(id,{last_opened_at:new Date().toISOString()});}
+export async function setPinned(id,pinned){return activeMetadata(id,{pinned:!!pinned});}
+export async function restoreFromTrash(id,revision){return restoreSelected([{id,revision}]);}
+export async function restoreSelected(entries){
+ const db=await database();
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction(INDEX,'readwrite'),store=tx.objectStore(INDEX),req=store.getAll();
+  req.onsuccess=()=>{
+   const all=req.result,byId=new Map(all.map(e=>[e.id,e])),chosen=entries.map(e=>byId.get(e.id));
+   if(chosen.some((e,i)=>!e?.deleted_at||e.revision!==entries[i].revision)){tx.abort();return;}
+   try{for(const e of chosen)assertUniqueName(e.name,e.id,all);}catch(e){tx.abort();return;}
+   for(const e of chosen){delete e.deleted_at;store.put(e);}
+  };
+  tx.oncomplete=()=>resolve();tx.onabort=()=>reject(Error('Restore canceled: a document changed or its name conflicts.'));tx.onerror=()=>reject(tx.error||Error('Restore failed'));
+ });
+}
+export async function emptyTrash(entries){
+ const db=await database();
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction([STORE,INDEX,SNAPSHOTS,SNAPSHOT_META],'readwrite');
+  const docs=tx.objectStore(STORE),index=tx.objectStore(INDEX),snapshots=tx.objectStore(SNAPSHOTS),metas=tx.objectStore(SNAPSHOT_META);
+  const req=index.getAll();
+  req.onsuccess=()=>{
+   const current=req.result.filter(e=>e.deleted_at),expected=new Map(entries.map(e=>[e.id,e.revision]));
+   if(current.length!==expected.size||current.some(e=>expected.get(e.id)!==e.revision)){tx.abort();return;}
+   for(const e of current){
+    docs.delete(e.id);index.delete(e.id);
+    const history=metas.index('by_document').getAll(IDBKeyRange.only(e.id));
+    history.onsuccess=()=>{for(const m of history.result){snapshots.delete(m.key);metas.delete(m.key);}};
+   }
+  };
+  tx.oncomplete=()=>resolve();tx.onabort=()=>reject(Error('Trash changed; nothing was permanently deleted.'));tx.onerror=()=>reject(tx.error||Error('Empty Trash failed'));
+ });
+}
 export async function remove(id,expectedRevision){return mutateDocument(id,null,expectedRevision);}
 export async function loadProfile(){return (await operation('readonly',s=>s.get('profile'),PROFILE))||null;}
 // Atomic cross-tab profile operations: every change starts from persisted data.

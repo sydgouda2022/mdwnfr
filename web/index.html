@@ -17,9 +17,9 @@
 <div class="app" id="app">
   <!-- The Documents library is always the first screen. No editor is instantiated until open/create. -->
   <section id="library-screen" class="library-screen" aria-labelledby="library-title">
- <header class="library-header"><div class="library-header-inner"><span class="library-wordmark" lang="egy" aria-label="MdwNfr">𓌃𓄤𓂋𓆑</span><h1 id="library-title">Documents</h1><span id="library-state" class="library-status" role="status">Preparing editor…</span></div></header>
+ <header class="library-header"><div class="library-header-inner"><span class="library-wordmark" lang="egy" aria-label="MdwNfr">𓏞</span><h1 id="library-title">Documents</h1><span id="library-state" class="library-status" role="status">Preparing editor…</span></div></header>
  <main class="library-main">
-  <div class="library-toolbar"><h2>Recent</h2><span id="library-count" class="library-count" aria-live="polite"></span>
+  <div class="library-toolbar"><h2 class="visually-hidden">Sort and view</h2><label class="visually-hidden" for="library-sort">Sort documents</label><select id="library-sort"><option value="recent">Last opened</option><option value="name">Name (A–Z)</option></select><div class="library-view-controls" role="group" aria-label="Document view"><button id="library-view-list" type="button" aria-pressed="false">List</button><button id="library-view-grid" type="button" aria-pressed="false">Grid</button></div><span id="library-count" class="library-count" aria-live="polite"></span>
  <div class="library-file-actions"><button id="library-import" type="button" disabled>Import</button>
  <button id="library-trash" type="button">Trash</button></div>
  <input id="library-import-file" type="file" accept=".mdwnfr,.json,application/json" hidden aria-label="Choose MdwNfr editable backup"/></div>
@@ -28,12 +28,12 @@
   <p class="lexicon-notice" id="offline-notice" role="status" hidden></p>
    <button id="offline-retry" class="offline-retry" type="button" hidden>Retry offline setup</button>
   <div class="library-empty" id="library-empty" hidden><div class="library-empty-icon" aria-hidden="true">𓏞</div><h3>No documents yet</h3><p>Tap + to create your first document.</p></div>
-  <div class="document-grid" id="doc-list" aria-label="Recent documents"></div>
+  <div class="document-grid" id="doc-list" aria-label="Documents"></div>
  </main>
  <div id="library-trash-dialog" class="library-trash-dialog" role="dialog" aria-modal="true" aria-label="Recently deleted documents" hidden>
   <section class="library-trash-sheet"><header><h2>Trash</h2><button id="library-trash-close" type="button">Close</button></header>
   <p>These documents remain on this device until permanently removed. Clearing site data also clears Trash.</p>
-  <div id="library-trash-items" aria-live="polite"></div></section>
+  <p id="trash-error" role="alert" hidden></p><div id="library-trash-items" aria-live="polite"></div><div class="trash-actions"><button id="trash-restore-selected" type="button" disabled>Restore selected</button><button id="trash-empty" type="button" class="trash-danger">Empty Trash</button></div></section>
  </div>
  <button id="create-document" type="button" class="create-document library-create-fab" disabled aria-label="New document" title="New document"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
 </section>

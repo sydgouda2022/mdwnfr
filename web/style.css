@@ -601,3 +601,29 @@ button:disabled{opacity:.42;cursor:not-allowed}
  .insert-sheet:has(#insert-glyph-keyboard:not([hidden])) .insert-screen textarea{min-height:72px}
  .keyboard-panel .keys{min-height:55px}
 }
+
+/* Documents library: one shared responsive view with explicit user choice. */
+.library-wordmark{color:#b99555}
+.library-view-controls{display:flex;gap:4px}
+.library-toolbar select,.library-view-controls button{min-height:44px;border:1px solid #c8d8e5;background:#fff;border-radius:9px;padding:6px 10px;color:#173c5e}
+.library-view-controls button[aria-pressed=true]{background:#174572;color:white}
+.library-section-heading{grid-column:1/-1;font-size:13px;font-weight:650;text-transform:uppercase;color:#738699;margin:12px 0 0}
+#doc-list[data-view=grid]{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:16px}
+#doc-list[data-view=grid] .document-card{min-height:0;border-bottom:0}
+#doc-list[data-view=grid] .document-open{flex-direction:column;align-items:stretch;min-height:0;padding:0;gap:9px}
+#doc-list[data-view=grid] .document-preview{width:100%;height:auto;aspect-ratio:3/4;flex:auto;padding:0}
+#doc-list[data-view=grid] .document-actions{top:6px;right:6px}
+#doc-list[data-view=list]{display:flex;flex-direction:column;gap:0}
+#doc-list[data-view=list] .document-card{min-height:84px;border-bottom:1px solid #e2e8ed}
+#doc-list[data-view=list] .document-open{flex-direction:row;align-items:center;min-height:84px;padding:8px 50px 8px 0;gap:14px}
+#doc-list[data-view=list] .document-preview{width:52px;height:66px;flex:0 0 52px;padding:0;aspect-ratio:3/4}
+#doc-list[data-view=list] .document-actions{top:20px;right:0}
+#doc-list .document-preview{display:grid;place-items:center;background:#fff;border:1px solid #e0e7ed;border-radius:8px}
+.document-logo{color:#b99555;font:clamp(48px,8vw,86px)/1 var(--gfont)}
+#doc-list[data-view=list] .document-logo{font-size:33px}
+#doc-list .document-details{flex:1;min-width:0}
+.trash-entry input[type=checkbox]{width:24px;height:24px;flex:none}
+.trash-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.trash-actions .trash-danger{color:#a32c2c}
+#trash-error{color:#a32c2c}
+@media(max-width:720px){#doc-list[data-view=grid]{grid-template-columns:repeat(2,minmax(0,1fr))}.library-toolbar{align-items:center}.library-count{display:none}}
