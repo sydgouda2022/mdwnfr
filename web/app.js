@@ -516,8 +516,8 @@ function paintPageContent(slot,p,shell,scope=null){
     const img=document.createElement('img');img.className='clipart-image';
     // IDs are validated against the bundled catalog by the Python core.
     const original=renderOwner(item.id);
-    img.src=item.type==='image'?(original?.data_url||(insertDraft?.object?.id===item.id?insertDraft.object.data_url:null)):'/artwork/'+(asset?.file||item.artwork_id+'.png');
-    img.alt=item.type==='image'?(original?.name||'Imported image'):(asset?.name||item.artwork_id);img.draggable=false;
+    img.src=item.type==='image'?(original?.data_url||(insertDraft?.object?.id===item.id?insertDraft.object.data_url:null)):(original?.asset_snapshot?.data_url||'/artwork/'+(asset?.file||item.artwork_id+'.png'));
+    img.alt=item.type==='image'?(original?.name||'Imported image'):(original?.asset_snapshot?.name||asset?.name||item.artwork_id);img.draggable=false;
     // Python provides the same resolved orientation used for 2D clearance.
     const mirrored=(item.resolved_flip||item.flip)==='mirror';
     img.style.transform=mirrored?'scaleX(-1)':'';
@@ -682,7 +682,7 @@ $('share-print').onclick=async()=>{
 };
 $('share-backup').onclick=async()=>{
  if(!doc)return;
- try{await flushAutosave();downloadEditableBackup(doc);status('Editable file downloaded');closePanels();}
+ try{await flushAutosave();await downloadEditableBackup(doc);status('Editable file downloaded');closePanels();}
  catch(e){status('Editable export failed: '+e.message,true);}
 };
 document.addEventListener('pointerdown',e=>{
@@ -1032,8 +1032,10 @@ async function chooseInsertArtwork(art){
  if(!draft||draft.kind!=='clipart'||draft.busy)return;
  draft.busy=true;
  try{
+  const embedded=await prepareCatalogueArtwork(art);
+  if(insertDraft!==draft)return;
   const created=await insertPrototype({op:'insert_clipart',
-    artwork_id:art.id},draft.index);
+    artwork_id:art.id,embedded},draft.index);
   if(insertDraft!==draft)return;
   draft.object=created;
   $('insert-artwork-name').textContent=art.name;
@@ -1502,8 +1504,8 @@ $('insert-sheet-confirm').onclick=async()=>{
 
 // Convert local PNG/JPEG/WebP into a portable PNG plus a conservative alpha
 // contour. No Blob URL or file-system path is persisted in the document.
-async function prepareImportedImage(file){
- if(!file||!['image/png','image/jpeg','image/webp'].includes(file.type))throw Error('Choose PNG, JPEG or WebP');
+async function prepareImportedImage(file, trustedCatalogue=false){
+ if(!file||!['image/png','image/jpeg','image/webp',...(trustedCatalogue?['image/svg+xml']:[])].includes(file.type))throw Error('Choose PNG, JPEG or WebP');
  if(file.size>8*1024*1024)throw Error('Image file exceeds the 8 MiB import limit');
  const url=URL.createObjectURL(file);
  let source;
@@ -1581,7 +1583,7 @@ function updateLinkControls(){
  const selected=selectedItems();
  const item=selected.length===1?selected[0]:null;
  const existing=item&&(doc?.relations||[]).find(r=>r.source_id===item.id);
- $('link-target-name').textContent=target?(target.type==='clipart'?(artworkById.get(target.artwork_id)?.name||target.artwork_id):target.name||target.type)+' · '+(logicalIndexById.get(target.id)+1):'No target selected';
+ $('link-target-name').textContent=target?(target.type==='clipart'?(target.asset_snapshot?.name||artworkById.get(target.artwork_id)?.name||target.artwork_id):target.name||target.type)+' · '+(logicalIndexById.get(target.id)+1):'No target selected';
  $('link-target').disabled=!item||!['clipart','image','register'].includes(item.type);
  $('link-apply').disabled=!target||!item||target.id===item.id||!['word','clipart','image','register'].includes(item.type);
  $('link-remove').disabled=!existing;
@@ -2263,7 +2265,7 @@ async function openDocument(id){
  setLibraryBusy(true);showLibraryError();
  try{
   const entry=await load(id);
-  if(entry?.items?.some(item=>item.type==='clipart'))await ensureArtworkCatalog();
+  if(entry&&unembeddedArtwork(entry.items).size)await ensureArtworkCatalog();
   if(!entry)throw new Error('Document not found. It may have been deleted.');
   await rpc('session_open',{document:entry});
   resetLayoutSynchronization();repairedDetailRevisions.clear();doc=entry;
@@ -3314,13 +3316,68 @@ async function deleteDocument(id){
  catch(e){showLibraryError('Could not delete document: '+e.message);}
  finally{setLibraryBusy(false);}
 }
+async function sha256Hex(buffer){
+ const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',buffer));
+ return Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+}
+async function prepareCatalogueArtwork(art){
+ const response=await fetch('/artwork/'+art.file);
+ if(!response.ok)throw Error('Unable to embed artwork: '+art.id);
+ const bytes=await response.arrayBuffer();
+ if(bytes.byteLength>8*1024*1024)throw Error('Artwork exceeds embedded image limit');
+ const source_sha256=await sha256Hex(bytes);
+ if(source_sha256!==art.sha256)throw Error('Artwork integrity mismatch: '+art.id);
+ let data_url,pixel_width,pixel_height,sha256;
+ if(art.file.endsWith('.png')){
+  const view=new DataView(bytes);
+  if(bytes.byteLength<24)throw Error('Invalid catalogue PNG');
+  pixel_width=view.getUint32(16);pixel_height=view.getUint32(20);
+  const blob=new Blob([bytes],{type:'image/png'});
+  data_url=await new Promise((resolve,reject)=>{
+   const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(Error('Unable to read artwork'));reader.readAsDataURL(blob);
+  });
+  sha256=source_sha256;
+ }else if(art.file.endsWith('.svg')){
+  // Only verified installed SVG is rasterized. Never persist active SVG
+  // markup supplied by an imported document.
+  const normalized=await prepareImportedImage(new File([bytes],art.file,{type:'image/svg+xml'}),true);
+  ({data_url,pixel_width,pixel_height}=normalized);
+  const binary=Uint8Array.from(atob(data_url.split(',')[1]),c=>c.charCodeAt(0));
+  sha256=await sha256Hex(binary);
+ }else throw Error('Unsupported catalogue artwork');
+ return {data_url,pixel_width,pixel_height,sha256,source_sha256};
+}
+function unembeddedArtwork(items,result=new Set()){
+ for(const item of items){
+  if(item.type==='clipart'&&!item.asset_snapshot)result.add(item.artwork_id);
+  else if(item.type==='register'||item.type==='cartouche')unembeddedArtwork(item.items,result);
+  else if(item.type==='table')for(const row of item.rows)for(const cell of row)
+   if(cell.mode==='text')unembeddedArtwork(cell.items,result);
+ }
+ return result;
+}
+async function portableBackup(record){
+ const missing=unembeddedArtwork(record.items);
+ if(!missing.size)return record;
+ await ensureArtworkCatalog();
+ const resources=Object.create(null);
+ for(const id of missing){
+  const art=artworkById.get(id);
+  if(!art)throw Error('Missing artwork cannot be embedded: '+id);
+  resources[id]=await prepareCatalogueArtwork(art);
+ }
+ return (await rpc('portable_document',{document:record,resources})).document;
+}
 const BACKUP_FORMAT='mdwnfr-document';
 const BACKUP_MAX_BYTES=120*1024*1024;
-function downloadEditableBackup(record){
+async function downloadEditableBackup(record){
  if(!record)throw Error('No document to export');
- const payload=JSON.stringify({format:BACKUP_FORMAT,schema:1,document:record});
+ const portable=await portableBackup(record);
+ const payload=JSON.stringify({format:BACKUP_FORMAT,schema:1,document:portable});
+ const blob=new Blob([payload],{type:'application/json'});
+ if(blob.size>BACKUP_MAX_BYTES)throw Error('Portable backup exceeds 120 MiB');
  const safeName=(record.name||'document').replace(/[^a-z0-9_-]+/gi,'-').slice(0,60)||'document';
- const url=URL.createObjectURL(new Blob([payload],{type:'application/json'}));
+ const url=URL.createObjectURL(blob);
  const anchor=document.createElement('a');anchor.href=url;anchor.download=safeName+'.mdwnfr';
  document.body.append(anchor);anchor.click();anchor.remove();
  setTimeout(()=>URL.revokeObjectURL(url),60000);
@@ -3459,7 +3516,7 @@ async function renderDocList(){
   exportBtn.className='document-action';decorateLibraryAction(exportBtn,'export','Export file');
   exportBtn.setAttribute('role','menuitem');
   exportBtn.onclick=async()=>{closeLibraryMenus();
-   try{const current=await load(entry.id);if(!current)throw Error('Document not found');downloadEditableBackup(current);}
+   try{const current=await load(entry.id);if(!current)throw Error('Document not found');await downloadEditableBackup(current);}
    catch(error){showLibraryError('Export failed: '+error.message);}
   };
   const del=document.createElement('button');del.type='button';del.className='document-action delete-action';decorateLibraryAction(del,'trash','Move to Trash');del.setAttribute('role','menuitem');
@@ -3577,11 +3634,11 @@ $('offline-retry').onclick=async()=>{
 };
 
 // Emergency backups use the current schema and the same validated import path.
-function downloadUnsavedDocumentCopy(){
+async function downloadUnsavedDocumentCopy(){
  if(!doc)throw Error('No document to export');
- downloadEditableBackup(doc);
+ await downloadEditableBackup(doc);
 }
-$('export-unsaved').onclick=()=>{try{downloadUnsavedDocumentCopy();}catch(e){status('Recovery export failed: '+e.message,true);}};
+$('export-unsaved').onclick=async()=>{try{await downloadUnsavedDocumentCopy();}catch(e){status('Recovery export failed: '+e.message,true);}};
 window.addEventListener('beforeunload',event=>{
  if(doc&&doc.id===persistedDocumentId&&doc.revision!==persistedRevision){
   event.preventDefault();event.returnValue='';
