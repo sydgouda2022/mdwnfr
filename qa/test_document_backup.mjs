@@ -18,6 +18,14 @@ for(const [label,engine] of [['chromium-phone',chromium],['webkit-ipad',webkit]]
   assert.equal(await page.locator('#library-import').isEnabled(),true);
   assert.equal(await page.locator('#doc-list').getAttribute('data-view'),label.startsWith('chromium')?'list':'grid');
   assert.equal(await page.locator('#library-trash svg').count(),1);
+  assert.equal(await page.locator('.library-header button').count(),0);
+  assert.equal(await page.locator('#library-import').textContent(),'Import');
+  const trashFab=await page.locator('#library-trash').boundingBox();
+  const createFab=await page.locator('#create-document').boundingBox();
+  assert.equal(trashFab.y,createFab.y,'Trash and New must share the same vertical position');
+  assert.equal(trashFab.width,createFab.width);
+  assert.equal(trashFab.height,createFab.height);
+  assert(trashFab.x<createFab.x,'Trash must appear on the opposite, left side');
   assert.equal(await page.locator('#library-view-grid svg').count(),1);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await page.locator('#create-document').click();

@@ -20,10 +20,6 @@
  <header class="library-header">
   <div class="library-header-inner">
    <span class="library-wordmark" lang="egy" aria-label="MdwNfr">𓏞</span><h1 id="library-title">Documents</h1>
-   <div class="library-file-actions">
-    <button id="library-import" type="button" disabled aria-label="Import document" title="Import document"><svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg></button>
-    <button id="library-trash" type="button" aria-label="Trash" title="Trash"><svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6"/></svg></button>
-   </div>
   </div>
   <span id="library-state" class="library-status" role="status">Preparing editor…</span>
  </header>
@@ -31,6 +27,7 @@
   <div class="library-toolbar"><h2 class="visually-hidden">Sort and view</h2>
    <label class="library-sort-control" for="library-sort"><svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M6 12h12M9 18h6"/></svg><span id="library-sort-label" aria-hidden="true">Last opened</span><select id="library-sort" aria-label="Sort documents"><option value="recent">Last opened</option><option value="name">Name (A–Z)</option></select></label>
    <span id="library-count" class="library-count" aria-live="polite"></span>
+   <button id="library-import" class="library-import-text" type="button" disabled aria-label="Import document">Import</button>
    <div class="library-view-controls" role="group" aria-label="Document view"><button id="library-view-list" type="button" aria-label="List view" title="List view" aria-pressed="false"><svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3" cy="6" r="1" fill="currentColor"/><circle cx="3" cy="12" r="1" fill="currentColor"/><circle cx="3" cy="18" r="1" fill="currentColor"/></svg></button><button id="library-view-grid" type="button" aria-label="Grid view" title="Grid view" aria-pressed="false"><svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></button></div>
   </div>
   <input id="library-import-file" type="file" accept=".mdwnfr,.json,application/json" hidden aria-label="Choose MdwNfr editable backup"/>
@@ -47,6 +44,7 @@
   <p>These documents remain on this device until permanently removed. Clearing site data also clears Trash.</p>
   <p id="trash-error" role="alert" hidden></p><div id="library-trash-items" aria-live="polite"></div><div class="trash-actions"><button id="trash-restore-selected" type="button" disabled>Restore selected</button></div></section>
  </div>
+ <button id="library-trash" class="library-trash-fab" type="button" aria-label="Trash" title="Trash"><svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6"/></svg></button>
  <button id="create-document" type="button" class="create-document library-create-fab" disabled aria-label="New document" title="New document"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
 </section>
 
