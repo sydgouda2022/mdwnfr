@@ -13,3 +13,12 @@ The 20-row engineering grid is provisional; it is not a historically attested un
 The lower-level factory still accepts all existing surfaces during the transition, so saved documents and explicit paper-layout tests remain valid. The Format surface picker, non-fit-height zoom options, and paper rendering remain in place pending a separate authoring/print split. No recursive register, linked-text, historical profile snapshot, or compositional Adjust engine is implemented by this commit. No document schema migration is performed.
 
 Next: verify regression tests, separate print media from the logical document, introduce persisted style profiles, and integrate local grids into composition rather than adding independent rendering engines.
+
+## Phase 2 — profile-backed geometry and print projection
+
+- New authoring documents embed a provisional Middle Kingdom profile snapshot. Grid rows and the physical reference unit determine the live column geometry and divider thickness.
+- Profile edits use the existing transaction, undo/redo and revisioned layout mirror. Imports retain their profile snapshots; unprofiled old documents are not silently rescaled.
+- Format no longer selects paper sizes. Papyrus authoring is fit-height only, with height and grid-row controls. Fixed-paper files can still be opened as previously saved.
+- A4/A3/A2 and orientation are print-only options. The print planner projects the complete canonical layout onto physical sheets, protects the horizontal extent of columns and existing art, and uses a uniform scale for all sheets. It does not reflow or alter the document.
+- Browser printing renders a separate complete projection rather than the editor's virtualized viewport.
+- This does not yet protect semantic linked-text groups (not yet implemented), support a continuous-roll printer, or provide complete historically researched profiles. The numeric profile is provisional, and old format support is temporary. Actual printer/browser page settings can override CSS media requests.

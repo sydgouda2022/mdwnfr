@@ -597,7 +597,56 @@ function textForSharing(items){
 }
 $('share-copy').onclick=async()=>{if(!doc)return;try{await navigator.clipboard.writeText(textForSharing(doc.items));status('Text copied');closePanels();}catch(e){status('Copy failed: '+e.message,true);}};
 $('share-native').onclick=async()=>{if(!doc)return;try{const text=textForSharing(doc.items);if(navigator.share)await navigator.share({title:doc.name,text});else{await navigator.clipboard.writeText(text);status('Sharing unavailable: text copied');}closePanels();}catch(e){if(e.name!=='AbortError')status('Share failed: '+e.message,true);}};
-$('share-print').onclick=()=>{closePanels();window.print();};
+let printBusy=false;
+function clearPrintProjection(){
+ document.getElementById('print-projection')?.remove();
+ document.getElementById('print-page-style')?.remove();
+ document.body.classList.remove('printing-projection');
+}
+window.addEventListener('afterprint',clearPrintProjection);
+$('share-print').onclick=async()=>{
+ if(!doc||printBusy)return;
+ printBusy=true;$('share-print').disabled=true;
+ try{
+  await txQueue;
+  if(!doc)return;
+  const snapshot=doc;
+  const paper=$('print-paper').value,orientation=$('print-orientation').value;
+  closePanels();status('Preparing complete print layout…');
+  const result=await layoutRpc('print_layout',{document:snapshot,paper,orientation});
+  if(!doc||doc.id!==snapshot.id||doc.revision!==snapshot.revision)
+   throw Error('Document changed during print preparation; please print again');
+  const plan=result.print;
+  clearPrintProjection();
+  const root=document.createElement('section');root.id='print-projection';root.setAttribute('aria-hidden','true');
+  const pageStyle=document.createElement('style');pageStyle.id='print-page-style';
+  pageStyle.textContent='@page { size: '+plan.sheet_width_mm+'mm '+plan.sheet_height_mm+'mm; margin:0; }';
+  const previousZoom=zoom;
+  try{
+   zoom=plan.scale;
+   for(const sheet of plan.sheets){
+    const physical=document.createElement('div');physical.className='print-sheet';
+    physical.style.width=plan.sheet_width_mm+'mm';physical.style.height=plan.sheet_height_mm+'mm';
+    const shell=document.createElement('div');shell.className='print-content';
+    shell.style.left=sheet.offset_x_mm+'mm';shell.style.top=sheet.offset_y_mm+'mm';
+    shell.style.width=mm(sheet.page.width*plan.scale);shell.style.height=mm(sheet.page.height*plan.scale);
+    paintPageContent(null,sheet.page,shell);
+    shell.querySelectorAll('.selected,.in-range,.active').forEach(node=>node.classList.remove('selected','in-range','active'));
+    shell.querySelectorAll('.art-resize,.art-move').forEach(node=>node.remove());
+    physical.append(shell);root.append(physical);
+   }
+  }finally{zoom=previousZoom;}
+  document.head.append(pageStyle);document.body.append(root);
+  await Promise.all([...root.querySelectorAll('img')].map(img=>img.decode()));
+  if(document.fonts?.ready)await document.fonts.ready;
+  if(!doc||doc.id!==snapshot.id||doc.revision!==snapshot.revision)
+   throw Error('Document changed during print preparation; please print again');
+  document.body.classList.add('printing-projection');
+  status(plan.sheets.length+' print sheet(s) ready');
+  window.print();
+ }catch(e){clearPrintProjection();status('Print failed: '+e.message,true);}
+ finally{printBusy=false;$('share-print').disabled=false;}
+};
 $('share-backup').onclick=async()=>{
  if(!doc)return;
  try{await flushAutosave();downloadEditableBackup(doc);status('Editable file downloaded');closePanels();}

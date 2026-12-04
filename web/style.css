@@ -641,3 +641,16 @@ button:disabled{opacity:.42;cursor:not-allowed}
  .library-view-controls button[aria-pressed=true],#trash-restore-selected{background:#394457;color:#aecbfa}
  .document-menu .delete-action,.document-menu .delete-action .library-icon,#trash-empty,#trash-error{color:#f28b82}
 }
+
+/* Print is a separate immutable physical projection, never the viewport. */
+.print-settings{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:7px;padding:9px 11px;color:#21496b;font-size:12px}
+.print-settings select{max-width:100%;width:100%;min-height:38px}
+#print-projection{display:none}
+@media print{
+ body.printing-projection .app{display:none!important}
+ body.printing-projection #print-projection{display:block!important}
+ #print-projection .print-sheet{position:relative;overflow:hidden;break-after:page;page-break-after:always;margin:0;padding:0;background:white}
+ #print-projection .print-sheet:last-child{break-after:auto;page-break-after:auto}
+ #print-projection .print-content{position:absolute;overflow:hidden}
+ #print-projection .paper{border:0;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+}
