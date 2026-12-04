@@ -9,7 +9,7 @@ from __future__ import annotations
 from copy import deepcopy
 from functools import lru_cache
 from math import ceil
-from .document import SURFACES, assert_document, DocumentError, artwork_catalog, validated_margins, symbol_ids_for_word
+from .document import SURFACES, assert_document, DocumentError, artwork_catalog, validated_margins, symbol_ids_for_word, register_document
 from .quadrat import compose, expand_internal, expand_to_ink_bottom, _shape_ratio, gap_for_column
 from .silhouette import free_sectors, free_word_starts, solid_object_mask, cartouche_object_mask, silhouettes_collide
 from .tables import typeset_table, paginate_table, TableError
@@ -19,7 +19,7 @@ from .geometry import writing_scale
 
 MARGIN_MM = 18.0
 PT_TO_MM = 25.4 / 72.0
-LAYOUT_PARAMETERS = ('id', 'direction', 'surface', 'font_size_pt', 'papyrus_height_mm', 'margins_mm', 'style_profile')
+LAYOUT_PARAMETERS = ('id', 'direction', 'surface', 'font_size_pt', 'papyrus_height_mm', 'margins_mm', 'style_profile', 'relations')
 
 
 def object_clearance_mm(column_width: float) -> float:
@@ -129,7 +129,7 @@ def _art_x(column_x: float, column_width: float, image_width: float,
     if lead > 0:
         return round(column_x + (column_width - image_width - lead
                        if direction == 'rtl' else lead), 5)
-    return round(column_x + (column_width-image_width)*owner.get('x_align',0.0 if owner.get('type') in ('table','cartouche') else 0.5), 5)
+    return round(column_x + (column_width-image_width)*owner.get('x_align',0.0 if owner.get('type') in ('table','cartouche','register') else 0.5), 5)
 
 
 def _physical_auto_flip(owner: dict, physical_x: float, page_w: float,
@@ -199,7 +199,7 @@ def _pack_pages(doc: dict, columns: list[dict], width: float, page_width: float,
         page_chunks = [[]]
     pages: list[dict] = []
     clipart_by_id={o['id']:o for o in doc['items'] if o['type'] in ('clipart','image')}
-    nested_by_id={o['id']:o for o in doc['items'] if o['type'] in ('table','cartouche')}
+    nested_by_id={o['id']:o for o in doc['items'] if o['type'] in ('table','cartouche','register')}
     nested_masks=nested_masks or {}
     for chunk in page_chunks:
         occupied = sum(seed.get('span', 1) for seed in chunk)
@@ -225,7 +225,7 @@ def _pack_pages(doc: dict, columns: list[dict], width: float, page_width: float,
             placements = seed['placements'] if compact else []
             if not compact:
                 for placement in seed['placements']:
-                    if placement['type'] in ('table','cartouche'):
+                    if placement['type'] in ('table','cartouche','register'):
                         owner=nested_by_id[placement['id']]
                         ox=_art_x(x,col_width,placement['width_mm'],owner,
                                   doc['direction'],seed.get('float_offset'))
@@ -269,7 +269,7 @@ def _pack_pages(doc: dict, columns: list[dict], width: float, page_width: float,
                       'flip':_physical_auto_flip(obj,_art_x(col['x'],col['width'],aw,obj,doc['direction'],col.get('float_offset')),page_w,doc['direction'],page_capacity is None),'y':ay,'height':ah,
                       'width_mm':aw,'x':_art_x(col['x'],col['width'],aw,obj,doc['direction'],
                                                col.get('float_offset'))})
-            elif col['kind'] in ('table','cartouche') and col['placements']:
+            elif col['kind'] in ('table','cartouche','register') and col['placements']:
                 pos=col['placements'][0]
                 if isinstance(pos,dict):
                     artworks.append({'id':pos['id'],'mask':nested_masks.get(pos['id']),
@@ -343,7 +343,7 @@ def _quadrat_object_payload(item: dict, quad) -> dict:
 
 def _layout(doc: dict, glyph_metrics: dict | None,
             previous: tuple[dict, dict, dict | None] | None,
-            compact: bool = False) -> tuple[dict, dict]:
+            compact: bool = False, *, register_projection: bool = False) -> tuple[dict, dict]:
     """Object-sequence compositor.
 
     Persistent document objects know nothing about pages or columns. A single
@@ -352,7 +352,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
     same silhouette set. Column and page membership are derived projections,
     never properties of document objects.
     """
-    assert_document(doc)
+    assert_document(doc, register_projection=register_projection)
     metrics = glyph_metrics or {}
     surface = doc['surface']
     papyrus = surface == 'papyrus'
@@ -627,6 +627,12 @@ def _layout(doc: dict, glyph_metrics: dict | None,
             iw *= scale
             ih *= scale
             return [(iw,ih,{'mask':item.get('mask')},None)]
+        if kind=='register':
+            geometry=typeset_register(item,metrics)
+            iw,ih=geometry['width'],geometry['height']
+            if ih>usable_height+1e-8:
+                raise DocumentError('Register exceeds its parent writing height')
+            return [(iw,ih,{'mask':solid_object_mask()},geometry)]
         if kind=='cartouche':
             try:
                 geometry = typeset_cartouche(item,width,
@@ -705,7 +711,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                              for _,quadr,_y in pending for glyph in quadr.signs]
                 for candidate in scan:
                     free_band=span*width-iw
-                    align=item.get('x_align',0. if item['type'] in ('table','cartouche') else .5)
+                    align=item.get('x_align',0. if item['type'] in ('table','cartouche','register') else .5)
                     delta=(-abs(requested) if requested<0
                            else min(requested,max(0.,free_band)) if requested>0
                            else free_band*((1-align) if doc['direction']=='rtl' else align))
@@ -773,7 +779,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                         resolved_flip=_physical_auto_flip(item,px,page_width,
                                                            doc['direction'],papyrus))
                 else:placement[item['type']]=geometry
-            if item['type'] in ('table','cartouche'):
+            if item['type'] in ('table','cartouche','register'):
                 nested_masks[item['id']]=profile['mask']
             # span=0 is intentional: an obstacle is painted on top of the
             # available-space map, never inserted as N empty text columns.
@@ -803,8 +809,35 @@ def _layout(doc: dict, glyph_metrics: dict | None,
     result = {'document_id':doc['id'],'revision':doc['revision'],
               'font_size_pt':doc['font_size_pt'],'direction':doc['direction'],
               'column_width_mm':width,'surface':surface,
-              'margins_mm':margins,'pages':pages,'warnings':warnings}
+              'margins_mm':margins,'pages':pages,'warnings':warnings,
+              'relations':deepcopy(doc.get('relations') or [])}
     return result,stats
+
+
+def typeset_register(item: dict, glyph_metrics: dict | None = None) -> dict:
+    """Reuse the sole compositor inside a local grid, not a second text engine.
+
+    A register has fixed local height and expandable width; a supplied width
+    is a minimum. Its children use local coordinates. Root text treats this
+    independent field as a protected rectangle.
+    """
+    child=register_document(item)
+    layout,_=_layout(child,glyph_metrics,None,register_projection=True)
+    page=layout['pages'][0]
+    requested=max(page['width'],item['width_mm'])
+    delta=requested-page['width'] if item['direction']=='rtl' else 0
+    if delta:
+        for column in page['columns']:
+            column['x']+=delta
+            for placement in column['placements']:
+                placement['x']+=delta
+        for line in page['dividers']:
+            line['x']+=delta
+    page['width']=requested
+    page['direction']=item['direction']
+    page['border']=item['border']
+    page['relations']=layout['relations']
+    return page
 
 
 def layout_document(doc: dict, glyph_metrics: dict | None = None) -> dict:
@@ -823,7 +856,7 @@ def _recompose_after_complete_pages(doc: dict, old_doc: dict,
     early breaks around floating artwork and never speculates about an
     incomplete lane or a still-pending silhouette.
     """
-    if (doc['surface'] == 'papyrus'
+    if (doc['surface'] == 'papyrus' or doc.get('relations')
             or doc['id'] != old_doc.get('id')
             or old_layout.get('document_id') != doc['id']
             or old_layout.get('revision') != old_doc.get('revision')
@@ -1036,6 +1069,11 @@ def expand_compact_page(page: dict, document_by_id: dict[str, dict],
         placements = []
         for entry_index,(ident,y,height,extra) in enumerate(column['placements']):
             obj = document_by_id[ident]
+            if obj['type']=='register':
+                geo=typeset_register(obj,glyph_metrics)
+                placements.append({'id':ident,'type':'register','x':_art_x(column['x'],column['width'],extra,obj,direction,column.get('float_offset')),
+                    'y':y,'height':height,'width_mm':extra,'register':geo})
+                continue
             if obj['type']=='cartouche':
                 geo=typeset_cartouche(obj, width if width is not None else column['width']/max(1,column['span']),
                     column['width'],page['height']-margins_mm['top']-margins_mm['bottom'],

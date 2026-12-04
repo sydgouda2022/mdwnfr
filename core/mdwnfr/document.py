@@ -361,13 +361,13 @@ def validate_register(obj: dict) -> None:
 def register_document(obj: dict) -> dict:
     """Derive a child document using the same grid and compositor as its parent."""
     height = obj["height_mm"]
-    margin = height / obj["style_profile"]["grid_rows"]
+    margin = min(80.0, height / obj["style_profile"]["grid_rows"])
     # Root document minimum height remains 80 mm. Child documents may be smaller.
     return {"schema":1,"id":obj["id"],"revision":0,"name":"Register",
             "surface":"papyrus","direction":obj["direction"],"font_size_pt":obj["font_size_pt"],
             "papyrus_height_mm":height,"margins_mm":{k:margin for k in DEFAULT_MARGINS_MM},
             "style_profile":obj["style_profile"],"items":obj["items"],
-            "relations":obj["relations"],"_register_projection":True}
+            "relations":obj["relations"]}
 
 
 def assert_document(doc: dict, *, register_projection: bool = False) -> None:
@@ -432,7 +432,7 @@ def assert_document(doc: dict, *, register_projection: bool = False) -> None:
                             raise DocumentError('Duplicate table cell identifier')
                         ids.add(entry['id'])
     check_stream(doc.get("items"))
-    validate_relations(doc["items"], doc.get("relations") or [])
+    validate_relations(doc["items"], [] if doc.get("relations") is None else doc["relations"])
 
 
 def _locate(items: list[dict], obj_id: str) -> int:

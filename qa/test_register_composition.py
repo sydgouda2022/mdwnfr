@@ -1,0 +1,87 @@
+import unittest
+from copy import deepcopy
+from mdwnfr.api import handle
+from mdwnfr.document import register, word, transaction, assert_document, clipart, artwork_catalog
+from mdwnfr.layout import layout_document
+from mdwnfr.layout_sync import LayoutDocumentSession
+from mdwnfr.session import DocumentSession
+from mdwnfr.printing import print_plan
+
+
+class RegisterTests(unittest.TestCase):
+    def doc(self):
+        return handle({"method":"new"})["document"]
+
+    def test_nested_register_geometry_and_compact_parity(self):
+        doc=self.doc()
+        inside=word(["𓅓","𓏏"])
+        child=register(50,20,items=[inside])
+        outer=register(100,40,items=[child,word(["𓈖"])])
+        doc["items"]=[outer,word(["𓂋"])]
+        full=layout_document(doc)
+        placement=next(p for c in full["pages"][0]["columns"] for p in c["placements"] if p["id"]==outer["id"])
+        self.assertEqual(placement["height"],100)
+        self.assertGreaterEqual(placement["width_mm"],40)
+        nested=next(p for c in placement["register"]["columns"] for p in c["placements"] if p["id"]==child["id"])
+        self.assertEqual(nested["height"],50)
+        self.assertTrue(any(p["id"]==inside["id"] for c in nested["register"]["columns"] for p in c["placements"]))
+        mirrored=LayoutDocumentSession().open(deepcopy(doc))["layout"]
+        self.assertEqual(full,mirrored)
+
+    def test_wrap_and_undo_preserve_all_ids(self):
+        doc=self.doc()
+        doc["items"]=[word(["𓅓"]),word(["𓏏"]),word(["𓈖"])]
+        session=DocumentSession()
+        session.open(doc)
+        delta=session.edit({"op":"wrap_register","index":0,"count":2,"height_mm":100})
+        obj=session.document["items"][0]
+        self.assertEqual(obj["items"],doc["items"][:2])
+        self.assertEqual(delta["change"]["delete_count"],2)
+        session.history("undo")
+        self.assertEqual(session.document["items"],doc["items"])
+        session.history("redo")
+        self.assertEqual(session.document["items"][0],obj)
+
+    def test_links_validated_and_copied_inside_register(self):
+        doc=self.doc()
+        art=clipart(next(iter(artwork_catalog())))
+        caption=word(["𓅓"])
+        block=register(items=[art,caption])
+        block["relations"]=[{"source_id":caption["id"],"target_id":art["id"],
+                             "kind":"label","anchor":{"x":.5,"y":.5}}]
+        doc["items"]=[block]
+        assert_document(doc)
+        edited=transaction(doc,{"op":"splice","index":1,"delete_count":0,"objects":[block]})
+        duplicate=edited["items"][1]
+        self.assertNotEqual(duplicate["id"],block["id"])
+        self.assertEqual(duplicate["relations"][0]["source_id"],duplicate["items"][1]["id"])
+        self.assertEqual(duplicate["relations"][0]["target_id"],duplicate["items"][0]["id"])
+        duplicate["relations"][0]["target_id"]="missing"
+        with self.assertRaises(ValueError):
+            assert_document(edited)
+
+    def test_root_links_are_revisioned_and_prevent_dangling_deletion(self):
+        doc=self.doc()
+        caption=word(["𓅓"])
+        art=clipart(next(iter(artwork_catalog())))
+        doc["items"]=[caption,art]
+        rel={"source_id":caption["id"],"target_id":art["id"],"kind":"label","anchor":{"x":0,"y":0}}
+        s=DocumentSession()
+        s.open(doc)
+        result=s.edit({"op":"set_document","relations":[rel]})
+        self.assertEqual(result["change"]["properties"]["relations"],[rel])
+        with self.assertRaises(ValueError):
+            s.edit({"op":"delete","id":art["id"]})
+        s.history("undo")
+        self.assertEqual(s.document["relations"],[])
+
+    def test_print_protects_linked_text_and_art(self):
+        layout={"surface":"papyrus","direction":"rtl","relations":[{"source_id":"text","target_id":"art"}],
+          "pages":[{"index":0,"width":700,"height":300,"dividers":[],"columns":[
+            {"x":20,"width":20,"placements":[{"id":"text","type":"word","x":20}]},
+            {"x":550,"width":100,"placements":[{"id":"art","type":"image","x":550,"width_mm":100}]}
+          ]}]}
+        plan=print_plan(layout,"A4","landscape")
+        self.assertLess(plan["scale"],.5)
+        sheet_ids=[{p["id"] for c in s["page"]["columns"] for p in c["placements"]} for s in plan["sheets"]]
+        self.assertIn({"text","art"},sheet_ids)

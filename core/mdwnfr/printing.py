@@ -69,13 +69,25 @@ def print_plan(layout: dict, paper: str = "A4", orientation: str = "landscape",
     rtl = layout["direction"] == "rtl"
     papyrus = layout["surface"] == "papyrus"
     prepared = []
+    positions = {}
+    for page in pages:
+        for col in page["columns"]:
+            for item in col["placements"]:
+                w = col["width"] if item["type"]=="word" else item["width_mm"]
+                positions.setdefault(item["id"], []).append((page["index"],item["x"],item["x"]+w))
+    linked_bounds = {}
+    for relation in layout.get("relations", []):
+        endpoints=positions.get(relation["source_id"], [])+positions.get(relation["target_id"], [])
+        if len(endpoints)<2 or len({p for p,_,_ in endpoints})!=1:
+            raise DocumentError("Linked objects are not on one source surface")
+        linked_bounds.setdefault(endpoints[0][0], []).append((min(a for _,a,_ in endpoints),max(b for _,_,b in endpoints)))
     for page in pages:
         width,height = page["width"],page["height"]
         bounds = [_column_bounds(c) for c in page["columns"]]
         if any(a < -EPS or b > width+EPS for a,b in bounds):
             raise DocumentError("A positioned object extends outside the printable source")
         runs = _runs([(max(0,width-b),min(width,width-a)) if rtl else
-                      (max(0,a),min(width,b)) for a,b in bounds])
+                      (max(0,a),min(width,b)) for a,b in bounds+linked_bounds.get(page["index"],[])])
         protected_width = max((b-a for a,b in runs), default=0.0) if papyrus else width
         prepared.append((page,bounds,runs,protected_width))
     scale = min([1.0]+[usable_h/p["height"] for p,_,_,_ in prepared]+
