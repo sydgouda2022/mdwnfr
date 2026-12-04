@@ -14,6 +14,7 @@ import json, math, re, base64
 from .tables import table, validate_table, cell_at, cell, MAX_ROWS, MAX_COLS, TableError
 from .cartouches import validate_cartouche, MAX_CARTOUCHE_WORDS
 from .geometry import DEFAULT_PAPYRUS_HEIGHT_MM, default_style_profile, validate_style_profile
+from .stage import default_stage, validate_stage, adjust_items
 
 SURFACES = {"A4": (297.0, 210.0), "A3": (420.0, 297.0), "A2": (594.0, 420.0)}
 SUPPORTED = {"word", "table", "cartouche", "image", "clipart", "register"}
@@ -78,7 +79,7 @@ def clipart(artwork_id: str, width_mm: float | None = None,
         raise DocumentError('Clip-art width must be 6–300 mm')
     return {'id':fresh_id(), 'type':'clipart', 'artwork_id':artwork_id,
             'width_mm':width, 'flip':flip,
-            'x_align':0.5, 'y_align':0.5, 'x_offset_mm':0.0}
+            'x_align':0.5, 'y_align':0.5, 'x_offset_mm':0.0, 'stage':default_stage(asset)}
 
 
 def validate_clipart(item: dict) -> None:
@@ -413,8 +414,10 @@ def assert_document(doc: dict, *, register_projection: bool = False) -> None:
                     ids.add(symbol_id)
             elif obj["type"] == "clipart":
                 validate_clipart(obj)
+                if "stage" in obj: validate_stage(obj["stage"])
             elif obj["type"] == "image":
                 validate_image(obj)
+                if "stage" in obj: validate_stage(obj["stage"])
             elif obj["type"] == "register":
                 validate_register(obj)
                 if available_height is not None and obj["height_mm"] > available_height + 1e-8:
@@ -500,6 +503,26 @@ def transaction(document: dict, action: dict) -> dict:
         prepared = [_copy_object_with_new_ids(obj) if action.get("fresh_ids", True)
                     else deepcopy(obj) for obj in replacements]
         items[index:index + delete_count] = prepared
+    elif op == "set_stage":
+        idx=_locate(items,action.get("id",""))
+        if idx<0 or items[idx]["type"] not in ("clipart","image"):
+            raise DocumentError("Select artwork to edit stage properties")
+        updated=items[idx].copy()
+        stage=deepcopy(action.get("stage"))
+        validate_stage(stage)
+        updated["stage"]=stage
+        items[idx]=updated
+    elif op == "adjust_scene":
+        index,count=action.get("index"),action.get("count")
+        if type(index) is not int or type(count) is not int or count<1 or index<0 or index+count>len(items):
+            raise DocumentError("Invalid scene selection")
+        if count==1 and items[index]["type"]=="register":
+            obj=deepcopy(items[index])
+            local=register_document(obj)
+            obj["items"]=adjust_items(local,0,len(local["items"]),action.get("reference_units"))
+            items[index]=obj
+        else:
+            items[index:index+count]=adjust_items(document,index,count,action.get("reference_units"))
     elif op == "insert_register":
         index=action.get("index",len(items))
         if type(index) is not int or not 0<=index<=len(items):
@@ -714,6 +737,13 @@ def transaction(document: dict, action: dict) -> dict:
         updated = items[idx].copy()
         if 'width_mm' in action:
             updated['width_mm'] = action['width_mm']
+            if updated.get('stage') and action['width_mm']!=items[idx]['width_mm']:
+                updated['stage']={**updated['stage'],'reference_units':None}
+        if 'stage' in action:
+            if action['stage'] is None: updated.pop('stage',None)
+            else:
+                validate_stage(action['stage'])
+                updated['stage']=deepcopy(action['stage'])
         if 'flip' in action:
             updated['flip'] = action['flip']
         for prop in ('x_align','y_align','x_offset_mm'):

@@ -15,7 +15,8 @@ from .silhouette import free_sectors, free_word_starts, solid_object_mask, carto
 from .tables import typeset_table, paginate_table, TableError
 from .cartouches import typeset_cartouche, CartoucheError
 from .typography import divider_stroke_mm
-from .geometry import writing_scale
+from .geometry import writing_scale, document_grid
+from .stage import stage_active, aligned_top
 
 MARGIN_MM = 18.0
 PT_TO_MM = 25.4 / 72.0
@@ -644,6 +645,8 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                      if asset else item['pixel_height']/item['pixel_width'])
             maximum = capacity*width if capacity is not None else iw
             scale = min(1.0,maximum/iw,usable_height/ih)
+            if stage_active(item) and scale<1-1e-8:
+                raise DocumentError('Calibrated or aligned artwork exceeds its local writing frame')
             iw *= scale
             ih *= scale
             return [(iw,ih,{'mask':item.get('mask')},None)]
@@ -778,6 +781,14 @@ def _layout(doc: dict, glyph_metrics: dict | None,
 
             wanted_y=top+(usable_height-ih)*(item.get('y_align',.5)
                                                if len(fragments)==1 else 0.)
+            stage=item.get('stage')
+            if stage and stage['alignment']!='free':
+                if not papyrus:
+                    raise DocumentError('Stage alignment requires a papyrus scope')
+                root_geometry=geometry[0] if composite else {'y':0.0,'height':ih}
+                wanted_y=aligned_top(stage,anchor_offset=root_geometry['y'],
+                    anchor_height=root_geometry['height'],group_height=ih,top=top,bottom=bottom,
+                    unit=document_grid(doc).unit_mm)
             requested=float(item.get('x_offset_mm',0.)) if len(fragments)==1 else 0.
             if requested>0 and capacity is not None:
                 requested=min(requested,max(0.,capacity*width-iw))
@@ -943,8 +954,9 @@ def validate_linked_geometry(before: dict | None, after: dict, *,
     """
     relations=after.get('relations') or []
     prior=before or {}
-    if relations:
-        endpoints={r[k] for r in relations for k in ('source_id','target_id')}
+    endpoints={r[k] for r in relations for k in ('source_id','target_id')}
+    endpoints.update(obj['id'] for obj in after['items'] if stage_active(obj))
+    if endpoints:
         relevant=[obj for obj in after['items'] if obj['id'] in endpoints]
         previous=[obj for obj in prior.get('items',[]) if obj['id'] in endpoints]
         if (relations != prior.get('relations') or relevant != previous

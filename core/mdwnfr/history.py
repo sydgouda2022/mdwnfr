@@ -33,6 +33,11 @@ def recorded_transaction(document: dict, action: dict) -> dict:
                 'objects':removed,'fresh_ids':False}
         redo = {'op':'splice','index':index,'delete_count':len(removed),
                 'objects':inserted,'fresh_ids':False}
+    elif op in ('set_stage','adjust_scene'):
+        index=action['index'] if op=='adjust_scene' else next(i for i,item in enumerate(before) if item['id']==action['id'])
+        count=action['count'] if op=='adjust_scene' else 1
+        undo={'op':'splice','index':index,'delete_count':count,'objects':before[index:index+count],'fresh_ids':False}
+        redo={'op':'splice','index':index,'delete_count':count,'objects':after[index:index+count],'fresh_ids':False}
     elif op == 'wrap_register':
         index, count = action['index'], action['count']
         undo = {'op':'splice','index':index,'delete_count':1,
@@ -102,10 +107,10 @@ def recorded_transaction(document: dict, action: dict) -> dict:
         updated = next(item for item in after if item['id'] == action['id'])
         undo = {'op':op, 'id':old['id'], 'width_mm':old['width_mm'], 'flip':old['flip'],
                 'x_align':old.get('x_align',0.5), 'y_align':old.get('y_align',0.5),
-                'x_offset_mm':old.get('x_offset_mm',0.0)}
+                'x_offset_mm':old.get('x_offset_mm',0.0),'stage':deepcopy(old.get('stage'))}
         redo = {'op':op, 'id':updated['id'], 'width_mm':updated['width_mm'], 'flip':updated['flip'],
                 'x_align':updated.get('x_align',0.5), 'y_align':updated.get('y_align',0.5),
-                'x_offset_mm':updated.get('x_offset_mm',0.0)}
+                'x_offset_mm':updated.get('x_offset_mm',0.0),'stage':deepcopy(updated.get('stage'))}
     elif op in ('relocate_clipart','relocate_image'):
         prior = next(i for i,obj in enumerate(before) if obj['id']==action['id'])
         dest = next(i for i,obj in enumerate(after) if obj['id']==action['id'])

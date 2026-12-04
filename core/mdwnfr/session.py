@@ -94,6 +94,10 @@ class DocumentSession:
             prior = next(i for i,item in enumerate(before['items']) if item['id']==action['id'])
             dest = next(i for i,item in enumerate(after['items']) if item['id']==action['id'])
             return {'kind':'move','from_index':prior,'to_index':dest,'object_id':action['id']}
+        if op in ('set_stage','adjust_scene'):
+            index=action['index'] if op=='adjust_scene' else next(i for i,item in enumerate(before['items']) if item['id']==action['id'])
+            count=action['count'] if op=='adjust_scene' else 1
+            return {'kind':'splice','index':index,'delete_count':count,'objects':after['items'][index:index+count]}
         if op == 'wrap_register':
             index=action['index']
             return {'kind':'splice','index':index,'delete_count':action['count'],'objects':[after['items'][index]]}
