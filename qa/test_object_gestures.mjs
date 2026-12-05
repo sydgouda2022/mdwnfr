@@ -48,7 +48,7 @@ for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
     else await node.click();
     // Format floats over the page; dismiss it before direct manipulation.
     if(await page.locator('#format-panel').isVisible())
-     await page.locator('#format-toggle').click();
+     await page.locator('#wordcount').click();
     const handle=node.locator('.art-resize.bottom-right');
     await handle.waitFor({state:'visible'});
     // At phone editing zoom, successive illustrations may extend below the

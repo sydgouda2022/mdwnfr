@@ -114,7 +114,7 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
     Math.abs((parseFloat(b.style.top)-parseFloat(a.style.top))/parseFloat(a.style.height)-y)<.04;
   },{imageId,wordId:ids[0],x,y},{timeout:90000});
   await waitLocalAnchor(.2,.2);
-  await page.locator('#format-toggle').click();
+  await page.locator('#wordcount').click();
   const grip=page.locator('#linked-move-handle');
   await grip.waitFor({state:'visible'});
   const g=await grip.boundingBox(),owner=await image.boundingBox();
@@ -126,7 +126,7 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await openGeometry();await page.locator('#undo').click();await waitLocalAnchor(.2,.2);
   await page.locator('#redo').click();await waitLocalAnchor(.2+dx/owner.width,.2+dy/owner.height);
   await page.locator('#local-object').selectOption(imageId);
-  await page.locator('#format-toggle').click();
+  await page.locator('#wordcount').click();
   const resize=page.locator('#linked-resize-handle');
   await resize.waitFor({state:'visible',timeout:90000});
   const rb=await resize.boundingBox(),ib=await image.boundingBox();
@@ -144,11 +144,11 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await page.locator('#register-write').click();
   await page.locator('#keyboard-panel').waitFor({state:'visible'});
   await page.locator('#word-suggestions-toggle').click();
-  await page.locator('#keys .key').first().click();
-  await page.locator('#keys .key').first().click();
+  const key=page.locator('#keys .key').first(),typed=await key.textContent();
+  await key.click();await key.click();
   const raw=page.locator('#suggestions button');
   assert.equal(await raw.count(),1);
-  assert.equal(await raw.textContent(),await page.locator('#composer').textContent());
+  assert.equal(await raw.textContent(),typed.repeat(2));
   await raw.click();
   await page.waitForFunction(()=>document.querySelectorAll('.register-word').length===3,null,{timeout:90000});
   assert.equal(await page.locator('#word-suggestions-toggle').getAttribute('aria-pressed'),'false');

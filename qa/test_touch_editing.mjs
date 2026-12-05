@@ -30,7 +30,7 @@ for(const engineName of engines){
     const transfer=new DataTransfer();transfer.setData('text/plain',text);
     document.dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true}));
    },text);
-   const closeFormat=async()=>{if(await page.locator('#format-panel').isVisible())await page.locator('#format-toggle').click();};
+   const closeFormat=async()=>{if(await page.locator('#format-panel').isVisible())await page.locator('#wordcount').click();};
    // A continuous papyrus can be narrower than 110 CSS px, or wider
    // than the viewport. Find a real visible blank point, not a hard-coded
    // page-local offset that may lie outside its transformed surface.

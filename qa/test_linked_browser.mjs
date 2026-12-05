@@ -117,7 +117,7 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await page.locator('#redo').click();await expectAnchor(.45,.5);
   // Resize the owner without detaching the label or rewriting its anchor.
   await art.press('Space');
-  if(await page.locator('#format-panel').isVisible())await page.locator('#format-toggle').click();
+  if(await page.locator('#format-panel').isVisible())await page.locator('#wordcount').click();
   const resize=page.locator('#linked-resize-handle');
   await resize.waitFor({state:'visible',timeout:90000});
   const initialWidth=await art.evaluate(n=>parseFloat(n.style.width)),rb=await resize.boundingBox(),ab=await art.boundingBox();
