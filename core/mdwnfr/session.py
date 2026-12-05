@@ -63,7 +63,7 @@ class DocumentSession:
     @staticmethod
     def _difference(before, after, action):
         op = action['op']
-        if op == 'set_document':
+        if op in ('set_document','resolve_linked_text'):
             props={key:after[key]
                    for key in ('name','direction','surface','font_size_pt','papyrus_height_mm')
                    if before[key] != after[key]}

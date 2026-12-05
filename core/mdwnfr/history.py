@@ -132,8 +132,8 @@ def recorded_transaction(document: dict, action: dict) -> dict:
         updated=next(item for item in after if item['id']==action['id'])
         undo={'op':'replace_cartouche','id':old['id'],'object':deepcopy(old)}
         redo={'op':'replace_cartouche','id':updated['id'],'object':deepcopy(updated)}
-    elif op == 'set_document':
-        keys = [key for key in DOCUMENT_PROPERTIES if key in action]
+    elif op in ('set_document','resolve_linked_text'):
+        keys = ['relations'] if op=='resolve_linked_text' else [key for key in DOCUMENT_PROPERTIES if key in action]
         undo = {'op':'set_document',**{key:(validated_margins(document) if key == 'margins_mm' else deepcopy(document.get(key))) for key in keys}}
         redo = {'op':'set_document',**{key:deepcopy(new[key]) for key in keys}}
     else:

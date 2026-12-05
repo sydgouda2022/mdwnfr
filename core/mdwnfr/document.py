@@ -593,7 +593,7 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
         allowed={'insert_word','replace_signs','set_word_style','set_styles','delete','move',
                  'insert_register','replace_register','wrap_register','insert_existing','splice',
                  'insert_clipart','insert_image','set_clipart','set_image','set_nested_position',
-                 'set_stage','adjust_scene','set_document'}
+                 'set_stage','adjust_scene','set_document','resolve_linked_text'}
         if command.get('op') not in allowed or 'base_revision' in command:
             raise DocumentError('Unsupported local register command')
         if command['op']=='set_document' and set(command)-{'op','relations','direction','style_profile','font_size_pt'}:
@@ -935,6 +935,9 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
                 raise DocumentError("Invalid move target")
             obj = items.pop(idx)
             items.insert(index, obj)
+    elif op == "resolve_linked_text":
+        from .layout import resolve_linked_text
+        result['relations']=resolve_linked_text(document,action.get('id'),register_projection=register_projection)
     elif op == "set_document":
         allowed = ("name", "direction", "font_size_pt", "surface", "papyrus_height_mm", "margins_mm", "style_profile", "relations")
         for key in allowed:
