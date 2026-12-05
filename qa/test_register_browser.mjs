@@ -138,7 +138,14 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await page.waitForFunction(()=>!document.querySelector('#pages').classList.contains('choosing-link-target'));
   assert.equal(await page.locator('#revision').textContent(),beforeRetarget);
   await openGeometry();
-  await page.locator('#relation-unlink').click();
+  const sharedUnlink=page.locator('#relation-unlink');
+  await sharedUnlink.scrollIntoViewIfNeeded();
+  // A movable floating launcher must not obscure an active inspector.
+  assert.equal(await sharedUnlink.evaluate(button=>{
+   const b=button.getBoundingClientRect();
+   return button.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2));
+  }),true,'Format controls must receive taps in front of the keyboard launcher');
+  await sharedUnlink.click();
   await page.waitForFunction(()=>document.querySelector('#local-link-remove').disabled);
   // Local clipboard replacement uses the same scoped transaction and
   // must not modify the outer register or reuse copied identities.
@@ -190,19 +197,20 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await openGeometry();
   await page.locator('#local-register-editor').waitFor({state:'visible'});
   await page.waitForFunction(()=>document.querySelector('#local-link-place').disabled===false,null,{timeout:90000});
-  // Existing active-anchor edit remains supported during the transition.
+  // Exercise the shared visual placement control instead of writing
+  // numeric anchors through the old local inspector.
   await page.locator('#local-object').selectOption(ids[0]);
-  await page.locator('#local-link-target').selectOption(imageId);
-  await page.locator('#local-link-x').fill('20');
-  await page.locator('#local-link-y').fill('20');
-  await page.locator('#local-link-save').click();
+  await page.locator('#relation-place').click();
+  await page.locator('#format-panel').waitFor({state:'hidden'});
+  await image.scrollIntoViewIfNeeded();
+  const placeBox=await image.boundingBox();
+  await page.touchscreen.tap(placeBox.x+placeBox.width*.2,placeBox.y+placeBox.height*.2);
   const waitLocalAnchor=async(x,y)=>page.waitForFunction(({imageId,wordId,x,y})=>{
    const a=document.querySelector('[data-child-id="'+imageId+'"]'),b=document.querySelector('[data-child-id="'+wordId+'"]');
    return a&&b&&Math.abs((parseFloat(b.style.left)-parseFloat(a.style.left))/parseFloat(a.style.width)-x)<.04&&
     Math.abs((parseFloat(b.style.top)-parseFloat(a.style.top))/parseFloat(a.style.height)-y)<.04;
   },{imageId,wordId:ids[0],x,y},{timeout:90000});
   await waitLocalAnchor(.2,.2);
-  await page.locator('#wordcount').click();
   const grip=page.locator('#linked-move-handle');
   await grip.waitFor({state:'visible'});
   const g=await grip.boundingBox(),owner=await image.boundingBox();

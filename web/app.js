@@ -2124,7 +2124,7 @@ function beginLinkPlacement(path,source){
  const relation=scope?.relations?.find(r=>!r.pending&&r.source_id===source);
  if(!relation)return;
  linkPlacement={documentId:doc.id,revision:doc.revision,path:path.slice(),source,target:relation.target_id};
- closePanels();scheduleLinkHandle();
+ closePanels();drawSelectionHandles();updateObjectQuickActions();scheduleLinkHandle();
  status('Tap the desired upper-left position of the linked item; Escape cancels');
 }
 $('local-link-place').onclick=()=>beginLinkPlacement(localPath,localSelectedId);
@@ -2132,7 +2132,7 @@ $('link-place').onclick=()=>beginLinkPlacement([],selectedId);
 $('pages').addEventListener('click',event=>{
  const mode=linkPlacement;if(!mode)return;
  event.preventDefault();event.stopImmediatePropagation();
- linkPlacement=null;
+ linkPlacement=null;drawSelectionHandles();updateObjectQuickActions();
  if(!doc||mode.documentId!==doc.id||mode.revision!==doc.revision){status('Document changed; choose Place again',true);return;}
  const path=JSON.stringify(mode.path);
  const scope=mode.path.length?currentLocalRegister():doc;
@@ -2154,7 +2154,7 @@ $('pages').addEventListener('click',event=>{
  void commitLinkAnchor(mode,x,y);
 },true);
 document.addEventListener('keydown',event=>{
- if(event.key==='Escape'&&linkPlacement){linkPlacement=null;scheduleLinkHandle();status('Link placement canceled');}
+ if(event.key==='Escape'&&linkPlacement){linkPlacement=null;drawSelectionHandles();updateObjectQuickActions();scheduleLinkHandle();status('Link placement canceled');}
 },true);
 function registerOptions(){
  const height=Math.min(100,Math.max(20,(doc.papyrus_height_mm-2*(doc.margins_mm?.top||0))/2));
@@ -3295,7 +3295,7 @@ function drawLocalRangeHandles(local){
  const words=localRangeWords(local);
  const root=linkNode([],localPath[0]),paper=root?.closest('.paper');
  const previous=[...$('pages').querySelectorAll('.local-range-handle')];
- if(!paper||words.length<2||activePanel||pendingLinkPick){
+ if(!paper||words.length<2||activePanel||pendingLinkPick||linkPlacement){
   previous.forEach(n=>n.remove());return;
  }
  const path=localPath.slice(),paperBox=paper.getBoundingClientRect();
@@ -3697,7 +3697,7 @@ function cancelSemanticLinkPick(){
  pendingLinkPick=null;
  $('pages').classList.remove('choosing-link-target','committing-link-target');
  for(const node of $('pages').querySelectorAll('.visual-link-target'))node.classList.remove('visual-link-target');
- drawSelectionHandles();scheduleLinkHandle();
+ drawSelectionHandles();updateObjectQuickActions();scheduleLinkHandle();
 }
 function beginVisualLinkPick(sources,path=[],retarget=false){
  const scope=path.length?currentLocalRegister():doc;
@@ -3709,7 +3709,7 @@ function beginVisualLinkPick(sources,path=[],retarget=false){
  hideEditMenu();closePanels();
  pendingLinkPick={id:doc.id,revision:doc.revision,path:path.slice(),sources:sources.map(w=>w.id),text,retarget};
  $('pages').classList.add('choosing-link-target');
- refreshVisualLinkTargets();drawSelectionHandles();scheduleLinkHandle();
+ refreshVisualLinkTargets();drawSelectionHandles();updateObjectQuickActions();scheduleLinkHandle();
  status('Tap an image, artwork or register to link the selection; Escape cancels');
 }
 function beginSemanticLinkPick(){
@@ -3839,7 +3839,7 @@ $('adjust-document').onclick=async()=>{
 function updateObjectQuickActions(){
  scheduleLinkHandle();
  const available=!!doc&&!editorScreen.hidden&&!insertDraft&&!activePanel&&!currentLocalRegister()&&
-  $('edit-menu').hidden;
+  !pendingLinkPick&&!linkPlacement&&$('edit-menu').hidden;
  const selected=available?selectedEmbeddedObject():null;
  const words=available&&!editingId?selectedWholeWords():[];
  $('object-quick-actions').hidden=!selected;

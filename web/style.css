@@ -744,3 +744,10 @@ button:disabled{opacity:.42;cursor:not-allowed}
 #pages.choosing-link-target .register-content .visual-link-target{pointer-events:auto!important;cursor:crosshair}
 #pages.choosing-link-target .art-move,#pages.choosing-link-target .art-resize,#pages.choosing-link-target .range-handle{display:none!important}
 #pages.committing-link-target .visual-link-target{cursor:progress}
+
+/* An open inspector owns its hit area. The movable keyboard launcher may
+   overlap Format on narrow displays, but must never steal its control taps.
+   The launcher remains usable outside the panel and after Format closes. */
+.editor-screen .format-panel:not([hidden]){z-index:75}
+/* A visual target pick takes precedence over local text hit regions. */
+#pages.choosing-link-target .register-content .local-word-hit{pointer-events:none!important}
