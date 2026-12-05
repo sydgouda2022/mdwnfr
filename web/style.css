@@ -750,4 +750,13 @@ button:disabled{opacity:.42;cursor:not-allowed}
    The launcher remains usable outside the panel and after Format closes. */
 .editor-screen .format-panel:not([hidden]){z-index:75}
 /* A visual target pick takes precedence over local text hit regions. */
-#pages.choosing-link-target .register-content .local-word-hit{pointer-events:none!important}
+#pages.choosing-link-target .register-content .local-word-hit,
+#pages.choosing-link-target .register-content .local-writing-hit,
+#pages.choosing-link-target .register-content .local-writing-hit .table-cell-view{pointer-events:none!important}
+/* The launcher and inspector have independent hit areas. */
+.keyboard-launcher{transform:translate(var(--launcher-clear-x,0px),var(--launcher-clear-y,0px))}
+@media(max-width:720px){
+ .editor-screen .format-panel:not([hidden]){max-width:calc(100vw - 82px - env(safe-area-inset-left) - env(safe-area-inset-right))}
+}
+.register-content .local-writing-hit,
+.register-content .local-writing-hit .table-cell-view{pointer-events:auto!important;cursor:text}
