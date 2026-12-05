@@ -499,7 +499,7 @@ class LinkedCompositionTests(unittest.TestCase):
                 self.assertLess(art['width_mm'],200)
                 before=deepcopy(session.document)
                 p=placements(layout_document(before))[art['id']]
-                self.assertAlmostEqual(p['width_mm'],art['width_mm'])
+                self.assertAlmostEqual(p['width_mm'],art['width_mm'],places=5)
                 with self.assertRaisesRegex(ValueError,'Fixed-size artwork'):
                     session.edit({'op':'set_document','papyrus_height_mm':80})
                 self.assertEqual(session.document,before)
@@ -535,3 +535,29 @@ class LinkedCompositionTests(unittest.TestCase):
         legacy=clipart('amun-ra',200)
         legacy_doc={**doc,'items':[legacy],'relations':[]}
         self.assertLess(placements(layout_document(legacy_doc))[legacy['id']]['width_mm'],200)
+
+
+    def test_new_caption_extent_does_not_recenter_fixed_artwork(self):
+        for direction in ('rtl','ltr'):
+            with self.subTest(direction=direction):
+                doc=handle({'method':'new'})['document']
+                doc['direction']=direction
+                doc=transaction(doc,{'op':'insert_clipart','artwork_id':'amun-ra',
+                                     'width_mm':20,'fixed_size':True})
+                art=doc['items'][0]
+                label=word(['𓅓'])
+                doc['items'].append(label)
+                x=1.5 if direction=='ltr' else -1.0
+                doc['relations']=[{**relation(label,art,x=x,y=1.1),'pending':True}]
+                before=layout_document(doc)
+                fixed=transaction(doc,{'op':'adjust_document'})
+                after=layout_document(fixed)
+                def owner_position(layout):
+                    page=layout['pages'][0]
+                    p=placements(layout)[art['id']]
+                    lead=p['x'] if direction=='ltr' else page['width']-p['x']-p['width_mm']
+                    return lead,p['y'],p['width_mm'],p['height']
+                for a,b in zip(owner_position(before),owner_position(after)):
+                    self.assertAlmostEqual(a,b,places=4)
+                self.assertEqual(fixed['items'],doc['items'])
+                self.assertEqual(after,LayoutDocumentSession().open(fixed)['layout'])

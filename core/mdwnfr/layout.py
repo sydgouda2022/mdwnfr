@@ -332,7 +332,12 @@ def _pack_pages(doc: dict, columns: list[dict], width: float, page_width: float,
             composite=seed.get('kind')=='composition'
             if composite:
                 root=seed['composition_root_id']
-                gx=_art_x(x,col_width,seed['composition_width'],owners[root],doc['direction'],seed.get('float_offset'))
+                if 'composition_logical_delta' in seed:
+                    delta=seed['composition_logical_delta']
+                    gx=round(x+delta if doc['direction']=='ltr'
+                             else x+col_width-seed['composition_width']-delta,5)
+                else:
+                    gx=_art_x(x,col_width,seed['composition_width'],owners[root],doc['direction'],seed.get('float_offset'))
                 placements=[{**member,'x':round(gx+member['x'],5),
                              'y':round(seed['text_top']+member['y'],5)} for member in seed['placements']]
             elif not compact:
@@ -971,6 +976,13 @@ def _layout(doc: dict, glyph_metrics: dict | None,
 
             wanted_y=top+(usable_height-ih)*(item.get('y_align',.5)
                                                if len(fragments)==1 else 0.)
+            # A fixed-size graphical owner keeps its own placement reference;
+            # the envelope of newly attached captions must not recenter it.
+            fixed_owner=composite and item.get('fixed_size') and item['type'] in ('clipart','image')
+            owner_geometry=geometry[0] if fixed_owner else None
+            if fixed_owner:
+                owner_y=top+(usable_height-owner_geometry['height'])*item.get('y_align',.5)
+                wanted_y=max(top,min(bottom-ih,owner_y-owner_geometry['y']))
             stage=item.get('stage')
             if stage and stage['alignment']!='free':
                 if not papyrus:
@@ -983,6 +995,19 @@ def _layout(doc: dict, glyph_metrics: dict | None,
             if requested>0 and capacity is not None:
                 requested=min(requested,max(0.,capacity*width-iw))
             span=max(1,ceil((iw+max(0.,requested)-1e-8)/width))
+            owner_delta=None
+            if fixed_owner:
+                root_width=owner_geometry['width_mm']
+                owner_span=max(1,ceil((root_width+max(0.,requested)-1e-8)/width))
+                band=owner_span*width-root_width
+                align=item.get('x_align',.5)
+                lead=(-abs(requested) if requested<0 else
+                      min(requested,max(0.,band)) if requested>0 else
+                      band*((1-align) if doc['direction']=='rtl' else align))
+                offset=(owner_geometry['x'] if doc['direction']=='ltr'
+                        else iw-owner_geometry['x']-root_width)
+                owner_delta=lead-offset
+                span=max(1,ceil((iw+max(0.,owner_delta)-1e-8)/width))
             if capacity is not None and span>capacity:
                 raise DocumentError('Object exceeds the selected writing width')
 
@@ -1001,6 +1026,8 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                     delta=(-abs(requested) if requested<0
                            else min(requested,max(0.,free_band)) if requested>0
                            else free_band*((1-align) if doc['direction']=='rtl' else align))
+                    if owner_delta is not None:
+                        delta=owner_delta
                     x=candidate*width+delta
                     if x < -1e-7 or (capacity is not None and x+iw>capacity*width+1e-7):
                         continue
@@ -1081,6 +1108,8 @@ def _layout(doc: dict, glyph_metrics: dict | None,
             if composite:
                 seed.update(kind='composition',placements=geometry,
                             composition_root_id=item['id'],composition_width=iw)
+                if owner_delta is not None:
+                    seed['composition_logical_delta']=owner_delta
             if page_break:seed['break_before']=True
             if fragment_index:
                 seed['table_fragment_index']=fragment_index
