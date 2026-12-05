@@ -122,7 +122,11 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   assert.deepEqual(await child.evaluate(n=>({x:n.style.left,y:n.style.top})),beforeLink);
   assert.equal(await page.locator('#local-link-place').isDisabled(),true);
   await page.locator('#adjust-document').click();
+  // Adjust commits asynchronously and dismisses Format only after the
+  // canonical receipt. Do not reopen the panel while that close is pending.
+  await page.locator('#format-panel').waitFor({state:'hidden',timeout:90000});
   await openGeometry();
+  await page.locator('#local-register-editor').waitFor({state:'visible'});
   await page.waitForFunction(()=>document.querySelector('#local-link-place').disabled===false,null,{timeout:90000});
   // Existing active-anchor edit remains supported during the transition.
   await page.locator('#local-object').selectOption(ids[0]);

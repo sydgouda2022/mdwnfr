@@ -439,3 +439,47 @@ class LinkedCompositionTests(unittest.TestCase):
                 self.assertEqual(layout_document(session.document)['pages'],original['pages'])
                 session.history('redo')
                 self.assertEqual(session.document['items'],fixed['items'])
+
+
+    def test_adjust_multiple_pending_trees_in_fixed_register(self):
+        from mdwnfr.session import DocumentSession
+        for direction in ('rtl','ltr'):
+            with self.subTest(direction=direction):
+                doc=handle({'method':'new'})['document']
+                first=clipart('amun-ra',20,flip='normal')
+                second=clipart('amun-ra',20,flip='normal')
+                first['y_align']=0.
+                second['y_align']=1.
+                a,b=word(['𓅓']),word(['𓈖'])
+                block=register(150,70,direction=direction,items=[first,a,second,b],fixed_width=True)
+                # The second group's provisional anchor must not prevent
+                # solving the first; both are far beyond the writing frame.
+                block['relations']=[{**relation(b,second,x=3,y=.1),'pending':True},
+                                    {**relation(a,first,x=3,y=.1),'pending':True}]
+                doc['items']=[block]
+                original=deepcopy(doc)
+                session=DocumentSession()
+                session.open(doc)
+                before=layout_document(doc)
+                session.edit({'op':'adjust_document'})
+                fixed=deepcopy(session.document)
+                result=fixed['items'][0]
+                self.assertEqual(result['items'],block['items'])
+                self.assertEqual(result['width_mm'],70)
+                self.assertEqual(result['height_mm'],150)
+                self.assertEqual([r['source_id'] for r in result['relations']],
+                                 [r['source_id'] for r in block['relations']])
+                self.assertTrue(all(not r.get('pending') for r in result['relations']))
+                page=placements(layout_document(fixed))[block['id']]['register']
+                self.assertEqual(page['width'],70)
+                pos=placements({'pages':[page]})
+                self.assertEqual(pos[a['id']]['linked_to'],first['id'])
+                self.assertEqual(pos[b['id']]['linked_to'],second['id'])
+                self.assertFalse(any(p.get('linked_text_conflict') for p in pos.values()))
+                self.assertEqual(layout_document(fixed),LayoutDocumentSession().open(fixed)['layout'])
+                self.assertEqual(doc,original)
+                session.history('undo')
+                self.assertEqual(layout_document(session.document)['pages'],before['pages'])
+                session.history('redo')
+                self.assertEqual(session.document['items'],fixed['items'])
+                self.assertIsNone(session.edit({'op':'adjust_document'})['change'])

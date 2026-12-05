@@ -1386,21 +1386,36 @@ def adjust_pending_links(doc: dict, *, register_projection: bool = False) -> lis
     # Previously active caption anchors are constraints, not new suggestions.
     preserve_ids=frozenset(r['source_id'] for r in relations if not r.get('pending'))
     revised=[{k:v for k,v in r.items() if k!='pending'} if r.get('pending') else deepcopy(r) for r in relations]
-    candidate={**doc,'relations':revised}
     parents={r['source_id']:r['target_id'] for r in revised}
-    roots=set()
+    pending_by_root={}
     for r in pending:
         root=r['target_id']
         while root in parents:
             root=parents[root]
-        roots.add(root)
-    for root in sorted(roots):
+        pending_by_root.setdefault(root,set()).add(r['source_id'])
+    # Process independent composition trees in document order, not random
+    # UUID order. Unsolved pending words in later trees cannot veto a trial
+    # for the current tree: their provisional anchors are not constraints.
+    # They remain in the original document until the atomic final commit.
+    roots=[item['id'] for item in doc['items'] if item['id'] in pending_by_root]
+    remaining={r['source_id'] for r in pending}
+    by_source={r['source_id']:r for r in revised}
+    for root in roots:
+        remaining.difference_update(pending_by_root[root])
+        candidate={**doc,
+                   'items':[i for i in doc['items'] if i['id'] not in remaining],
+                   'relations':[by_source[r['source_id']] for r in revised
+                                if r['source_id'] not in remaining]}
         snapshot=_layout(candidate,None,None,register_projection=register_projection)[0]
         if (not _fits_register_width(snapshot,_register_width_limit(candidate,register_projection))
                 or any(p['id']==root and p.get('linked_text_conflict')
                        for page in snapshot['pages'] for col in page['columns'] for p in col['placements'])):
-            candidate['relations']=resolve_linked_text(candidate,root,register_projection=register_projection,
-                                                       preserve_ids=preserve_ids)
+            resolved=resolve_linked_text(candidate,root,register_projection=register_projection,
+                                         preserve_ids=preserve_ids)
+            by_source.update((r['source_id'],r) for r in resolved)
+    # Restore the exact original item and relation order and validate the
+    # complete scope. No partial solution can escape this transaction.
+    candidate={**doc,'relations':[by_source[r['source_id']] for r in revised]}
     verified=_layout(candidate,None,None,register_projection=register_projection)[0]
     if not _fits_register_width(verified,_register_width_limit(candidate,register_projection)):
         raise DocumentError('Linked text cannot fit within the fixed register width')
