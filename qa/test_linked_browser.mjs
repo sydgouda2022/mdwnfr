@@ -7,6 +7,13 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   const page=await context.newPage();
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   page.setDefaultTimeout(45000);
+  async function openGeometry(){
+   const panel=page.locator('#format-panel');
+   if(!await panel.isVisible())await page.locator('#format-toggle').click();
+   await panel.waitFor({state:'visible'});
+   const details=panel.locator('details.technical-controls');
+   if(!await details.evaluate(node=>node.open))await details.locator('summary').click();
+  }
   await page.goto('http://127.0.0.1:8123/',{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>document.getElementById('create-document')?.disabled===false,null,{timeout:180000});
   await page.locator('#create-document').click();
@@ -31,13 +38,13 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   const wordId=await page.locator('.paper .word').first().getAttribute('data-id');
   const art=page.locator('.paper .clipart-object[data-id="'+artId+'"]');
   const word=page.locator('.paper .word[data-id="'+wordId+'"]');
-  await art.click({force:true});
-  if(!await page.locator('#format-panel').isVisible())await page.locator('#format-toggle').click();
-  await page.evaluate(()=>document.querySelector('#format-panel details.technical-controls').open=true);
+  await art.press('Space');
+  await art.locator('xpath=self::*[contains(concat(" ",normalize-space(@class)," ")," selected ")]').waitFor({state:'visible'});
+  await openGeometry();
   await page.locator('#link-target').click();
-  await word.click({force:true});
-  if(!await page.locator('#format-panel').isVisible())await page.locator('#format-toggle').click();
-  await page.evaluate(()=>document.querySelector('#format-panel details.technical-controls').open=true);
+  await word.press('Space');
+  await word.locator('xpath=self::*[contains(concat(" ",normalize-space(@class)," ")," selected ")]').waitFor({state:'visible'});
+  await openGeometry();
   await page.locator('#link-x').fill('50');
   await page.locator('#link-y').fill('20');
   await page.locator('#link-apply').click();
@@ -53,9 +60,9 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   },{artId,wordId},{timeout:90000});
   const [x,y]=await anchor();
   assert(Math.abs(x-.5)<.001);assert(Math.abs(y-.2)<.001);
-  await art.click({force:true});
-  if(!await page.locator('#format-panel').isVisible())await page.locator('#format-toggle').click();
-  await page.evaluate(()=>document.querySelector('#format-panel details.technical-controls').open=true);
+  await art.press('Space');
+  await art.locator('xpath=self::*[contains(concat(" ",normalize-space(@class)," ")," selected ")]').waitFor({state:'visible'});
+  await openGeometry();
   await page.locator('#stage-role').selectOption('figure');
   await page.locator('#stage-body').fill('80');
   await page.locator('#stage-importance').fill('1');
@@ -69,9 +76,9 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   },{artId,originalWidth},{timeout:90000});
   const [adjustedX,adjustedY]=await anchor();
   assert(Math.abs(adjustedX-.5)<.001);assert(Math.abs(adjustedY-.2)<.001);
-  await word.click({force:true});
-  if(!await page.locator('#format-panel').isVisible())await page.locator('#format-toggle').click();
-  await page.evaluate(()=>document.querySelector('#format-panel details.technical-controls').open=true);
+  await word.press('Space');
+  await word.locator('xpath=self::*[contains(concat(" ",normalize-space(@class)," ")," selected ")]').waitFor({state:'visible'});
+  await openGeometry();
   await page.locator('#link-place').click();
   // Dispatch a pointer-position click through the same page capture route.
   await art.evaluate(node=>{
