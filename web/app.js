@@ -1610,6 +1610,7 @@ function refreshLocalEditor(){
   $('local-link-x').value=(link?.anchor.x??.5)*100;$('local-link-y').value=(link?.anchor.y??0)*100;
   $('local-link-save').disabled=!item||!['word','clipart','image','register'].includes(item.type);
   $('local-link-remove').disabled=!link;$('local-link-place').disabled=!link;
+  $('local-link-resolve').disabled=!item||!local.relations.some(r=>r.source_id===item.id||r.target_id===item.id);
  }
  for(const node of $('pages').querySelectorAll('[data-register-path]'))
   node.classList.toggle('local-selected',node.dataset.registerPath===JSON.stringify(localPath)&&node.dataset.childId===localSelectedId);
@@ -1952,7 +1953,8 @@ function updateLinkControls(){
  $('link-remove').disabled=!existing;
  $('link-load').disabled=!existing;
  $('link-place').disabled=!existing;
- if(currentLocalRegister())for(const id of ['link-target','link-apply','link-remove','link-load','link-place'])$(id).disabled=true;
+ $('link-resolve').disabled=!item||!(doc?.relations||[]).some(r=>r.source_id===item.id||r.target_id===item.id);
+ if(currentLocalRegister())for(const id of ['link-target','link-apply','link-remove','link-load','link-place','link-resolve'])$(id).disabled=true;
 }
 $('link-target').onclick=()=>{
  const item=selectedItems()[0];
@@ -1978,6 +1980,26 @@ $('link-apply').onclick=async()=>{
  const relations=[...(doc.relations||[]).filter(r=>r.source_id!==item.id),relation];
  if(await apply({op:'set_document',relations})){closePanels();status('Link saved');}
 };
+async function resolveSelectionLinks(local){
+ const scope=local?currentLocalRegister():doc;
+ const id=local?localSelectedId:selectedId;
+ if(!scope||!id)return;
+ const documentId=doc.id,revision=doc.revision,path=local?localPath.slice():[];
+ const command={op:'resolve_linked_text',id};
+ const action=local?{op:'edit_register',id:path[0],path,command}:command;
+ const button=$(local?'local-link-resolve':'link-resolve');
+ button.disabled=true;
+ try{
+  if(await apply(action,()=>doc?.id===documentId&&doc.revision===revision&&
+     JSON.stringify(currentLocalRegister()?localPath:[])===JSON.stringify(path))){
+   status('Linked text overlaps resolved');closePanels();
+  }
+ }finally{updateLinkControls();refreshLocalEditor();
+  if(local){const active=currentLocalRegister();button.disabled=!active||!active.relations.some(r=>r.source_id===localSelectedId||r.target_id===localSelectedId);}
+ }
+}
+$('link-resolve').onclick=()=>resolveSelectionLinks(false);
+$('local-link-resolve').onclick=()=>resolveSelectionLinks(true);
 $('link-remove').onclick=async()=>{
  const item=selectedItems()[0];
  if(!item)return;
