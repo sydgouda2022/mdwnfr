@@ -138,7 +138,6 @@ try{
     ['𓇋','𓇋'],'Mirroring cannot reverse stored logical glyph order');
   // Direction is a document-style rule, not a manual formatting command.
   await page.locator('#wordcount').click();
-  await page.locator('#wordcount').click();
   assert.equal(await page.locator('#format-panel').isVisible(),false);
   assert.equal(await page.locator('#word-action-bold,#bold,#dir-ltr,#dir-rtl').count(),0);
   await page.locator('#library').click();

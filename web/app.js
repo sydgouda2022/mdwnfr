@@ -732,14 +732,11 @@ document.addEventListener('keydown',e=>{
  if(editorScreen.hidden||!doc||e.isComposing||e.repeat||e.altKey)return;
  const mod=e.ctrlKey||e.metaKey;
  const code=e.code||'';
- const textFocus=e.target instanceof Element &&
-   Boolean(e.target.closest('input,textarea,select,[contenteditable="true"],[role="dialog"],#dialog-backdrop'));
  if(mod&&e.shiftKey&&['Digit1','Digit2','Numpad1','Numpad2'].includes(code)){
   e.preventDefault();
   const panel=code.endsWith('1')?'keyboard':'format';
   switchPanel(panel);return;
  }
- if(textFocus)return;
 });
 let keyboardWasDragged=false;
 // Optional draggable owl, with normal tap semantics preserved.

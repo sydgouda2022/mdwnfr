@@ -19,3 +19,5 @@ Adjust is one canonical constraint-solving transaction, not aesthetic redesign. 
 3. Range-to-art linking, local direction in layout and undo/redo; retain existing composition capabilities until replacement works.
 4. Evidence-backed historical profiles/headings/dividers; canonical Adjust constraint solver and removal of old mechanical controls only after functional parity.
 5. Browser and core acceptance; publish only after verified CI.
+
+Implemented in this foundation: automatic root margins on height edits for profiled papyri, preserving the existing 18 mm / 300 mm proportion (6%, capped at 80 mm). This is an engineering policy, not a historical claim. Undo/redo records the complete changed property set. New register insertion uses an initial square, no border, with height at most 100 mm and at most half the available vertical space. Existing numeric register editing is retained temporarily until direct resize/move is complete.
