@@ -836,8 +836,8 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
         items[idx]=obj
     elif op in ('set_nested_position', 'relocate_nested'):
         idx=_locate(items, action.get('id',''))
-        if idx<0 or items[idx]['type'] not in ('table','cartouche'):
-            raise DocumentError('Only tables and cartouches have nested positioning')
+        if idx<0 or items[idx]['type'] not in ('table','cartouche','register'):
+            raise DocumentError('Only tables, cartouches and registers have nested positioning')
         changed=items[idx].copy()
         for name in ('x_align','y_align','x_offset_mm'):
             if name in action:changed[name]=action[name]
@@ -964,7 +964,7 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
             # Explicit snapshots are retained for import, undo and redo.
             if (not register_projection and result.get('style_profile') is not None
                     and 'papyrus_height_mm' in action and 'margins_mm' not in action):
-                edge = min(80.0, float(result['papyrus_height_mm']) * 0.06)
+                edge = min(80.0, round(float(result['papyrus_height_mm']) * 0.06, 6))
             result['margins_mm'] = {name: edge for name in DEFAULT_MARGINS_MM}
     else:
         raise DocumentError(f"Unknown command: {op}")

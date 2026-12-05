@@ -106,3 +106,40 @@ class RegisterTests(unittest.TestCase):
         self.assertLess(plan["scale"],.5)
         sheet_ids=[{p["id"] for c in s["page"]["columns"] for p in c["placements"]} for s in plan["sheets"]]
         self.assertIn({"text","art"},sheet_ids)
+
+    def test_register_relocation_and_independent_dimensions(self):
+        doc=self.doc()
+        inside=word(["𓅓","𓏏"])
+        block=register(100,80,items=[inside])
+        doc["items"]=[word(["𓈖"]),block]
+        session=DocumentSession()
+        session.open(doc)
+        original=deepcopy(block)
+        resized={**block,"width_mm":110,"height_mm":120}
+        session.edit({"op":"replace_register","id":block["id"],"object":resized})
+        self.assertEqual(session.document["items"][1],resized)
+        self.assertEqual(session.document["items"][1]["items"],[inside])
+        session.edit({"op":"relocate_nested","id":block["id"],"index":0,"y_align":.4,"x_offset_mm":10})
+        moved=deepcopy(session.document["items"][0])
+        self.assertEqual(moved["id"],block["id"])
+        self.assertEqual(moved["items"],[inside])
+        self.assertEqual(moved["y_align"],.4)
+        self.assertEqual(moved["x_offset_mm"],10)
+        layout=layout_document(session.document)
+        self.assertEqual(layout,LayoutDocumentSession().open(deepcopy(session.document))["layout"])
+        session.history("undo")
+        self.assertEqual(session.document["items"][1],resized)
+        session.history("undo")
+        self.assertEqual(session.document["items"][1],original)
+        session.history("redo")
+        session.history("redo")
+        self.assertEqual(session.document["items"][0],moved)
+
+    def test_register_cannot_resize_beyond_parent(self):
+        doc=self.doc()
+        block=register(100,80,items=[word(["𓅓"])])
+        doc["items"]=[block]
+        with self.assertRaises(ValueError):
+            transaction(doc,{"op":"replace_register","id":block["id"],
+                             "object":{**block,"height_mm":300}})
+        self.assertEqual(doc["items"][0]["height_mm"],100)

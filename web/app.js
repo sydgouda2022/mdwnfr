@@ -432,7 +432,11 @@ function paintPageContent(slot,p,shell,scope=null,registerPath=[]){
     node.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();selectWord(item.id);}});
     const content=document.createElement('div');content.className='register-content';
     paintPageContent(null,item.register,content,new Map((owner?.items||[]).map(child=>[child.id,child])),[...registerPath,item.id]);
-    node.append(content);paper.append(node);continue;
+    node.append(content);
+    // Root registers reuse the canonical object gestures. Linked members
+    // remain under the composition anchor editor instead of independent drag.
+    if(!scope&&!item.composition_root_id)addObjectResizeHandles(node,item,c,p);
+    paper.append(node);continue;
    }
    if(item.type==='table'){
     const node=document.createElement('div');node.className='table-object selectable-item';
@@ -2265,10 +2269,10 @@ function beginObjectDrag(e,placement,column,page,node){
  const source=itemIndexById.get(placement.id);
  const unit=zoom*pxmm;
  const grabY=(e.clientY-node.getBoundingClientRect().top)/unit;
- const isNested=original.type==='table'||original.type==='cartouche';
+ const isNested=['table','cartouche','register'].includes(original.type);
  const reset=()=>{node.classList.remove('drag-preview');node.style.transform='';};
  trackObjectPointer(e,{
-  node,autoScroll:true,
+  node,autoScroll:true,escapeCancels:true,
   onMove:({dx,dy})=>{
    node.classList.add('drag-preview');
    node.style.transform='translate('+dx/zoom+'px,'+dy/zoom+'px)';
@@ -2376,16 +2380,33 @@ function beginObjectResize(e,placement,node,edge){
  const aspect=placement.width_mm/Math.max(.01,placement.height);
  const isCartouche=original.type==='cartouche';
  const isTable=original.type==='table';
+ const isRegister=original.type==='register';
  const baseline=isCartouche?(original.enclosure_padding_mm||0)
   :(original.width_mm??initial);
- let value=baseline,lastReflow=0;
- trackObjectPointer(e,{node,threshold:0,
+ let value=baseline,lastReflow=0,registerHeight=original.height_mm;
+ const registerWidth=placement.width_mm;
+ const margins=doc.margins_mm||{top:18,bottom:18};
+ const maxRegisterHeight=Math.min(2000,doc.papyrus_height_mm-margins.top-margins.bottom);
+ trackObjectPointer(e,{node,threshold:0,escapeCancels:true,
   onMove:({dx,dy})=>{
    const factor=(edge.includes('left')?-1:edge.includes('right')?1:0);
    const vfactor=(edge.includes('top')?-1:edge.includes('bottom')?1:0);
    const changeX=dx/(zoom*pxmm)*factor;
    const changeY=dy/(zoom*pxmm)*aspect*vfactor;
    const delta=Math.abs(changeX)>=Math.abs(changeY)?changeX:changeY;
+   if(isRegister){
+    // Independent physical axes: no image-style aspect ratio lock.
+    value=Math.max(20,Math.min(20000,Math.round((registerWidth+changeX)*10)/10));
+    registerHeight=Math.max(20,Math.min(maxRegisterHeight,Math.round((original.height_mm+dy/(zoom*pxmm)*vfactor)*10)/10));
+    if(Math.abs(dx)<2)value=original.width_mm;
+    if(Math.abs(dy)<2)registerHeight=original.height_mm;
+    draft.object.width_mm=value;draft.object.height_mm=registerHeight;
+    node.style.width=mm(Math.abs(dx)<2?registerWidth:value);
+    node.style.height=mm(registerHeight);
+    // A register's contents may grow beyond its requested minimum width.
+    // Canonical layout determines the actual extent, never clip saved text.
+    return;
+   }
    if(isCartouche){
     value=Math.min(30,Math.max(0,Math.round((baseline+delta/2)*10)/10));
     draft.object.enclosure_padding_mm=value;
@@ -2410,9 +2431,10 @@ function beginObjectResize(e,placement,node,edge){
     finishExistingObjectPreview(draft,null);
     return;
    }
-   if(value===baseline){finishExistingObjectPreview(draft,null);return;}
+   if(value===baseline&&(!isRegister||registerHeight===original.height_mm)){finishExistingObjectPreview(draft,null);return;}
    let action;
-   if(isCartouche)action={op:'replace_cartouche',id:original.id,
+   if(isRegister)action={op:'replace_register',id:original.id,object:{...structuredClone(original),width_mm:value,height_mm:registerHeight}};
+   else if(isCartouche)action={op:'replace_cartouche',id:original.id,
     object:{...structuredClone(original),enclosure_padding_mm:value}};
    else if(isTable)action={op:'set_table_width',id:original.id,width_mm:value};
    else action={op:original.type==='image'?'set_image':'set_clipart',
