@@ -229,7 +229,34 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await page.locator('#redo').click();
   await page.waitForFunction(({nestedId,positionAfter})=>Math.abs(parseFloat(document.querySelector('[data-child-id="'+nestedId+'"]')?.style.top)-positionAfter)<.01,{nestedId,positionAfter},{timeout:90000});
   assert.deepEqual(errors,[]);
-  console.log('PASS '+name+' register wrap, local artwork, nested register resize and move, undo/redo and direct writing');
+  // Insert local structures through the existing Format Insert actions.
+  await openFormat();
+  await page.locator('#insert-table').click();
+  const table=page.locator('.register-content .table-object[data-child-id]');
+  await table.waitFor({state:'visible',timeout:90000});
+  const tableId=await table.getAttribute('data-child-id');
+  const cell=table.locator('.table-cell-view[data-row="0"][data-column="0"]');
+  await cell.scrollIntoViewIfNeeded();
+  const cb=await cell.boundingBox();
+  await page.touchscreen.tap(cb.x+cb.width/2,cb.y+cb.height/2);
+  await page.locator('#keyboard-panel').waitFor({state:'visible'});
+  await key.click();
+  await page.locator('#suggestions button').first().click();
+  await cell.locator('.table-cell-word').waitFor({state:'visible',timeout:90000});
+  await openFormat();
+  await page.locator('#insert-cartouche').click();
+  const cart=page.locator('.register-content .cartouche-object[data-child-id]');
+  await cart.waitFor({state:'visible',timeout:90000});
+  await cart.scrollIntoViewIfNeeded();
+  const ct=await cart.boundingBox();
+  await page.touchscreen.tap(ct.x+ct.width/2,ct.y+ct.height/2);
+  await page.locator('#keyboard-panel').waitFor({state:'visible'});
+  await key.click();
+  await page.locator('#suggestions button').first().click();
+  await cart.locator('.cartouche-word').waitFor({state:'visible',timeout:90000});
+  assert.equal(await table.getAttribute('data-child-id'),tableId);
+  assert.deepEqual(errors,[]);
+  console.log('PASS '+name+' register wrap, local artwork, nested registers, tables, cartouches and direct writing');
   await context.close();
  }finally{await browser.close();}
 }

@@ -187,3 +187,51 @@ class RegisterTests(unittest.TestCase):
         full=layout_document(doc)
         p=next(p for c in full["pages"][0]["columns"] for p in c["placements"] if p["id"]==legacy["id"])
         self.assertGreater(p["width_mm"],20)
+
+
+    def test_nested_table_cartouche_editing_is_atomic_and_replayable(self):
+        for direction in ('rtl','ltr'):
+            with self.subTest(direction=direction):
+                doc=self.doc()
+                child=register(100,90,direction=direction,fixed_width=True)
+                outer=register(160,130,direction=direction,items=[child],fixed_width=True)
+                doc['items']=[outer]
+                session=DocumentSession()
+                session.open(doc)
+                path=[outer['id'],child['id']]
+                def edit(command):
+                    return session.edit({'op':'edit_register','id':outer['id'],'path':path,'command':command})
+                def local():
+                    return session.document['items'][0]['items'][0]
+                edit({'op':'insert_table','rows':2,'columns':2,'width_mm':24})
+                table=local()['items'][0]
+                cell_id=table['rows'][0][1]['id']
+                edit({'op':'set_table_cell','id':table['id'],'row':0,'column':1,'words':[['𓅓']]})
+                word_id=local()['items'][0]['rows'][0][1]['items'][0]['id']
+                edit({'op':'set_table_cell','id':table['id'],'row':0,'column':1,'words':[['𓅓'],['𓈖']]})
+                edit({'op':'insert_cartouche','orientation':'vertical'})
+                cart=local()['items'][1]
+                edit({'op':'set_cartouche_words','id':cart['id'],'words':[['𓏏']]})
+                final=deepcopy(session.document)
+                self.assertEqual(local()['items'][0]['rows'][0][1]['id'],cell_id)
+                self.assertEqual(local()['items'][0]['rows'][0][1]['items'][0]['id'],word_id)
+                self.assertEqual(local()['items'][1]['items'][0]['signs'],['𓏏'])
+                self.assertEqual(layout_document(final),LayoutDocumentSession().open(final)['layout'])
+                session.history('undo')
+                self.assertEqual(local()['items'][1]['items'],[])
+                session.history('redo')
+                self.assertEqual(session.document['items'],final['items'])
+                self.assertIsNone(session.edit({'op':'adjust_document'})['change'])
+
+    def test_local_table_cannot_fragment_and_lose_rows(self):
+        doc=self.doc()
+        block=register(30,100)
+        doc['items']=[block]
+        session=DocumentSession()
+        session.open(doc)
+        before=deepcopy(session.document)
+        with self.assertRaisesRegex(ValueError,'Table cannot split across a local register'):
+            session.edit({'op':'edit_register','id':block['id'],'path':[block['id']],
+                          'command':{'op':'insert_table','rows':24,'columns':2,'width_mm':24}})
+        self.assertEqual(session.document,before)
+        self.assertFalse(session.undo)

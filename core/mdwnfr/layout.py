@@ -864,6 +864,8 @@ def _layout(doc: dict, glyph_metrics: dict | None,
             try:
                 geo = typeset_table(item,width,iw,None,metrics,doc['direction'])
                 fragments = paginate_table(geo,usable_height)
+                if register_projection and len(fragments)>1:
+                    raise TableError('Table cannot split across a local register; enlarge the register or reduce the table')
             except TableError as error:
                 raise DocumentError(str(error)) from error
             return [(frag['width_mm'],frag['height'],
@@ -1244,7 +1246,7 @@ def validate_linked_geometry(before: dict | None, after: dict, *,
         if obj!=old:
             # A bounded field must fit before the edit/history/import commits,
             # including when a nested edit changes the extent of its parent.
-            if obj.get('fixed_width'):
+            if obj.get('fixed_width') or any(child['type'] in ('table','cartouche') for child in obj['items']):
                 typeset_register(obj)
             validate_linked_geometry(register_document(old) if old is not None else None,
                                      register_document(obj),register_projection=True)

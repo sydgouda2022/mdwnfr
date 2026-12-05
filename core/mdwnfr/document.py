@@ -612,7 +612,10 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
         allowed={'insert_word','replace_signs','set_word_style','set_styles','delete','move',
                  'insert_register','replace_register','wrap_register','insert_existing','splice',
                  'insert_clipart','insert_image','set_clipart','set_image','set_nested_position',
-                 'set_stage','adjust_scene','set_document','resolve_linked_text','adjust_pending_links'}
+                 'set_stage','adjust_scene','set_document','resolve_linked_text','adjust_pending_links',
+                 'insert_table','replace_table','set_table_spec','set_table_cell','set_table_width',
+                 'table_insert_row','table_delete_row','table_insert_column','table_delete_column',
+                 'insert_cartouche','replace_cartouche','set_cartouche_words','set_cartouche_orientation'}
         if command.get('op') not in allowed or 'base_revision' in command:
             raise DocumentError('Unsupported local register command')
         if command['op']=='set_document' and set(command)-{'op','relations','direction','style_profile','font_size_pt'}:
@@ -797,7 +800,7 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
         index = action.get('index',len(items))
         if type(index) is not int or not 0<=index<=len(items):
             raise DocumentError('Invalid table insertion index')
-        items.insert(index,table(action.get('rows',2),action.get('columns',2)))
+        items.insert(index,table(action.get('rows',2),action.get('columns',2),action.get('width_mm')))
     elif op == 'set_table_spec':
         # One atomic structure/style edit instead of N asynchronous row and
         # column transactions. Reuse every cell in the overlapping rectangle

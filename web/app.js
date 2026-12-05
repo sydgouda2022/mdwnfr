@@ -47,6 +47,7 @@ let insertDraft=null; // Python-projected temporary object; only Confirm may per
 let linkTarget=null; // {documentId,objectId}; UI choice, not persisted geometry
 let selectedTableCell=null; // {tableId,row,column}; coordinates are UI-only
 let localPath=[],localSelectedId=null,localWordEdit=false,localDocumentId=null,localFieldsKey=null;
+let localCell=null,localNestedWrite=false;
 let linkPlacement=null;
 let pendingLinkPick=null;
 let linkDrag=null,linkHandleFrame=0;
@@ -1516,9 +1517,10 @@ async function prepareImportedImage(file, trustedCatalogue=false){
 }
 // Table data is a nested word list. All edits are sent as one Python
 // transaction and the page only mirrors the resulting geometry.
-$('insert-cartouche').onclick=()=>beginInsertSheet('cartouche');
+$('insert-cartouche').onclick=()=>currentLocalRegister()?insertLocalStructure('cartouche'):beginInsertSheet('cartouche');
 function resetLocalEditor(){
  localPath=[];localSelectedId=null;localWordEdit=false;localDocumentId=null;localFieldsKey=null;linkPlacement=null;
+ localCell=null;localNestedWrite=false;
 }
 function currentLocalRegister(){
  if(!doc||localDocumentId!==doc.id||!localPath.length||selectedId!==localPath[0])return null;
@@ -1550,7 +1552,13 @@ function refreshLocalEditor(){
  const key=doc.id+':'+doc.revision+':'+localPath.join('/')+':'+localSelectedId;
  if(key!==localFieldsKey){
   localFieldsKey=key;
-  if(!local.items.some(i=>i.id===localSelectedId))localSelectedId=null;
+  if(!local.items.some(i=>i.id===localSelectedId)){localSelectedId=null;localCell=null;localNestedWrite=false;}
+  if(localCell){
+   const table=local.items.find(i=>i.id===localCell.id&&i.type==='table');
+   if(!table?.rows[localCell.row]?.[localCell.column]||table.rows[localCell.row][localCell.column].id!==localCell.cellId){
+    localCell=null;localNestedWrite=false;
+   }
+  }
   $('local-depth').textContent='Register level '+localPath.length+' · '+local.items.length+' objects';
   const list=$('local-object');list.replaceChildren(new Option('Choose an item…',''));
   for(const [i,item] of local.items.entries())list.add(new Option((i+1)+'. '+localObjectName(item),item.id));
@@ -1558,7 +1566,8 @@ function refreshLocalEditor(){
   const item=local.items.find(i=>i.id===localSelectedId);
   $('local-word-properties').hidden=item?.type!=='word';
   $('local-art-properties').hidden=!['image','clipart'].includes(item?.type);
-  $('local-enter').disabled=item?.type!=='register';
+  $('local-enter').disabled=!['register','table','cartouche'].includes(item?.type);
+  $('local-enter').textContent=item?.type==='cartouche'?'Write inside cartouche':item?.type==='table'?'Write in selected cell':'Enter selected register';
   $('local-up').disabled=localPath.length===1;
   $('local-delete').disabled=!item;
   const idx=local.items.indexOf(item);
@@ -1576,14 +1585,19 @@ function refreshLocalEditor(){
   $('local-link-pick').disabled=!item||!['word','clipart','image','register'].includes(item.type)||Boolean(link);
   $('local-link-remove').disabled=!link;$('local-link-place').disabled=!link||Boolean(link?.pending);
  }
- for(const node of $('pages').querySelectorAll('[data-register-path]'))
-  node.classList.toggle('local-selected',node.dataset.registerPath===JSON.stringify(localPath)&&node.dataset.childId===localSelectedId);
+ for(const node of $('pages').querySelectorAll('[data-register-path]')){
+  const active=node.dataset.registerPath===JSON.stringify(localPath)&&node.dataset.childId===localSelectedId;
+  node.classList.toggle('local-selected',active);
+  if(node.classList.contains('table-object'))for(const cell of node.querySelectorAll('.table-cell-view'))
+   cell.classList.toggle('active',active&&localCell?.id===localSelectedId&&
+    Number(cell.dataset.row)===localCell.row&&Number(cell.dataset.column)===localCell.column);
+ }
 }
 function selectLocalItem(id){
  const local=currentLocalRegister();
  if(!local)return;
  localSelectedId=local.items.some(i=>i.id===id)?id:null;
- localWordEdit=false;buffer=[];editingId=null;
+ localWordEdit=false;localCell=null;localNestedWrite=false;buffer=[];editingId=null;
  refreshLocalEditor();renderComposer();
 }
 function selectLocalAtPoint(root,event){
@@ -1593,12 +1607,32 @@ function selectLocalAtPoint(root,event){
   const b=n.getBoundingClientRect();
   return event.clientX>=b.left&&event.clientX<=b.right&&event.clientY>=b.top&&event.clientY<=b.bottom;
  });
- selectLocalItem(hits.at(-1)?.dataset.childId||null);
+ const hit=hits.at(-1);
+ selectLocalItem(hit?.dataset.childId||null);
+ if(hit?.classList.contains('table-object')){
+  const cell=[...hit.querySelectorAll('.table-cell-view')].find(n=>{
+   const b=n.getBoundingClientRect();
+   return event.clientX>=b.left&&event.clientX<=b.right&&event.clientY>=b.top&&event.clientY<=b.bottom;
+  });
+  if(cell){
+   const row=Number(cell.dataset.row),column=Number(cell.dataset.column);
+   const table=currentLocalRegister()?.items.find(i=>i.id===localSelectedId&&i.type==='table');
+   const entry=table?.rows[row]?.[column];
+   if(entry){localCell={id:table.id,row,column,cellId:entry.id};localNestedWrite=true;refreshLocalEditor();openNestedKeyboard();}
+  }
+ }else if(hit?.classList.contains('cartouche-object')){
+  localNestedWrite=true;openNestedKeyboard();
+ }
 }
 function editLocalSelection(){
  const local=currentLocalRegister();
  const item=local?.items.find(i=>i.id===localSelectedId);
- if(item?.type==='register'){localPath=[...localPath,item.id];localSelectedId=null;refreshLocalEditor();renderComposer();return;}
+ if(item?.type==='register'){localPath=[...localPath,item.id];localSelectedId=null;localCell=null;localNestedWrite=false;refreshLocalEditor();renderComposer();return;}
+ if(item?.type==='table'){
+  if(localCell?.id!==item.id){status('Tap a cell on the papyrus first',true);return;}
+  localNestedWrite=true;openNestedKeyboard();return;
+ }
+ if(item?.type==='cartouche'){localNestedWrite=true;openNestedKeyboard();return;}
  if(item?.type==='word'){
   localWordEdit=true;editingId=null;buffer=item.signs.slice();renderComposer();
   if(activePanel!=='keyboard')switchPanel('keyboard');
@@ -1627,10 +1661,10 @@ $('local-object').onchange=e=>selectLocalItem(e.target.value);
 $('local-enter').onclick=editLocalSelection;
 $('local-up').onclick=()=>{
  if(localPath.length<2)return;
- localSelectedId=localPath.pop();localWordEdit=false;buffer=[];refreshLocalEditor();renderComposer();
+ localSelectedId=localPath.pop();localWordEdit=false;localCell=null;localNestedWrite=false;buffer=[];refreshLocalEditor();renderComposer();
 };
 $('local-edit-word').onclick=editLocalSelection;
-$('local-write').onclick=()=>{localWordEdit=false;openNestedKeyboard();};
+$('local-write').onclick=()=>{localWordEdit=false;localNestedWrite=false;localCell=null;refreshLocalEditor();openNestedKeyboard();};
 $('local-save-word').onclick=()=>editLocal({op:'set_word_style',id:localSelectedId,color:$('local-ink').value});
 $('local-save-art').onclick=()=>{
  const item=currentLocalRegister()?.items.find(i=>i.id===localSelectedId);
@@ -1658,6 +1692,16 @@ $('local-link-save').onclick=()=>{
 $('local-link-remove').onclick=()=>{
  const local=currentLocalRegister();if(local&&localSelectedId)void editLocal({op:'set_document',relations:local.relations.filter(r=>r.source_id!==localSelectedId)});
 };
+async function insertLocalStructure(kind){
+ const local=currentLocalRegister();if(!local)return;
+ const index=local.items.length;
+ const command=kind==='table'?{op:'insert_table',rows:2,columns:2,width_mm:24,index}:
+  {op:'insert_cartouche',orientation:'vertical',index};
+ if(await editLocal(command)){
+  const child=currentLocalRegister()?.items[index];
+  if(child?.type===kind){selectLocalItem(child.id);closePanels();}
+ }
+}
 function localUsableHeight(local){
  return local.height_mm-2*Math.min(80,local.height_mm/local.style_profile.grid_rows);
 }
@@ -2039,7 +2083,7 @@ function selectedRegister(){const selected=selectedItems();
  return selected.length===1&&selected[0]?.type==='register'?selected[0]:null;}
 function selectedCartoucheObject(){const selected=selectedItems();
  return selected.length===1&&selected[0]?.type==='cartouche'?selected[0]:null;}
-$('insert-table').onclick=()=>beginInsertSheet('table');
+$('insert-table').onclick=()=>currentLocalRegister()?insertLocalStructure('table'):beginInsertSheet('table');
 function selectedTable(){
  const table=selectedItems();return table.length===1&&table[0]?.type==='table'?table[0]:null;
 }
@@ -3574,9 +3618,13 @@ $('word-suggestions-toggle').onclick=()=>{
 };
 function renderComposer(){
  const table=selectedTable();
- const context=table&&selectedTableCell?.tableId===table.id
+ const local=currentLocalRegister(),nested=local?.items.find(i=>i.id===localSelectedId);
+ const context=local&&localNestedWrite&&nested?.type==='table'&&localCell?.id===nested.id
+  ? `Compose local table cell ${String.fromCharCode(65+localCell.column)}${localCell.row+1}`
+  : local&&localNestedWrite&&nested?.type==='cartouche'?'Compose local cartouche word'
+  : table&&selectedTableCell?.tableId===table.id
   ? `Compose table cell ${String.fromCharCode(65+selectedTableCell.column)}${selectedTableCell.row+1}`
-  : currentLocalRegister()?(localWordEdit?'Edit local word':'Compose local word')
+  : local?(localWordEdit?'Edit local word':'Compose local word')
   : selectedRegister()?'Compose register word'
   : selectedCartoucheObject()?'Compose cartouche word'
   : editingId?'Edit selected word':'Compose a word';
@@ -3669,7 +3717,16 @@ async function commit(candidate){
  const local=currentLocalRegister();
  if(local){
   const selected=local.items.find(i=>i.id===localSelectedId);
-  const command=localWordEdit&&selected?.type==='word'?{op:'replace_signs',id:selected.id,signs:candidate.signs,lexicon_ref:candidate.lexicon_ref||null}:{op:'insert_word',index:local.items.length,signs:candidate.signs,lexicon_ref:candidate.lexicon_ref||null};
+  let command;
+  if(localNestedWrite&&selected?.type==='table'){
+   if(localCell?.id!==selected.id)return;
+   const {row,column,cellId}=localCell,cell=selected.rows[row]?.[column];
+   if(!cell||cell.id!==cellId)return;
+   if(cell.mode!=='text'){status('Formula cell: choose a text cell to write',true);return;}
+   command={op:'set_table_cell',id:selected.id,row,column,words:[...cell.items.map(w=>w.signs),candidate.signs]};
+  }else if(localNestedWrite&&selected?.type==='cartouche'){
+   command={op:'set_cartouche_words',id:selected.id,words:[...selected.items.map(w=>w.signs),candidate.signs]};
+  }else command=localWordEdit&&selected?.type==='word'?{op:'replace_signs',id:selected.id,signs:candidate.signs,lexicon_ref:candidate.lexicon_ref||null}:{op:'insert_word',index:local.items.length,signs:candidate.signs,lexicon_ref:candidate.lexicon_ref||null};
   if(!await editLocal(command))return;
   await rememberChoice(candidate);buffer=[];localWordEdit=false;editingId=null;renderComposer();return;
  }

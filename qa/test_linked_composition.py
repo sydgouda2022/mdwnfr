@@ -567,9 +567,9 @@ class LinkedCompositionTests(unittest.TestCase):
         for facing in ('left','right'):
             with self.subTest(facing=facing):
                 asset=next(a for a in artwork_catalog().values()
-                           if a['native_facing']==facing)
+                           if a['native_facing']=='left')
                 doc=handle({'method':'new'})['document']
-                art=clipart(asset['id'],12,flip='normal')
+                art=clipart(asset['id'],12,flip='normal' if facing=='left' else 'mirror')
                 words=[word(['𓅓']) for _ in range(8)]
                 # The first column starts near the bottom of the writing
                 # frame. Further words must eventually start a new column.
