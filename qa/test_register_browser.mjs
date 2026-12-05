@@ -106,6 +106,28 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   assert.equal(await page.locator('#stage-role').count(),0);
   assert.equal(await page.locator('.register-object').count(),1);
   assert.equal(await page.locator('.register-word').count(),2);
+  // Select two contiguous local words visually (Shift-click) and create
+  // deferred links together through the ordinary context menu.
+  await openGeometry();
+  await page.locator('#local-object').selectOption(ids[0]);
+  await page.locator('#wordcount').click();
+  const second=page.locator('.register-word[data-child-id="'+ids[1]+'"]');
+  await second.scrollIntoViewIfNeeded();
+  const sb=await second.boundingBox();
+  await page.keyboard.down('Shift');
+  await page.mouse.click(sb.x+sb.width/2,sb.y+sb.height/2);
+  await page.keyboard.up('Shift');
+  await page.waitForFunction(()=>document.querySelectorAll('.register-word.local-selected').length===2);
+  await page.mouse.click(sb.x+sb.width/2,sb.y+sb.height/2,{button:'right'});
+  await page.locator('#link-selection').click();
+  await image.scrollIntoViewIfNeeded();
+  const rangeTarget=await image.boundingBox();
+  await page.touchscreen.tap(rangeTarget.x+rangeTarget.width/2,rangeTarget.y+rangeTarget.height/2);
+  await openGeometry();
+  await page.waitForFunction(()=>!document.querySelector('#local-link-remove').disabled);
+  assert.equal(await page.locator('.register-word.local-selected').count(),2);
+  await page.locator('#local-link-remove').click();
+  await page.waitForFunction(()=>document.querySelector('#local-link-remove').disabled);
   // Link an existing local word to the embedded image, then move it using
   // the same on-canvas grip without switching to root document geometry.
   await openGeometry();
