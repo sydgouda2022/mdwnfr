@@ -31,3 +31,5 @@ snapshots are not an external backup. Phone editing defaults to readable zoom,
 with horizontally scrollable numerals, a preserved keyboard launcher position,
 and a taller nested-text sheet. These are viewport controls, not additional layout
 or compatibility engines.
+
+The main keyboard has one spelling-candidate strip and two controls only (Suggestions and Backspace). No duplicate composer, Clear or Done. Choosing a candidate is the sole keyboard word-commit action. Keyboard, Format and Pages use outside-tap dismissal with no dedicated close buttons; their launchers and shortcuts open rather than toggle. Pages thumbnail navigation retains the panel. Personal vocabulary management is in Format. Explicit contextual actions that enter a separate canvas-placement or Insert workflow still transition out of their inspector.

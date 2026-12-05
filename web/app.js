@@ -93,7 +93,7 @@ function keyboardSuggest(offset=0,limit=8){
 const SUGGESTIONS_PREF='mdwnfr-word-suggestions';
 let wordSuggestionsEnabled=true;
 try{wordSuggestionsEnabled=localStorage.getItem(SUGGESTIONS_PREF)!=='off';}catch{}
-let expanded=false, expandedOffset=0, expandedLoading=false, expandedGeneration=0;
+
 function docChoices(){return doc?.id?(writingProfile.document_choices[doc.id]||{}):{};}
 function queueProfileChange(change){
  profileSaveQueue=profileSaveQueue.catch(()=>{}).then(async()=>{
@@ -602,9 +602,10 @@ function setFormatView(view='main'){
  $('format-panel').scrollTop=0;
 }
 function switchPanel(name=null){
+ if(activePanel===name)return;
  hideEditMenu();
  setFormatView('main');
- activePanel=activePanel===name?null:name;
+ activePanel=name;
  for(const kind of Object.keys(PANELS)){
   const opened=kind===activePanel;
   $(PANELS[kind]).hidden=!opened;
@@ -637,7 +638,6 @@ for(const kind of Object.keys(TRIGGERS)){
  });
 }
 
-$('keyboard-close').addEventListener('click',()=>switchPanel(null));
 
 function textForSharing(items){
  return (items||[]).map(item=>{
@@ -704,18 +704,29 @@ $('share-backup').onclick=async()=>{
  try{await flushAutosave();await downloadEditableBackup(doc);status('Editable file downloaded');closePanels();}
  catch(e){status('Editable export failed: '+e.message,true);}
 };
+// Outside dismissal must not accidentally replace an uncommitted draft.
+let dismissDraftTap=false;
 document.addEventListener('pointerdown',e=>{
+ dismissDraftTap=false;
  if(!e.target.closest('#edit-menu'))hideEditMenu();
  if(!activePanel||editorScreen.hidden)return;
- if(e.target.closest('.panel-trigger')||e.target.closest('#'+PANELS[activePanel]))return;
+ if(e.target.closest('.panel-trigger')||e.target.closest('#'+PANELS[activePanel])||
+    e.target.closest('#dialog-backdrop'))return;
+ dismissDraftTap=activePanel==='keyboard'&&buffer.length>0&&Boolean(e.target.closest('#canvas-area'));
  closePanels();
-});
+ if(dismissDraftTap)e.stopPropagation();
+},true);
+document.addEventListener('click',e=>{
+ if(!dismissDraftTap)return;
+ dismissDraftTap=false;
+ if(e.target.closest('#canvas-area')){e.preventDefault();e.stopImmediatePropagation();}
+},true);
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'){
   if(!$('edit-menu').hidden){hideEditMenu();e.preventDefault();return;}
   if(activePanel==='format'&&$('format-panel').dataset.view==='colors'){
    setFormatView('main');$('color-picker').focus();e.preventDefault();
-  }else if(activePanel)closePanels();
+  }else if(activePanel==='share')closePanels();
  }
 });
 // Physical key codes keep commands usable with Arabic, Coptic, or other
@@ -874,7 +885,7 @@ function renderPagesOverview(){
    }
    const label=document.createElement('span');label.textContent='Page '+(idx+1);
    button.append(shape,label);
-   button.onclick=()=>{closePanels();shell.scrollIntoView({behavior:'smooth',block:'nearest',inline:'nearest'});};
+   button.onclick=()=>{shell.scrollIntoView({behavior:'smooth',block:'nearest',inline:'nearest'});};
    container.append(button);
   }
  }
@@ -2504,7 +2515,6 @@ $('color-picker').onclick=()=>{
  $('color-back').focus({preventScroll:true});
 };
 $('color-back').onclick=()=>{setFormatView('main');$('color-picker').focus({preventScroll:true});};
-$('color-close').onclick=()=>{closePanels();$('format-toggle').focus({preventScroll:true});};
 $('color-egyptian').onclick=()=>setColourMode('egyptian');
 $('color-spectrum').onclick=()=>setColourMode('spectrum');
 $('color-custom').oninput=e=>chooseColour(e.target.value);
@@ -3438,7 +3448,7 @@ function facingSequenceNode(signs){
 let keyboardColumns=0;
 function columnCount(){
  const w=Math.min(window.innerWidth,document.documentElement.clientWidth);
- return w<360?8:w<600?9:w<850?12:w<1180?18:20;
+ return w<360?6:w<600?7:w<850?10:w<1180?13:14;
 }
 
 function drawKeys(){
@@ -3466,40 +3476,33 @@ $('word-suggestions-toggle').onclick=()=>{
 };
 function renderComposer(){
  const table=selectedTable();
- $('composer-title').textContent=table&&selectedTableCell?.tableId===table.id
+ const context=table&&selectedTableCell?.tableId===table.id
   ? `Compose table cell ${String.fromCharCode(65+selectedTableCell.column)}${selectedTableCell.row+1}`
   : currentLocalRegister()?(localWordEdit?'Edit local word':'Compose local word')
   : selectedRegister()?'Compose register word'
   : selectedCartoucheObject()?'Compose cartouche word'
   : editingId?'Edit selected word':'Compose a word';
- const area=$('composer');area.replaceChildren();
- if(buffer.length)area.append(facingSequenceNode(buffer));
+ const strip=$('suggestions');
+ strip.setAttribute('aria-label',context+' — choose a spelling to insert');
  const toggle=$('word-suggestions-toggle');
  toggle.setAttribute('aria-pressed',String(wordSuggestionsEnabled));
  $('word-suggestions-state').textContent=wordSuggestionsEnabled?'On':'Off';
- $('suggestion-toolbar').hidden=!buffer.length;
- $('suggestions').hidden=!buffer.length;
+ $('backspace').disabled=!buffer.length;
  $('save-personal-word').disabled=!buffer.length;
- $('expand-predictions').hidden=!wordSuggestionsEnabled;
- $('expand-predictions').disabled=!buffer.length||!wordSuggestionsEnabled;
- $('expand-predictions').textContent='More suggestions';
- expanded=false;expandedOffset=0;expandedLoading=false;expandedGeneration++;
- $('expanded-results').replaceChildren();$('more-predictions').hidden=true;
- $('expanded-predictions').hidden=true;
- $('expand-predictions').setAttribute('aria-expanded','false');
+ // The exact spelling is the only draft display and is always first.
+ // Prediction never commits a word to the document.
  showSuggestions(buffer.length?[{signs:buffer.slice(),source:'user',direct:!wordSuggestionsEnabled}]:[]);
  const current=++predVersion;
- // Increment the generation even when disabled so any older worker
- // response cannot replace the exact spelling or reopen expanded results.
  if(!buffer.length||!wordSuggestionsEnabled)return;
- keyboardSuggest(0,8).then(answer=>{
-  if(current!==predVersion)return;
-  showSuggestions(answer.suggestions);
-  $('expand-predictions').textContent='Top suggestions ('+answer.total+' max)';
+ // All bounded API results share the same horizontal candidate strip.
+ keyboardSuggest(0,80).then(answer=>{
+  if(current!==predVersion||!wordSuggestionsEnabled)return;
+  for(const candidate of answer.suggestions)
+   if(candidate.source!=='user')strip.append(suggestionButton(candidate));
  }).catch(e=>{if(current===predVersion)status('Prediction: '+e.message,true);});
 }
 function suggestionButton(candidate){
- const button=document.createElement('button');button.append(facingSequenceNode(candidate.signs));
+ const button=document.createElement('button');button.type='button';button.append(facingSequenceNode(candidate.signs));
  if(candidate.source==='user')button.classList.add('user-choice');
  if(candidate.source==='personal')button.classList.add('personal-choice');
   if(candidate.source_tier==='ramses_corpus')button.classList.add('ramses-choice');
@@ -3517,36 +3520,10 @@ function suggestionButton(candidate){
  return button;
 }
 function showSuggestions(candidates){
- const wrap=$('suggestions');wrap.replaceChildren();
+ const wrap=$('suggestions');wrap.replaceChildren();wrap.scrollLeft=0;
  if(!candidates.length)return;
  for(const c of candidates)wrap.append(suggestionButton(c));
 }
-async function loadExpanded(reset){
- if(!wordSuggestionsEnabled||!buffer.length||!expanded||expandedLoading)return;
- const current=predVersion,epoch=expandedGeneration;
- const offset=reset?0:expandedOffset;
- expandedLoading=true;$('more-predictions').disabled=true;
- try{
-  const answer=await keyboardSuggest(offset,40);
-  if(current!==predVersion||epoch!==expandedGeneration||!expanded)return;
-  const wrap=$('expanded-results');if(reset)wrap.replaceChildren();
-  for(const candidate of answer.suggestions)wrap.append(suggestionButton(candidate));
-  expandedOffset=offset+answer.suggestions.length;
-  $('more-predictions').hidden=!answer.has_more;
- }catch(e){
-  if(current===predVersion&&epoch===expandedGeneration)status('Expanded predictions: '+e.message,true);
- }finally{
-  if(epoch===expandedGeneration){expandedLoading=false;$('more-predictions').disabled=false;}
- }
-}
-$('expand-predictions').onclick=()=>{
- if(!wordSuggestionsEnabled||!buffer.length)return;
- expanded=!expanded;expandedGeneration++;expandedLoading=false;
- $('expanded-predictions').hidden=!expanded;
- $('expand-predictions').setAttribute('aria-expanded',String(expanded));
- if(expanded)loadExpanded(true);
-};
-$('more-predictions').onclick=()=>loadExpanded(false);
 $('manage-personal-words').onclick=()=>{
  const target=$('personal-words-list');target.hidden=!target.hidden;
  if(!target.hidden)renderPersonalWords();
@@ -3635,7 +3612,6 @@ async function commit(candidate){
  editingId=null;buffer=[];renderComposer();
  }finally{commitPending=false;}
 }
-$('clear').onclick=()=>{if(commitPending)return;buffer=[];editingId=null;renderComposer();};
 $('backspace').onclick=()=>{if(commitPending)return;buffer.pop();renderComposer();};
 for(const tab of document.querySelectorAll('.tab'))tab.onclick=()=>{activeGroup=tab.dataset.tab;drawKeys();requestAnimationFrame(keepWritingTargetVisible);};
 $('zoom').onchange=e=>{zoomChoice=e.target.value;repaintCurrentLayout();};
