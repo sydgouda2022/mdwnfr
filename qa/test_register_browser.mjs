@@ -125,6 +125,19 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await waitLocalAnchor(.2+dx/owner.width,.2+dy/owner.height);
   await openGeometry();await page.locator('#undo').click();await waitLocalAnchor(.2,.2);
   await page.locator('#redo').click();await waitLocalAnchor(.2+dx/owner.width,.2+dy/owner.height);
+  await page.locator('#local-object').selectOption(imageId);
+  await page.locator('#format-toggle').click();
+  const resize=page.locator('#linked-resize-handle');
+  await resize.waitFor({state:'visible',timeout:90000});
+  const rb=await resize.boundingBox(),ib=await image.boundingBox();
+  const oldWidth=await image.evaluate(n=>parseFloat(n.style.width));
+  await page.mouse.move(rb.x+22,rb.y+22);await page.mouse.down();
+  await page.mouse.move(rb.x+22+Math.max(7,Math.round(ib.width*.3)),rb.y+22,{steps:6});await page.mouse.up();
+  await page.waitForFunction(({imageId,oldWidth})=>parseFloat(document.querySelector('[data-child-id="'+imageId+'"]')?.style.width)>oldWidth+1,{imageId,oldWidth},{timeout:90000});
+  await waitLocalAnchor(.2+dx/owner.width,.2+dy/owner.height);
+  await openGeometry();await page.locator('#undo').click();
+  await page.waitForFunction(({imageId,oldWidth})=>Math.abs(parseFloat(document.querySelector('[data-child-id="'+imageId+'"]')?.style.width)-oldWidth)<.01,{imageId,oldWidth},{timeout:90000});
+  await waitLocalAnchor(.2+dx/owner.width,.2+dy/owner.height);
   assert.deepEqual(errors,[]);
   // The active register uses the same direct-mode composer and commit path.
   await openGeometry();
