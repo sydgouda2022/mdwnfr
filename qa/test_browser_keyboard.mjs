@@ -56,7 +56,8 @@ try{
     assert.equal(tool.inside,true,tool.id+' must live in Format');
     assert.equal(tool.icon,true);assert.equal(tool.text,'');assert.ok(tool.label);
   }
-  // e.code is tied to physical keys; e.key deliberately uses Arabic here.
+  const originalLauncher=await page.locator('#keyboard-toggle').boundingBox();
+   // e.code is tied to physical keys; e.key deliberately uses Arabic here.
   await page.evaluate(()=>document.dispatchEvent(
     new KeyboardEvent('keydown',{code:'Digit2',key:'٢',ctrlKey:true,shiftKey:true,bubbles:true})));
   assert.equal(await page.locator('#format-panel').isVisible(),true,
@@ -65,9 +66,20 @@ try{
     new KeyboardEvent('keydown',{code:'Digit3',key:'٣',ctrlKey:true,shiftKey:true,bubbles:true})));
   assert.equal(await page.locator('#pages-panel,#pages-toggle').count(),0);
   assert.equal(await page.locator('#format-panel').isVisible(),true,'Removed Pages shortcut does not switch the active panel');
-  await page.locator('#keyboard-toggle').click();
-  await page.locator('#keyboard-panel').waitFor({state:'visible'});
-  const reed=page.locator('#keys button').filter({hasText:'𓇋'}).first();
+  const clearance=await page.evaluate(()=>{
+    const launcher=document.getElementById('keyboard-toggle');
+    const panel=document.getElementById('format-panel');
+    const a=launcher.getBoundingClientRect(),b=panel.getBoundingClientRect();
+    return {disjoint:a.right<=b.left||a.left>=b.right||a.bottom<=b.top||a.top>=b.bottom,
+     clickable:launcher.contains(document.elementFromPoint(a.left+a.width/2,a.top+a.height/2))};
+   });
+   assert.deepEqual(clearance,{disjoint:true,clickable:true},'Format and keyboard launcher must both remain actionable');
+   await page.locator('#keyboard-toggle').click();
+   await page.locator('#keyboard-panel').waitFor({state:'visible'});
+   const restoredLauncher=await page.locator('#keyboard-toggle').boundingBox();
+   assert.ok(Math.abs(restoredLauncher.x-originalLauncher.x)<1&&Math.abs(restoredLauncher.y-originalLauncher.y)<1,
+     'Temporary Format clearance must not move the saved launcher position');
+   const reed=page.locator('#keys button').filter({hasText:'𓇋'}).first();
   assert.ok(await reed.count(),'The glyph keyboard must expose M17');
   await reed.click();
   await reed.click();

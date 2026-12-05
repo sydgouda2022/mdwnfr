@@ -308,8 +308,7 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   const tableId=await table.getAttribute('data-child-id');
   const cell=table.locator('.table-cell-view[data-row="0"][data-column="0"]');
   await cell.scrollIntoViewIfNeeded();
-  const cb=await cell.boundingBox();
-  await page.touchscreen.tap(cb.x+cb.width/2,cb.y+cb.height/2);
+  await cell.tap();
   await page.locator('#keyboard-panel').waitFor({state:'visible'});
   await key.click();
   await page.locator('#suggestions button').first().click();
@@ -319,8 +318,7 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   const cart=page.locator('.register-content .cartouche-object[data-child-id]');
   await cart.waitFor({state:'visible',timeout:90000});
   await cart.scrollIntoViewIfNeeded();
-  const ct=await cart.boundingBox();
-  await page.touchscreen.tap(ct.x+ct.width/2,ct.y+ct.height/2);
+  await cart.tap();
   await page.locator('#keyboard-panel').waitFor({state:'visible'});
   await key.click();
   await page.locator('#suggestions button').first().click();
