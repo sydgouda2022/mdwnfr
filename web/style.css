@@ -69,17 +69,10 @@
  background:rgba(255,255,255,.97);border:1px solid #d5e0e8;border-radius:17px;
  box-shadow:0 12px 38px #1a375635;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)
 }
-.pages-panel{left:14px;width:clamp(210px,23vw,278px);padding:16px}
 .format-panel{right:14px;width:clamp(285px,28vw,365px);padding:0 15px 12px}
 .floating-panel-heading{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:14px 0;border-bottom:1px solid #e4ebf0;color:#213e5a}
 .floating-panel-heading strong{font-size:15px}
 .floating-panel-heading span{font-size:10px;color:#8292a0}
-.pages-overview{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding-top:15px}
-.page-overview-item{border:1px solid transparent;border-radius:11px;padding:10px 5px;background:#f5f8fb;display:flex;flex-direction:column;align-items:center;gap:8px;color:#44617d;font-size:11px}
-.page-overview-item:hover,.page-overview-item:focus-visible{background:#eaf2f9;border-color:#a8c1d5}
-.page-miniature{position:relative;overflow:hidden;background:#fffdf8;border:1px solid #d2d7d7;width:64px;height:88px;border-radius:2px;box-shadow:0 3px 7px #2e3b4418}
-.page-mini-stroke{position:absolute;background:#b6a18a;opacity:.7;border-radius:1px}
-.page-mini-stroke.object{background:#3f6583;opacity:.6}
 .format-section-title{font-size:11px;font-weight:760;text-transform:uppercase;letter-spacing:.08em;color:#73879b;margin:0 0 12px;display:flex;justify-content:space-between;align-items:center;gap:8px}
 .format-line{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:40px;font-size:12px}
 .format-line label,.format-line>span{color:#324e67}
@@ -108,7 +101,6 @@ button:disabled{opacity:.42;cursor:not-allowed}
  .icon-control{width:40px;height:40px}
  .editor-screen .canvas-area{padding:13px 11px}
  .floating-panel{top:57px;max-height:calc(100% - 104px)}
- .pages-panel{left:7px;width:min(285px,calc(100vw - 14px))}
  .format-panel{right:7px;width:min(365px,calc(100vw - 14px))}
  .keyboard-launcher{width:50px;height:50px;left:12px;bottom:42px}
  .keyboard-panel{left:6px;right:6px;bottom:101px;padding:8px;max-height:calc(100dvh - 166px);border-radius:13px}
@@ -369,7 +361,6 @@ button:disabled{opacity:.42;cursor:not-allowed}
  .editor-screen .format-panel{top:auto;bottom:calc(44px + env(safe-area-inset-bottom));right:max(10px,env(safe-area-inset-right));width:248px;max-height:calc(100dvh - 120px - env(safe-area-inset-top) - env(safe-area-inset-bottom));border-radius:20px}
  .editor-screen .format-panel[data-view=colors]{width:332px}
  .keyboard-launcher{bottom:calc(44px + env(safe-area-inset-bottom));left:max(12px,env(safe-area-inset-left));min-width:44px;min-height:44px}
- .pages-panel{top:calc(65px + env(safe-area-inset-top));max-height:calc(100dvh - 115px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
  .keyboard-panel{bottom:calc(101px + env(safe-area-inset-bottom));max-height:calc(100dvh - 166px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
 }
 @media(max-width:360px){.egyptian-colors{grid-template-columns:repeat(4,minmax(44px,1fr))}}
@@ -381,9 +372,6 @@ button:disabled{opacity:.42;cursor:not-allowed}
 .format-surface select,.format-surface input{width:100%;min-height:44px;min-width:0;font-size:16px;color:#153d66;border:1px solid #d4e0eb;background:#f5f8fc;border-radius:10px;padding:8px 10px}
 .format-surface .format-line{margin-top:10px}
 
-.page-overview-item{height:132px}
-.pages-overview.virtual-pages{display:block;position:relative}
-.virtual-pages .page-overview-item{position:absolute;left:0;width:100%}
 
 /* Compact contextual Insert inspector: no scrim, modal, close X or second
    miniature page. The real document remains visible and interactive. */

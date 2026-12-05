@@ -54,9 +54,7 @@
       <button id="library" class="editor-nav icon-control" title="Back to Documents" aria-label="Back to Documents">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg><span class="back-label">Documents</span>
       </button>
-      <button id="pages-toggle" type="button" class="icon-control panel-trigger" aria-label="Pages panel" aria-controls="pages-panel" aria-expanded="false" title="Pages (Ctrl/Cmd+Shift+3)">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 3v18M13 8h5M13 12h5M13 16h4"/></svg>
-      </button>
+      
       <img class="editor-app-icon" src="/icons/app-192.png" alt="" aria-hidden="true"/>
       <div class="doc-title-wrap"><input id="docname" class="doc-title" aria-label="Document title" value="Untitled" maxlength="120"/><div class="subtitle">MdwNfr</div></div>
       <span id="state" class="status" role="status">Loading…</span><button id="export-unsaved" type="button" hidden aria-label="Export unsaved document before closing">Export unsaved</button>
@@ -70,10 +68,7 @@
     </main>
 
     <!-- Panels float above the document. Exactly one panel can be open. -->
-    <aside id="pages-panel" class="floating-panel pages-panel" aria-label="Pages" hidden>
-      <div class="floating-panel-heading"><strong>Pages</strong><span id="page-total">0 pages</span></div>
-      <nav id="pages-overview" class="pages-overview" aria-label="Page thumbnails"></nav>
-    </aside>
+    
 
     <aside id="share-panel" class="floating-panel share-panel" aria-label="Share and print" hidden><div class="floating-panel-heading"><strong>Share</strong><span>On this device</span></div><button id="share-native" type="button" class="share-action">Share text</button><button id="share-copy" type="button" class="share-action">Copy text</button><div class="print-settings" role="group" aria-label="Print media"><label for="print-paper">Paper</label><select id="print-paper"><option>A4</option><option>A3</option><option>A2</option></select><label for="print-orientation">Orientation</label><select id="print-orientation"><option value="landscape">Landscape</option><option value="portrait">Portrait</option></select></div><button id="share-print" type="button" class="share-action">Print document</button><button id="share-backup" type="button" class="share-action">Export editable file</button><p class="share-note">Your documents remain on this device unless you choose to share.</p></aside>
     <aside id="format-panel" class="floating-panel format-panel" aria-label="Format" data-view="main" hidden>

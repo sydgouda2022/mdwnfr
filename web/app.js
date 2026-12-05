@@ -150,8 +150,6 @@ function recoverLayoutDetailRevision(documentId,revision,generation,error){
 }
 const VIRTUALIZE_ABOVE_PAGES=10;
 $('canvas-area').addEventListener('scroll',()=>{if(doc?.surface==='papyrus')schedulePapyrusWindow();},{passive:true});
-const PAGE_OVERVIEW_LIMIT=80;
-let pageOverviewVersion=0;
 function clearPageVirtualization(){
  if(pageObserver){pageObserver.disconnect();pageObserver=null;}
  pageSlots=[];itemIndexById.clear();placementById.clear();pageUsageClock=0;
@@ -590,8 +588,8 @@ function libraryPreferencesChanged(){
 const libraryScreen=$('library-screen');
 const editorScreen=$('editor-screen');
 // Exactly one floating inspector is visible at a time; panels never resize the page.
-const PANELS={pages:'pages-panel',format:'format-panel',keyboard:'keyboard-panel',share:'share-panel'};
-const TRIGGERS={pages:'pages-toggle',format:'format-toggle',keyboard:'keyboard-toggle',share:'share-toggle'};
+const PANELS={format:'format-panel',keyboard:'keyboard-panel',share:'share-panel'};
+const TRIGGERS={format:'format-toggle',keyboard:'keyboard-toggle',share:'share-toggle'};
 let activePanel=null;
 let selectedColour='#1f4ba8';
 function setFormatView(view='main'){
@@ -612,7 +610,6 @@ function switchPanel(name=null){
   $(TRIGGERS[kind]).setAttribute('aria-expanded',String(opened));
   $(TRIGGERS[kind]).classList.toggle('is-active',opened);
  }
- if(activePanel==='pages')renderPagesOverview();
  if(activePanel==='format')updateFormatState();
  if(activePanel==='keyboard')requestAnimationFrame(keepWritingTargetVisible);
  updateObjectQuickActions();
@@ -737,9 +734,9 @@ document.addEventListener('keydown',e=>{
  const code=e.code||'';
  const textFocus=e.target instanceof Element &&
    Boolean(e.target.closest('input,textarea,select,[contenteditable="true"],[role="dialog"],#dialog-backdrop'));
- if(mod&&e.shiftKey&&['Digit1','Digit2','Digit3','Numpad1','Numpad2','Numpad3'].includes(code)){
+ if(mod&&e.shiftKey&&['Digit1','Digit2','Numpad1','Numpad2'].includes(code)){
   e.preventDefault();
-  const panel=code.endsWith('1')?'keyboard':code.endsWith('2')?'format':'pages';
+  const panel=code.endsWith('1')?'keyboard':'format';
   switchPanel(panel);return;
  }
  if(textFocus)return;
@@ -845,52 +842,6 @@ function updateFormatState(){
  $('dir-ltr').classList.toggle('chosen',doc?.direction==='ltr');
  $('dir-rtl').setAttribute('aria-pressed',String(doc?.direction==='rtl'));
  $('dir-ltr').setAttribute('aria-pressed',String(doc?.direction==='ltr'));
-}
-function renderPagesOverview(){
- const container=$('pages-overview');container.replaceChildren();
- const panel=$('pages-panel'),version=++pageOverviewVersion;
- panel.onscroll=null;container.classList.remove('virtual-pages');container.style.height='';
- const total=pageSlots.length;
- $('page-total').textContent=total+' '+(total===1?'page':'pages');
- if(!total){const empty=document.createElement('p');empty.className='coming-soon';empty.textContent='No laid-out pages yet.';container.append(empty);return;}
- // Keep large documents bounded without adding controls to the page list.
- // The scroll position determines which single-column thumbnails exist.
- const pitch=144;
- const virtual=total>PAGE_OVERVIEW_LIMIT;
- container.classList.toggle('virtual-pages',virtual);
- container.style.height=virtual?(total*pitch+3)+'px':'';
- let paintedStart=-1,scheduled=false;
- function paintThumbnails(){
-  scheduled=false;
-  if(version!==pageOverviewVersion)return;
-  const start=virtual?Math.min(total-PAGE_OVERVIEW_LIMIT,
-   Math.max(0,Math.floor((panel.scrollTop-container.offsetTop)/pitch)-5)):0;
-  if(start===paintedStart)return;
-  paintedStart=start;container.replaceChildren();
-  for(let idx=start;idx<Math.min(total,start+PAGE_OVERVIEW_LIMIT);idx++){
-   const shell=pageSlots[idx].shell;
-   const button=document.createElement('button');button.type='button';button.className='page-overview-item';
-   button.setAttribute('aria-label','Go to page '+(idx+1));
-   if(virtual)button.style.top=(15+idx*pitch)+'px';
-   const shape=document.createElement('span');shape.className='page-miniature';
-   // Bounded miniature uses positioned Python layout, not fake striped lines.
-   for(const column of pageSlots[idx].summary?.preview_columns||[]){
-    const mark=document.createElement('span');
-    mark.className='page-mini-stroke '+(column.kind==='words'?'words':'object');
-    mark.style.left=Math.round(column.x*100)+'%';
-    mark.style.top=Math.round(column.y*100)+'%';
-    mark.style.width=Math.max(1,Math.round(Math.min(column.w,1-column.x)*100))+'%';
-    mark.style.height=Math.max(2,Math.round(column.h*100))+'%';
-    shape.append(mark);
-   }
-   const label=document.createElement('span');label.textContent='Page '+(idx+1);
-   button.append(shape,label);
-   button.onclick=()=>{shell.scrollIntoView({behavior:'smooth',block:'nearest',inline:'nearest'});};
-   container.append(button);
-  }
- }
- panel.onscroll=virtual?()=>{if(!scheduled){scheduled=true;requestAnimationFrame(paintThumbnails);}}:null;
- paintThumbnails();
 }
 async function ensureArtworkCatalog(){
  if(artworkEntries)return artworkEntries;
@@ -2980,7 +2931,7 @@ function paint(layout){
   scrollArea.scrollLeft=scrollArea.scrollWidth;
  }
  if(doc?.surface==='papyrus')schedulePapyrusWindow();
- drawInsertionCaret();drawSelectionHandles();renderPagesOverview();
+ drawInsertionCaret();drawSelectionHandles();
  // Re-run only the preview that finished before our first page shell existed.
  // Both passes use the same Python compositor, never a second layout path.
  if(insertDraft?.awaitingPageShell&&insertDraft.object&&!insertDraft.gestureOnly){
