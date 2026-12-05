@@ -1181,14 +1181,20 @@ def validate_linked_geometry(before: dict | None, after: dict, *,
                                      register_document(obj),register_projection=True)
 
 
-def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: bool = False) -> list:
+def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: bool = False,
+                        preserve_ids: frozenset[str] | None = None) -> list:
     """Repair one selected relationship tree; return only revised relations.
 
-    The same compositor measures every word and graphical owner. Preserve
-    earlier words and move only later conflicting words, trying the nearest
-    legal axis displacement. This bounded search is not a global optimizer.
+    The same compositor measures every word and graphical owner. During
+    activation, already active captions are immutable and are accepted first.
+    Remaining words use stream order, preferring a downward exit from another
+    word of the same caption when activating new links. Existing conflict
+    repair otherwise keeps the earlier-word priority and nearest-axis search.
+    This bounded search is not a global optimizer.
     Failure is atomic; the caller commits only after canonical validation.
     """
+    activation=preserve_ids is not None
+    preserve_ids=preserve_ids or frozenset()
     all_relations=doc.get('relations') or []
     relations=[r for r in all_relations if not r.get('pending')]
     parents={r['source_id']:r for r in relations}
@@ -1215,6 +1221,8 @@ def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: boo
     width=initial['column_width_mm']
     gap=gap_for_column(width)
     labels=[i for i in scoped['items'] if i['type']=='word']
+    # Python's stable sort preserves document order within each priority.
+    labels.sort(key=lambda item:item['id'] not in preserve_ids)
     if len(labels)>64 or sum(len(i['signs']) for i in labels)>1024:
         raise DocumentError('Too much linked text for a single automatic adjustment')
     def rects(ident):
@@ -1231,6 +1239,7 @@ def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: boo
     def intersects(a,b):
         return min(a[2],b[2])-max(a[0],b[0])>1e-8 and min(a[3],b[3])-max(a[1],b[1])>1e-8
     accepted=[]
+    accepted_ids=[]
     changed={}
     for label in labels:
         ident=label['id']
@@ -1238,7 +1247,10 @@ def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: boo
         envelope=bounds(ink)
         if not any(intersects(envelope,box) and collides(ink,other) for other,box in accepted):
             accepted.append((ink,envelope))
+            accepted_ids.append(ident)
             continue
+        if ident in preserve_ids:
+            raise DocumentError('Existing linked captions conflict; resolve their overlap before activating new links')
         relation=parents[ident]
         owner=pos[relation['target_id']]
         anchor=relation['anchor']
@@ -1250,7 +1262,14 @@ def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: boo
                                (box[2]-envelope[0]+gap,0.),
                                (0.,box[1]-envelope[3]-gap),
                                (0.,box[3]-envelope[1]+gap)))
-        for dx,dy in sorted(candidates,key=lambda d:(abs(d[0])+abs(d[1]),bool(d[0]),d[0],d[1])):
+        same_owner=any(parents[other]['target_id']==relation['target_id'] for other in accepted_ids)
+        def candidate_priority(d):
+            # Vertical columns read top to bottom in either facing direction.
+            # Apply this preference only when activating links, not when
+            # repairing a composition with explicitly authored anchors.
+            downward=bool(activation and same_owner and d[0]==0 and d[1]>0)
+            return (not downward,abs(d[0])+abs(d[1]),bool(d[0]),d[0],d[1])
+        for dx,dy in sorted(candidates,key=candidate_priority):
             ax=round(anchor['x']+dx/owner['width_mm'],8)
             ay=round(anchor['y']+dy/owner['height'],8)
             if not -2<=ax<=3 or not -2<=ay<=3:
@@ -1270,6 +1289,7 @@ def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: boo
                 continue
             changed[ident]={'x':ax,'y':ay}
             accepted.append((shifted,box))
+            accepted_ids.append(ident)
             break
         else:
             raise DocumentError('No legal automatic linked-text adjustment; move or resize the composition manually')
@@ -1296,6 +1316,8 @@ def adjust_pending_links(doc: dict, *, register_projection: bool = False) -> lis
         raise DocumentError('No text links awaiting adjustment')
     if len(pending)>64:
         raise DocumentError('Adjust at most 64 newly linked words per scope')
+    # Previously active caption anchors are constraints, not new suggestions.
+    preserve_ids=frozenset(r['source_id'] for r in relations if not r.get('pending'))
     revised=[{k:v for k,v in r.items() if k!='pending'} if r.get('pending') else deepcopy(r) for r in relations]
     candidate={**doc,'relations':revised}
     parents={r['source_id']:r['target_id'] for r in revised}
@@ -1309,7 +1331,8 @@ def adjust_pending_links(doc: dict, *, register_projection: bool = False) -> lis
         snapshot=_layout(candidate,None,None,register_projection=register_projection)[0]
         if any(p['id']==root and p.get('linked_text_conflict')
                for page in snapshot['pages'] for col in page['columns'] for p in col['placements']):
-            candidate['relations']=resolve_linked_text(candidate,root,register_projection=register_projection)
+            candidate['relations']=resolve_linked_text(candidate,root,register_projection=register_projection,
+                                                       preserve_ids=preserve_ids)
     verified=_layout(candidate,None,None,register_projection=register_projection)[0]
     if any(p['id'] in roots and p.get('linked_text_conflict')
            for page in verified['pages'] for col in page['columns'] for p in col['placements']):

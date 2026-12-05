@@ -332,3 +332,58 @@ class LinkedCompositionTests(unittest.TestCase):
         self.assertEqual(fixed["items"],doc["items"])
         self.assertFalse(any(p.get("linked_text_conflict") for p in placements(layout_document(fixed)).values()))
         self.assertEqual(fixed["relations"][0],doc["relations"][0])
+
+
+    def test_pending_adjustment_preserves_preexisting_caption_even_if_later_in_stream(self):
+        from mdwnfr.session import DocumentSession
+        for direction in ('rtl','ltr'):
+            with self.subTest(direction=direction):
+                doc,art,_,_=self.fixture(direction)
+                new,old=word(['𓅓']),word(['𓅓'])
+                doc['items']=[art,new,old]
+                active=relation(old,art,x=.2,y=.1)
+                pending={**relation(new,art,x=.2,y=.1),'pending':True}
+                doc['relations']=[pending,active]
+                before=deepcopy(doc)
+                session=DocumentSession()
+                session.open(doc)
+                session.edit({'op':'adjust_document'})
+                fixed=deepcopy(session.document)
+                self.assertEqual(fixed['items'],before['items'])
+                self.assertEqual(fixed['relations'][1],active)
+                self.assertNotEqual(fixed['relations'][0]['anchor'],pending['anchor'])
+                pos=placements(layout_document(fixed))
+                self.assertGreater(pos[new['id']]['y'],pos[old['id']]['y'])
+                self.assertFalse(any(p.get('linked_text_conflict') for p in pos.values()))
+                self.assertEqual(layout_document(fixed),LayoutDocumentSession().open(fixed)['layout'])
+                session.history('undo')
+                self.assertEqual(session.document['relations'],before['relations'])
+                session.history('redo')
+                self.assertEqual(session.document['relations'],fixed['relations'])
+
+    def test_pending_caption_range_prefers_downward_order(self):
+        for direction in ('rtl','ltr'):
+            with self.subTest(direction=direction):
+                doc,art,_,_=self.fixture(direction)
+                words=[word(['𓅓']) for _ in range(3)]
+                doc['items']=[art,*words]
+                doc['relations']=[{**relation(w,art,x=.2,y=.1),'pending':True} for w in words]
+                fixed=transaction(doc,{'op':'adjust_document'})
+                pos=placements(layout_document(fixed))
+                self.assertEqual(fixed['items'],doc['items'])
+                self.assertTrue(all(pos[a['id']]['y']<pos[b['id']]['y'] for a,b in zip(words,words[1:])))
+                self.assertFalse(any(p.get('linked_text_conflict') for p in pos.values()))
+
+    def test_activation_rejects_preexisting_overlap_without_changing_authored_anchors(self):
+        from mdwnfr.session import DocumentSession
+        doc,art,_,_=self.fixture()
+        old1,old2,new=[word(['𓅓']) for _ in range(3)]
+        doc['items']=[art,old1,old2,new]
+        doc['relations']=[relation(old1,art),relation(old2,art),{**relation(new,art),'pending':True}]
+        before=deepcopy(doc)
+        session=DocumentSession()
+        session.open(doc)
+        with self.assertRaisesRegex(ValueError,'Existing linked captions conflict'):
+            session.edit({'op':'adjust_document'})
+        self.assertEqual(session.document,before)
+        self.assertEqual(session.undo,[])
