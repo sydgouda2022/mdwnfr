@@ -1564,7 +1564,7 @@ function refreshLocalEditor(){
   const idx=local.items.indexOf(item);
   $('local-earlier').disabled=idx<=0;$('local-later').disabled=idx<0||idx>=local.items.length-1;
   if(item?.type==='word')$('local-ink').value=item.color;
-  if(['clipart','image'].includes(item?.type)){$('local-art-width').value=item.width_mm;$('local-art-flip').value=item.flip;}
+  if(['clipart','image'].includes(item?.type)){$('local-art-flip').value=item.flip;}
   const targets=$('local-link-target');targets.replaceChildren(new Option('No target',''));
   for(const other of local.items.filter(o=>o.id!==item?.id&&['image','clipart','register'].includes(o.type)))
    targets.add(new Option(localObjectName(other),other.id));
@@ -1634,7 +1634,7 @@ $('local-save-word').onclick=()=>editLocal({op:'set_word_style',id:localSelected
 $('local-save-art').onclick=()=>{
  const item=currentLocalRegister()?.items.find(i=>i.id===localSelectedId);
  if(!item||!['clipart','image'].includes(item.type))return;
- void editLocal({op:item.type==='image'?'set_image':'set_clipart',id:item.id,width_mm:Number($('local-art-width').value),flip:$('local-art-flip').value});
+ void editLocal({op:item.type==='image'?'set_image':'set_clipart',id:item.id,flip:$('local-art-flip').value});
 };
 $('local-delete').onclick=async()=>{
  const item=currentLocalRegister()?.items.find(i=>i.id===localSelectedId);if(!item)return;
@@ -1729,7 +1729,11 @@ function selectedComposition(){
     layoutCache?.document_id!==doc.id||layoutCache?.revision!==doc.revision)return null;
  const local=currentLocalRegister(),path=local?localPath.slice():[];
  const source=local?localSelectedId:selectedId,scope=local||doc;
- if(!scope.items.some(i=>i.id===source)||!scope.relations?.some(r=>!r.pending&&(r.source_id===source||r.target_id===source)))return null;
+ const item=scope.items.find(i=>i.id===source);
+ const linked=scope.relations?.some(r=>!r.pending&&(r.source_id===source||r.target_id===source));
+ // Root independent objects have their own handles; local independent artwork
+ // shares the scope-aware composition resize gesture.
+ if(!item||(!linked&&!(local&&['clipart','image'].includes(item.type))))return null;
  const relation=scope.relations.find(r=>!r.pending&&r.source_id===source);
  return {documentId:doc.id,revision:doc.revision,path,source,target:relation?.target_id??null};
 }
@@ -1741,7 +1745,7 @@ function resizeScope(mode){
  const local=currentLocalRegister();
  if(JSON.stringify(local?localPath:[])!==JSON.stringify(mode.path))return null;
  const scope=local||doc;
- if(!scope.relations?.some(r=>!r.pending&&(r.source_id===mode.source||r.target_id===mode.source)))return null;
+ if(!local&&!scope.relations?.some(r=>!r.pending&&(r.source_id===mode.source||r.target_id===mode.source)))return null;
  return scope.items.find(i=>i.id===mode.source&&['clipart','image'].includes(i.type))||null;
 }
 function scheduleLinkHandle(){
@@ -1824,7 +1828,7 @@ $('linked-resize-handle').addEventListener('pointerdown',event=>{
    if(width===initial)return;
    const command={op:item.type==='image'?'set_image':'set_clipart',id:item.id,width_mm:width};
    const action=mode.path.length?{op:'edit_register',id:mode.path[0],path:mode.path,command}:command;
-   if(await apply(action,()=>Boolean(resizeScope(mode))))status('Linked artwork size saved');
+   if(await apply(action,()=>Boolean(resizeScope(mode))))status('Artwork size saved');
    scheduleLinkHandle();
   }}))reset();
 });

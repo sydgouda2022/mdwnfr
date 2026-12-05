@@ -83,11 +83,17 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   const beforeWidth=await image.evaluate(node=>parseFloat(node.style.width));
   await page.locator('#local-object').selectOption(imageId);
   assert.equal(await page.locator('#stage-role,#stage-save-adjust,#local-link-resolve').count(),0);
-  await page.locator('#local-art-width').fill('18');
-  await page.locator('#local-save-art').click();
+  assert.equal(await page.locator('#local-art-width').count(),0);
+  // Independent local image: close Format and resize on the papyrus before linking.
+  await page.locator('#wordcount').click();
+  const independentResize=page.locator('#linked-resize-handle');
+  await independentResize.waitFor({state:'visible',timeout:90000});
+  const ir=await independentResize.boundingBox(), ii=await image.boundingBox();
+  await page.mouse.move(ir.x+22,ir.y+22);await page.mouse.down();
+  await page.mouse.move(ir.x+22+Math.max(7,Math.round(ii.width*.5)),ir.y+22,{steps:6});await page.mouse.up();
   await page.waitForFunction(({imageId,beforeWidth})=>{
    const node=document.querySelector('[data-child-id="'+imageId+'"]');
-   return node&&Math.abs(parseFloat(node.style.width)-beforeWidth)>1;
+   return node&&parseFloat(node.style.width)>beforeWidth+1;
   },{imageId,beforeWidth},{timeout:90000});
   const adjustedWidth=await image.evaluate(node=>parseFloat(node.style.width));
   await openFormat();
