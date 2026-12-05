@@ -64,3 +64,59 @@ class LocalReflowTests(unittest.TestCase):
             return next(p['register'] for c in layout['pages'][0]['columns'] for p in c['placements'] if p['id']==block['id'])
         self.assertEqual(local(old),local(new))
         self.assertEqual(new,layout_document(revised))
+
+
+    def test_protected_register_displaces_preceding_text_in_both_directions(self):
+        from mdwnfr.layout_sync import LayoutDocumentSession
+        for direction in ('rtl','ltr'):
+            with self.subTest(direction=direction):
+                doc=handle({'method':'new'})['document']
+                doc['direction']=direction
+                # Entire writing height: ordinary ink cannot occupy its band.
+                block=register(264,60)
+                preceding=[word(['𓅓','𓏏']) for _ in range(8)]
+                doc['items']=[*preceding,block,word(['𓈖'])]
+                original=deepcopy(doc)
+                result,stats=LayoutSession().calculate(doc)
+                self.assertEqual(stats['mode'],'protected_object_reflow')
+                page=result['pages'][0]
+                pos={p['id']:p for c in page['columns'] for p in c['placements']}
+                protected=pos[block['id']]
+                for w in [*preceding,doc['items'][-1]]:
+                    p=pos[w['id']]
+                    for glyph in p['quadrat']['signs']:
+                        gx=p['x']+(p['quadrat']['width']-glyph['x']-glyph['width']
+                                   if direction=='rtl' else glyph['x'])
+                        self.assertTrue(gx+glyph['width']<=protected['x']+1e-4
+                                        or gx>=protected['x']+protected['width_mm']-1e-4)
+                # Compare logical leading anchor with a document containing
+                # the register first. Absolute RTL x may change as width grows.
+                alone=layout_document({**doc,'items':[block]})['pages'][0]
+                q=next(p for c in alone['columns'] for p in c['placements'])
+                lead=lambda page,p: page['width']-p['x']-p['width_mm'] if direction=='rtl' else p['x']
+                self.assertAlmostEqual(lead(page,protected),lead(alone,q),places=4)
+                self.assertEqual(doc,original)
+                self.assertEqual(result,LayoutDocumentSession().open(doc)['layout'])
+                self.assertEqual(protected['height'],264)
+                self.assertEqual(protected['width_mm'],60)
+
+
+    def test_bounded_projection_includes_reserved_overlay_outside_stream_slice(self):
+        from mdwnfr.layout_sync import LayoutDocumentSession
+        for direction in ('rtl','ltr'):
+            doc=handle({'method':'new'})['document']
+            doc['direction']=direction
+            block=register(264,60)
+            doc['items']=[word(['𓅓','𓏏']) for _ in range(8)]+[block,word(['𓈖'])]
+            mirror=LayoutDocumentSession()
+            full=mirror.open(doc)['layout']['pages'][0]
+            object_column=next(c for c in full['columns'] if any(p['id']==block['id'] for p in c['placements']))
+            # Reflow leaves empty reading slots in the protected band.
+            # Their viewport must still render the register, even though the
+            # zero-span seed appears later in logical stream order.
+            protected=next(p for p in object_column['placements'] if p['id']==block['id'])
+            probe=next(c for c in full['columns'] if c['index']!=object_column['index']
+                       and c['x']<protected['x']+protected['width_mm']
+                       and c['x']+c['width']>protected['x'])
+            window=mirror.columns(doc['id'],doc['revision'],0,probe['index'],1)['page']
+            self.assertTrue(any(p['id']==block['id'] for c in window['columns'] for p in c['placements']))

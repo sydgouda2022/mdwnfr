@@ -257,15 +257,10 @@ button:disabled{opacity:.42;cursor:not-allowed}
 .format-group{padding:18px 0;border-bottom:1px solid #e0e8ef;gap:8px}
 .format-group:first-child{padding-top:0}
 .format-group[data-format-group=insert]{padding-bottom:0;border-bottom:0}
-.format-size{display:grid;grid-template-columns:repeat(4,minmax(44px,1fr));gap:4px}
 .format-colour-row{display:grid;grid-template-columns:repeat(3,minmax(44px,1fr))}
 .format-pair,.format-insert{display:grid;grid-template-columns:repeat(2,minmax(44px,1fr))}
 .format-insert{gap:10px}
-.format-control,.format-panel #font-size,.format-panel .font-select{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:48px;width:100%;padding:8px;border:1px solid #d4e0eb;border-radius:10px;background:#f7f9fc;color:#153d66;font:600 17px system-ui;touch-action:manipulation}
-.format-size .format-control{font-size:23px}
-.format-size #bold{font-size:19px}
-.format-panel #font-size{max-width:none;text-align:center;padding:4px 0;appearance:textfield;-moz-appearance:textfield}
-.format-panel #font-size::-webkit-inner-spin-button,.format-panel #font-size::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.format-control,.format-panel .font-select{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:48px;width:100%;padding:8px;border:1px solid #d4e0eb;border-radius:10px;background:#f7f9fc;color:#153d66;font:600 17px system-ui;touch-action:manipulation}
 .format-control svg{display:block;width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .format-control[aria-pressed=true],.format-control.chosen{background:#153d66;border-color:#153d66;color:white}
 .format-control:focus-visible,.egyptian-swatch:focus-visible,.font-select:focus-visible{outline:2px solid #bb9150;outline-offset:3px}
@@ -644,7 +639,7 @@ button:disabled{opacity:.42;cursor:not-allowed}
 }
 
 /* A register owns local geometry, with no second scaling transform. */
-.register-object{position:absolute;cursor:pointer;box-sizing:border-box;outline:1px dashed #9e927844}
+.register-object{position:absolute;cursor:pointer;box-sizing:border-box;outline:none}
 .register-object.register-bordered{outline:1px solid #9e9278}
 .register-object.selected{outline:2px solid #3188c4}
 .register-content{position:absolute;inset:0;overflow:hidden;pointer-events:none}
@@ -719,3 +714,16 @@ button:disabled{opacity:.42;cursor:not-allowed}
  .keyboard-panel .tab{font-size:11px}
 }
 @media(max-height:520px){.keyboard-panel{height:min(70dvh,360px);overflow-y:auto}.keyboard-panel .keys{flex:1 0 94px}}
+
+/* Semantic controls use labels, not a numerical typography toolbar. */
+.format-panel .font-select,.format-panel #document-style{font:600 13px system-ui;max-width:100%;width:100%;min-height:44px;padding:8px 6px}
+.format-panel #papyrus-height{width:88px;max-width:100%;min-height:44px}
+.format-insert{grid-template-columns:repeat(3,minmax(44px,1fr));gap:6px}
+
+.paper .register-object.selected>.art-resize{display:block}
+.paper .register-object.drag-preview{cursor:grabbing;outline:2px dashed #b68b40;z-index:8}
+
+#pages.choosing-link-target .clipart-object[data-id]{outline:2px dashed #3188c4;cursor:crosshair}
+#adjust-document{margin:8px 0;width:100%}
+
+.format-panel #heading-role{font:600 13px system-ui;width:100%;min-height:44px;max-width:100%;padding:8px 6px}

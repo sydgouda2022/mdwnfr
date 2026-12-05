@@ -36,6 +36,8 @@ class DocumentSession:
         before = self.document
         record = recorded_transaction(before, action)
         after = record['document']
+        if after is before:
+            return self._receipt(None)
         # Commit only after the entire transaction has passed validation.
         change = self._difference(before, after, action)
         self.document = after
@@ -63,7 +65,11 @@ class DocumentSession:
     @staticmethod
     def _difference(before, after, action):
         op = action['op']
-        if op in ('set_document','resolve_linked_text'):
+        if op in ('adjust_document','restore_adjustment'):
+            return {'kind':'adjustment',
+                    'updates':[{'index':i,'object':b} for i,(a,b) in enumerate(zip(before['items'],after['items'])) if a!=b],
+                    'properties':{'relations':after.get('relations')} if before.get('relations')!=after.get('relations') else {}}
+        if op in ('set_document','resolve_linked_text','adjust_pending_links'):
             props={key:after[key]
                    for key in ('name','direction','surface','font_size_pt','papyrus_height_mm')
                    if before[key] != after[key]}

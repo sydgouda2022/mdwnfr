@@ -68,7 +68,8 @@ try{
     null,{timeout:90000});
    await page.locator('#create-document').click();
    await page.locator('#editor-screen').waitFor({state:'visible'});
-   assert.equal(await page.locator('#font-size').inputValue(),'10','An update cannot mix fresh controls with an older Python default');
+   assert.equal(await page.locator('#papyrus-height').inputValue(),'300','The updated editor must expose the actual papyrus default');
+    assert.equal(await page.locator('#font-size,#bold').count(),0);
    await page.locator('#library').click();
    await page.locator('#library-screen').waitFor({state:'visible'});
    // WebKit's emulated offline switch can fail a reload internally before its
@@ -91,7 +92,7 @@ try{
    }
    await page.locator('#create-document').click();
    await page.locator('#editor-screen').waitFor({state:'visible'});
-   assert.equal(await page.locator('#font-size').inputValue(),'10');
+   assert.equal(await page.locator('#papyrus-height').inputValue(),'300');
    await page.locator('#format-toggle').click();
    await page.locator('#format-main').waitFor({state:'visible'});
    assert.deepEqual(errors,[]);

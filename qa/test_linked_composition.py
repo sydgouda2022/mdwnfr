@@ -180,3 +180,155 @@ class LinkedCompositionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Linked composition exceeds'):
             transaction(doc,{'op':'replace_register','id':block['id'],'object':bad})
         self.assertEqual(block['relations'],[])
+
+    def test_deferred_text_range_links_do_not_move_until_adjust(self):
+        from mdwnfr.session import DocumentSession
+        doc,art,label,_=self.fixture()
+        second=word(["𓈖"])
+        doc["items"]=[label,second,art]
+        doc["relations"]=[]
+        before=layout_document(doc)
+        links=[{**relation(w,art,x=.5,y=0), "pending":True} for w in (label,second)]
+        session=DocumentSession()
+        session.open(doc)
+        session.edit({"op":"set_document","relations":links})
+        linked=deepcopy(session.document)
+        self.assertEqual(linked["relations"],links)
+        self.assertEqual(layout_document(linked)["pages"],before["pages"])
+        self.assertEqual(layout_document(linked)["relations"],[])
+        session.edit({"op":"adjust_pending_links"})
+        adjusted=deepcopy(session.document)
+        self.assertEqual(adjusted["items"],doc["items"])
+        self.assertTrue(all(not r.get("pending") for r in adjusted["relations"]))
+        pos=placements(layout_document(adjusted))
+        self.assertTrue(all(pos[w["id"]]["linked_to"]==art["id"] for w in (label,second)))
+        self.assertFalse(any(p.get("linked_text_conflict") for p in pos.values()))
+        self.assertEqual(layout_document(adjusted),LayoutDocumentSession().open(adjusted)["layout"])
+        session.history("undo")
+        self.assertEqual(session.document["relations"],links)
+        self.assertEqual(layout_document(session.document)["pages"],before["pages"])
+        session.history("redo")
+        self.assertEqual(session.document["relations"],adjusted["relations"])
+
+    def test_local_caption_direction_uses_actual_catalogue_facing(self):
+        from mdwnfr.document import artwork_catalog
+        for scope_direction in ("rtl","ltr"):
+            for native in ("left","right"):
+                asset=next((a for a in artwork_catalog().values() if a["native_facing"]==native),None)
+                if asset is None:
+                    continue
+                for flip in ("normal","mirror","auto"):
+                    with self.subTest(scope=scope_direction,native=native,flip=flip):
+                        doc=handle({"method":"new"})["document"]
+                        doc["direction"]=scope_direction
+                        art=clipart(asset["id"],30,flip=flip)
+                        caption=word(["𓅓","𓏏"])
+                        ordinary=word(["𓈖"])
+                        doc["items"]=[art,caption,ordinary]
+                        doc["relations"]=[relation(caption,art)]
+                        result=layout_document(doc)
+                        pos=placements(result)
+                        expected=native
+                        if pos[art["id"]]["resolved_flip"]=="mirror":
+                            expected="right" if native=="left" else "left"
+                        expected="ltr" if expected=="left" else "rtl"
+                        self.assertEqual(pos[caption["id"]]["direction"],expected)
+                        self.assertEqual(pos[ordinary["id"]].get("direction",scope_direction),scope_direction)
+                        self.assertEqual(doc["direction"],scope_direction)
+                        self.assertEqual(pos[caption["id"]]["signs"],caption["signs"])
+                        self.assertEqual(result,LayoutDocumentSession().open(doc)["layout"])
+                        printed=[p for s in print_plan(result)["sheets"] for c in s["page"]["columns"] for p in c["placements"] if p["id"]==caption["id"]]
+                        self.assertEqual(len(printed),1)
+                        self.assertEqual(printed[0]["direction"],expected)
+
+    def test_deferred_caption_direction_changes_only_after_adjust(self):
+        doc=handle({"method":"new"})["document"]
+        art=clipart("amun-ra",30,flip="normal")
+        caption=word(["𓅓","𓏏"])
+        doc["items"]=[art,caption]
+        doc["relations"]=[{**relation(caption,art),"pending":True}]
+        self.assertEqual(placements(layout_document(doc))[caption["id"]].get("direction","rtl"),"rtl")
+        fixed=transaction(doc,{"op":"adjust_pending_links"})
+        self.assertEqual(placements(layout_document(fixed))[caption["id"]]["direction"],"ltr")
+        self.assertEqual(fixed["items"],doc["items"])
+
+    def test_unknown_and_neutral_targets_use_scope_direction(self):
+        from mdwnfr.layout import _linked_word_direction
+        for direction in ("rtl","ltr"):
+            self.assertEqual(_linked_word_direction({"type":"image"},"mirror",direction),direction)
+            self.assertEqual(_linked_word_direction({"type":"register"},"normal",direction),direction)
+            neutral=next((a for a in artwork_catalog().values() if a["native_facing"]=="neutral"),None)
+            if neutral:
+                self.assertEqual(_linked_word_direction(clipart(neutral["id"]),"mirror",direction),direction)
+
+
+    def test_adjust_document_recurses_and_replays_as_one_revision(self):
+        from mdwnfr.session import DocumentSession
+        doc=handle({"method":"new"})["document"]
+        art=clipart("amun-ra",24,flip="normal")
+        first,second=word(["𓅓"]),word(["𓈖"])
+        child_art=clipart("amun-ra",16,flip="normal")
+        child_word=word(["𓏏"])
+        child=register(100,75,items=[child_art,child_word])
+        child["relations"]=[{**relation(child_word,child_art),"pending":True}]
+        doc["items"]=[art,first,second,child]
+        doc["relations"]=[{**relation(w,art),"pending":True} for w in (first,second)]
+        original=deepcopy(doc)
+        session=DocumentSession()
+        session.open(doc)
+        mirror=LayoutDocumentSession()
+        mirror.open(deepcopy(doc))
+        receipt=session.edit({"op":"adjust_document"})
+        adjusted=deepcopy(session.document)
+        self.assertEqual(adjusted["revision"],doc["revision"]+1)
+        self.assertEqual(receipt["change"]["kind"],"adjustment")
+        self.assertEqual(receipt["change"]["updates"][0]["index"],3)
+        self.assertEqual(adjusted["items"][:3],doc["items"][:3])
+        self.assertEqual(adjusted["items"][3]["items"],child["items"])
+        self.assertEqual(adjusted["items"][3]["width_mm"],child["width_mm"])
+        self.assertEqual(adjusted["items"][3]["height_mm"],child["height_mm"])
+        self.assertFalse(any(r.get("pending") for r in adjusted["relations"]))
+        self.assertFalse(any(r.get("pending") for r in adjusted["items"][3]["relations"]))
+        self.assertEqual(len(session.undo),1)
+        self.assertEqual(doc,original)
+        def replay(receipt,base):
+            actual=mirror.sync(doc["id"],base,[{"document_id":doc["id"],"base_revision":base,
+                        "revision":receipt["revision"],"change":receipt["change"]}])["layout"]
+            self.assertEqual(actual,layout_document(session.document))
+        replay(receipt,0)
+        undo=session.history("undo")
+        self.assertEqual(session.document["items"],original["items"])
+        self.assertEqual(session.document["relations"],original["relations"])
+        replay(undo,1)
+        redo=session.history("redo")
+        self.assertEqual(session.document["items"],adjusted["items"])
+        self.assertEqual(session.document["relations"],adjusted["relations"])
+        replay(redo,2)
+        noop=session.edit({"op":"adjust_document"})
+        self.assertIsNone(noop["change"])
+        self.assertEqual(noop["revision"],3)
+        self.assertEqual(len(session.undo),1)
+
+    def test_adjust_document_text_only_is_noop_with_redo_intact(self):
+        from mdwnfr.session import DocumentSession
+        doc=handle({"method":"new"})["document"]
+        doc["items"]=[word(["𓅓"])]
+        session=DocumentSession()
+        session.open(doc)
+        session.edit({"op":"insert_word","signs":["𓈖"]})
+        session.history("undo")
+        before=deepcopy(session.document)
+        receipt=session.edit({"op":"adjust_document"})
+        self.assertEqual(session.document,before)
+        self.assertIsNone(receipt["change"])
+        self.assertTrue(receipt["redo_available"])
+
+    def test_adjust_document_repairs_active_conflicts_without_pending(self):
+        doc,art,first,_=self.fixture()
+        second=word(first["signs"])
+        doc["items"]=[art,first,second]
+        doc["relations"]=[relation(first,art),relation(second,art)]
+        fixed=transaction(doc,{"op":"adjust_document"})
+        self.assertEqual(fixed["items"],doc["items"])
+        self.assertFalse(any(p.get("linked_text_conflict") for p in placements(layout_document(fixed)).values()))
+        self.assertEqual(fixed["relations"][0],doc["relations"][0])

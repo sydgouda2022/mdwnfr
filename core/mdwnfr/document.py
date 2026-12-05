@@ -13,7 +13,7 @@ from pathlib import Path
 import json, math, re, base64, hashlib
 from .tables import table, validate_table, cell_at, cell, MAX_ROWS, MAX_COLS, TableError
 from .cartouches import validate_cartouche, MAX_CARTOUCHE_WORDS
-from .geometry import DEFAULT_PAPYRUS_HEIGHT_MM, default_style_profile, validate_style_profile
+from .geometry import DEFAULT_PAPYRUS_HEIGHT_MM, default_style_profile, validate_style_profile, heading_types
 from .stage import default_stage, validate_stage, adjust_items
 
 SURFACES = {"A4": (297.0, 210.0), "A3": (420.0, 297.0), "A2": (594.0, 420.0)}
@@ -362,6 +362,8 @@ def validate_word_record(obj: dict) -> None:
         raise DocumentError('Invalid word color')
     if type(obj.get('bold')) is not bool:
         raise DocumentError('Word bold must be a boolean')
+    if 'heading' in obj and obj['heading'] != 'rubric':
+        raise DocumentError('Invalid historical heading role')
     ref=obj.get('lexicon_ref')
     if ref is not None and (not isinstance(ref,str) or len(ref)>512):
         raise DocumentError('Invalid word reference')
@@ -383,7 +385,9 @@ def validate_relations(items: list[dict], relations: list) -> None:
     edges = {}
     seen = set()
     for relation in relations:
-        if not isinstance(relation, dict) or set(relation) != {"source_id", "target_id", "kind", "anchor"}:
+        required = {"source_id", "target_id", "kind", "anchor"}
+        if (not isinstance(relation, dict) or set(relation) not in (required, required | {"pending"})
+                or ("pending" in relation and relation["pending"] is not True)):
             raise DocumentError("Invalid semantic relationship record")
         source, target = relation["source_id"], relation["target_id"]
         if not isinstance(source, str) or not isinstance(target, str) or source == target or source not in by_id or target not in by_id:
@@ -394,6 +398,8 @@ def validate_relations(items: list[dict], relations: list) -> None:
             raise DocumentError("Linked members use relative anchors; set independent alignment to Free first")
         if kind not in ("label", "speech", "describes", "attached", "contained"):
             raise DocumentError("Invalid relationship kind")
+        if relation.get("pending") and kind not in ("label", "speech", "describes"):
+            raise DocumentError("Only text relationships can await adjustment")
         if kind in ("label", "speech", "describes"):
             if by_id[source]["type"] != "word" or by_id[target]["type"] not in ("clipart", "image", "register"):
                 raise DocumentError("Linked text requires a word and an artistic target")
@@ -428,13 +434,17 @@ def validate_relations(items: list[dict], relations: list) -> None:
 def register(height_mm: float = 100.0, width_mm: float = 0.0,
              direction: str = "rtl", items: list | None = None,
              style_profile: dict | None = None, font_size_pt: float = 10.0,
-             border: bool = False) -> dict:
-    """Independent continuous writing field; width is a minimum, not a page."""
+             border: bool = False, fixed_width: bool = False) -> dict:
+    """Independent writing field; new bounded fields have an explicit fixed width."""
     obj = {"id":fresh_id(), "type":"register", "height_mm":height_mm,
            "width_mm":width_mm, "direction":direction, "font_size_pt":font_size_pt,
            "style_profile":deepcopy(default_style_profile() if style_profile is None else style_profile),
            "border":border, "items":deepcopy(items if items is not None else []),
            "relations":[], "x_align":0.0, "y_align":0.0, "x_offset_mm":0.0}
+    if type(fixed_width) is not bool:
+        raise DocumentError("Invalid register width policy")
+    if fixed_width:
+        obj["fixed_width"] = True
     validate_register(obj)
     return obj
 
@@ -446,6 +456,10 @@ def validate_register(obj: dict) -> None:
             raise DocumentError("Invalid register " + key)
     if obj.get("direction") not in ("rtl","ltr") or type(obj.get("border")) is not bool:
         raise DocumentError("Invalid register direction or border")
+    if "fixed_width" in obj and obj["fixed_width"] is not True:
+        raise DocumentError("Invalid register width policy")
+    if obj.get("fixed_width") and obj["width_mm"] < 20:
+        raise DocumentError("Fixed register width must be at least 20 mm")
     validate_style_profile(obj.get("style_profile"))
     if not isinstance(obj.get("items"),list) or not isinstance(obj.get("relations"),list):
         raise DocumentError("Invalid register content")
@@ -593,7 +607,7 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
         allowed={'insert_word','replace_signs','set_word_style','set_styles','delete','move',
                  'insert_register','replace_register','wrap_register','insert_existing','splice',
                  'insert_clipart','insert_image','set_clipart','set_image','set_nested_position',
-                 'set_stage','adjust_scene','set_document','resolve_linked_text'}
+                 'set_stage','adjust_scene','set_document','resolve_linked_text','adjust_pending_links'}
         if command.get('op') not in allowed or 'base_revision' in command:
             raise DocumentError('Unsupported local register command')
         if command['op']=='set_document' and set(command)-{'op','relations','direction','style_profile','font_size_pt'}:
@@ -654,7 +668,8 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
         items.insert(index,register(action.get("height_mm",100),action.get("width_mm",0),
                       action.get("direction",document["direction"]),[],
                       action.get("style_profile",document.get("style_profile")),
-                      action.get("font_size_pt",document["font_size_pt"]),action.get("border",False)))
+                      action.get("font_size_pt",document["font_size_pt"]),action.get("border",False),
+                      action.get("fixed_width",False)))
     elif op == "append_register_word":
         idx=_locate(items,action.get("id",""))
         if idx<0 or items[idx]["type"]!="register":
@@ -708,6 +723,14 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
                 updated["color"] = value
             if "bold" in change:
                 updated["bold"] = bool(change["bold"])
+            if "heading" in change:
+                role = change["heading"]
+                if role is None:
+                    updated.pop("heading", None)
+                elif role in heading_types(document.get("style_profile")):
+                    updated["heading"] = role
+                else:
+                    raise DocumentError("Heading is not supported by this document style")
             items[idx] = updated
     elif op == "insert_existing":
         index = action.get("index", len(items))
@@ -836,8 +859,8 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
         items[idx]=obj
     elif op in ('set_nested_position', 'relocate_nested'):
         idx=_locate(items, action.get('id',''))
-        if idx<0 or items[idx]['type'] not in ('table','cartouche'):
-            raise DocumentError('Only tables and cartouches have nested positioning')
+        if idx<0 or items[idx]['type'] not in ('table','cartouche','register'):
+            raise DocumentError('Only tables, cartouches and registers have nested positioning')
         changed=items[idx].copy()
         for name in ('x_align','y_align','x_offset_mm'):
             if name in action:changed[name]=action[name]
@@ -938,6 +961,34 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
     elif op == "resolve_linked_text":
         from .layout import resolve_linked_text
         result['relations']=resolve_linked_text(document,action.get('id'),register_projection=register_projection)
+    elif op == "adjust_pending_links":
+        from .layout import adjust_pending_links
+        result['relations']=adjust_pending_links(document,register_projection=register_projection)
+    elif op == "adjust_document":
+        from .layout import adjust_document
+        result=adjust_document(document,register_projection=register_projection)
+        if result==document:
+            return document
+    elif op == "restore_adjustment":
+        # History replays only changed register records and the root relation
+        # list. Stable top-level identities and order are mandatory.
+        updates=action.get('updates')
+        if not isinstance(updates,list):
+            raise DocumentError('Invalid adjustment history patch')
+        seen=set()
+        for update in updates:
+            if not isinstance(update,dict):
+                raise DocumentError('Invalid adjustment history entry')
+            idx=update.get('index')
+            obj=update.get('object')
+            if (type(idx) is not int or not 0<=idx<len(items) or idx in seen
+                    or not isinstance(obj,dict) or obj.get('type')!='register'
+                    or items[idx]['type']!='register' or obj.get('id')!=items[idx]['id']):
+                raise DocumentError('Invalid adjustment register identity')
+            seen.add(idx)
+            items[idx]=deepcopy(obj)
+        if 'relations' in action:
+            result['relations']=deepcopy(action['relations'])
     elif op == "set_document":
         allowed = ("name", "direction", "font_size_pt", "surface", "papyrus_height_mm", "margins_mm", "style_profile", "relations")
         for key in allowed:
@@ -959,6 +1010,12 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
             if not isinstance(raw, dict) or set(raw) != set(DEFAULT_MARGINS_MM):
                 raise DocumentError('All four page margins are required')
             edge = raw['left']
+            # A new height for a profiled papyrus derives its symmetric
+            # margin from the baseline writing frame (18 mm at 300 mm).
+            # Explicit snapshots are retained for import, undo and redo.
+            if (not register_projection and result.get('style_profile') is not None
+                    and 'papyrus_height_mm' in action and 'margins_mm' not in action):
+                edge = min(80.0, round(float(result['papyrus_height_mm']) * 0.06, 6))
             result['margins_mm'] = {name: edge for name in DEFAULT_MARGINS_MM}
     else:
         raise DocumentError(f"Unknown command: {op}")

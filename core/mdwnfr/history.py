@@ -22,7 +22,17 @@ def recorded_transaction(document: dict, action: dict) -> dict:
     before = document['items']
     new = transaction(document, action)
     after = new['items']
-    if op == 'splice':
+    if new is document:
+        return {'document':new,'undo':None,'redo':None}
+    if op == 'adjust_document':
+        changed=[i for i,(a,b) in enumerate(zip(before,after)) if a!=b]
+        def patch(snapshot, stream):
+            return {'op':'restore_adjustment',
+                    'updates':[{'index':i,'object':stream[i]} for i in changed],
+                    **({'relations':snapshot.get('relations')} if document.get('relations')!=new.get('relations') else {})}
+        undo=patch(document,before)
+        redo=patch(new,after)
+    elif op == 'splice':
         index = action['index']
         # Object records are copy-on-write in transaction(). Keep references to
         # untouched immutable versions instead of deep-copying 100,000 records
@@ -54,9 +64,11 @@ def recorded_transaction(document: dict, action: dict) -> dict:
         original = {item['id']:item for item in before if item['id'] in ids}
         final = {item['id']:item for item in after if item['id'] in ids}
         undo = {'op':'set_styles','styles':[{'id':ident,'color':original[ident]['color'],
-                                          'bold':original[ident]['bold']} for ident in sorted(ids)]}
+                                          'bold':original[ident]['bold'],
+                                          **({'heading':original[ident].get('heading')} if any(c['id']==ident and 'heading' in c for c in action['styles']) else {})} for ident in sorted(ids)]}
         redo = {'op':'set_styles','styles':[{'id':ident,'color':final[ident]['color'],
-                                          'bold':final[ident]['bold']} for ident in sorted(ids)]}
+                                          'bold':final[ident]['bold'],
+                                          **({'heading':final[ident].get('heading')} if any(c['id']==ident and 'heading' in c for c in action['styles']) else {})} for ident in sorted(ids)]}
     elif op in ('insert_word', 'insert_existing', 'insert_clipart', 'insert_image','insert_table','insert_cartouche','insert_register'):
         index = action.get('index', len(before))
         obj = deepcopy(after[index])
@@ -132,8 +144,8 @@ def recorded_transaction(document: dict, action: dict) -> dict:
         updated=next(item for item in after if item['id']==action['id'])
         undo={'op':'replace_cartouche','id':old['id'],'object':deepcopy(old)}
         redo={'op':'replace_cartouche','id':updated['id'],'object':deepcopy(updated)}
-    elif op in ('set_document','resolve_linked_text'):
-        keys = ['relations'] if op=='resolve_linked_text' else [key for key in DOCUMENT_PROPERTIES if key in action]
+    elif op in ('set_document','resolve_linked_text','adjust_pending_links'):
+        keys = ['relations'] if op in ('resolve_linked_text','adjust_pending_links') else [key for key in DOCUMENT_PROPERTIES if key in action or document.get(key) != new.get(key)]
         undo = {'op':'set_document',**{key:(validated_margins(document) if key == 'margins_mm' else deepcopy(document.get(key))) for key in keys}}
         redo = {'op':'set_document',**{key:deepcopy(new[key]) for key in keys}}
     else:

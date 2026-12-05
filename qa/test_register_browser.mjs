@@ -72,7 +72,7 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
    const ctx=canvas.getContext('2d');ctx.fillStyle='#4686aa';ctx.fillRect(0,0,32,32);
    return canvas.toDataURL('image/png').split(',')[1];
   });
-  await page.locator('#local-new-art-width').fill('12');
+  assert.equal(await page.locator('#local-new-art-width').count(),0);
   await page.locator('#local-image-file').setInputFiles({name:'diagram.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
   const localChoice=page.locator('#local-object option').filter({hasText:'diagram.png'});
   await localChoice.waitFor({state:'attached',timeout:90000});
@@ -81,15 +81,20 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await image.locator('img').waitFor({state:'visible',timeout:90000});
   assert.match(await image.locator('img').getAttribute('src'),/^data:image\/png;base64,/);
   const beforeWidth=await image.evaluate(node=>parseFloat(node.style.width));
+  await openGeometry();
   await page.locator('#local-object').selectOption(imageId);
-  await page.locator('#stage-role').selectOption('figure');
-  await page.locator('#stage-body').fill('100');
-  await page.locator('#stage-reference').fill('3');
-  await page.locator('#stage-save-adjust').click();
-  await page.waitForFunction(()=>document.querySelector('#stage-summary').textContent.includes('1 calibrated figure'),null,{timeout:90000});
+  assert.equal(await page.locator('#stage-role,#stage-save-adjust,#local-link-resolve').count(),0);
+  assert.equal(await page.locator('#local-art-width').count(),0);
+  // Independent local image: close Format and resize on the papyrus before linking.
+  await page.locator('#wordcount').click();
+  const independentResize=page.locator('#linked-resize-handle');
+  await independentResize.waitFor({state:'visible',timeout:90000});
+  const ir=await independentResize.boundingBox(), ii=await image.boundingBox();
+  await page.mouse.move(ir.x+22,ir.y+22);await page.mouse.down();
+  await page.mouse.move(ir.x+22+Math.max(7,Math.round(ii.width*.5)),ir.y+22,{steps:6});await page.mouse.up();
   await page.waitForFunction(({imageId,beforeWidth})=>{
    const node=document.querySelector('[data-child-id="'+imageId+'"]');
-   return node&&Math.abs(parseFloat(node.style.width)-beforeWidth)>1;
+   return node&&parseFloat(node.style.width)>beforeWidth+1;
   },{imageId,beforeWidth},{timeout:90000});
   const adjustedWidth=await image.evaluate(node=>parseFloat(node.style.width));
   await openFormat();
@@ -97,12 +102,25 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await page.waitForFunction(({imageId,beforeWidth})=>Math.abs(parseFloat(document.querySelector('[data-child-id="'+imageId+'"]')?.style.width)-beforeWidth)<.01,{imageId,beforeWidth},{timeout:90000});
   await page.locator('#redo').click();
   await page.waitForFunction(({imageId,adjustedWidth})=>Math.abs(parseFloat(document.querySelector('[data-child-id="'+imageId+'"]')?.style.width)-adjustedWidth)<.01,{imageId,adjustedWidth},{timeout:90000});
-  assert.equal(await page.locator('#stage-role').inputValue(),'figure');
+  assert.equal(await page.locator('#stage-role').count(),0);
   assert.equal(await page.locator('.register-object').count(),1);
   assert.equal(await page.locator('.register-word').count(),2);
   // Link an existing local word to the embedded image, then move it using
   // the same on-canvas grip without switching to root document geometry.
   await openGeometry();
+  await page.locator('#local-object').selectOption(ids[0]);
+  const beforeLink=await child.evaluate(n=>({x:n.style.left,y:n.style.top}));
+  await page.locator('#local-link-pick').click();
+  await image.locator('img').click();
+  await page.waitForFunction(()=>!document.querySelector('#pages').classList.contains('choosing-link-target'));
+  await openGeometry();
+  await page.waitForFunction(()=>document.querySelector('#local-link-remove').disabled===false,null,{timeout:90000});
+  assert.deepEqual(await child.evaluate(n=>({x:n.style.left,y:n.style.top})),beforeLink);
+  assert.equal(await page.locator('#local-link-place').isDisabled(),true);
+  await page.locator('#adjust-document').click();
+  await openGeometry();
+  await page.waitForFunction(()=>document.querySelector('#local-link-place').disabled===false,null,{timeout:90000});
+  // Existing active-anchor edit remains supported during the transition.
   await page.locator('#local-object').selectOption(ids[0]);
   await page.locator('#local-link-target').selectOption(imageId);
   await page.locator('#local-link-x').fill('20');
@@ -125,6 +143,7 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await waitLocalAnchor(.2+dx/owner.width,.2+dy/owner.height);
   await openGeometry();await page.locator('#undo').click();await waitLocalAnchor(.2,.2);
   await page.locator('#redo').click();await waitLocalAnchor(.2+dx/owner.width,.2+dy/owner.height);
+  await openGeometry();
   await page.locator('#local-object').selectOption(imageId);
   await page.locator('#wordcount').click();
   const resize=page.locator('#linked-resize-handle');
@@ -152,7 +171,57 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await raw.click();
   await page.waitForFunction(()=>document.querySelectorAll('.register-word').length===3,null,{timeout:90000});
   assert.equal(await page.locator('#word-suggestions-toggle').getAttribute('aria-pressed'),'false');
-  console.log('PASS '+name+' register wrap, scoped word editing, undo/redo, embedded local image, stage adjustment and direct writing');
+  // Nested registers use independent physical axes and retain their IDs.
+  await openGeometry();
+  if(!await page.locator('#local-register-editor').isVisible()){
+   await page.locator('.register-object').first().press('Enter');
+   await openGeometry();
+   await page.locator('#register-edit-content').click();
+  }
+  assert.equal(await page.locator('#local-new-height').count(),0);
+  await page.locator('#local-create-register').click();
+  const nested=page.locator('.register-object[data-child-id]');
+  await nested.waitFor({state:'visible',timeout:90000});
+  const nestedId=await nested.getAttribute('data-child-id');
+  await openGeometry();
+  await page.locator('#local-object').selectOption(nestedId);
+  await page.locator('#wordcount').click();
+  const nr=page.locator('#linked-resize-handle');
+  await nr.waitFor({state:'visible',timeout:90000});
+  const sizeBefore=await nested.evaluate(n=>({w:parseFloat(n.style.width),h:parseFloat(n.style.height)}));
+  const gripBox=await nr.boundingBox(),childBox=await nested.boundingBox();
+  await page.mouse.move(gripBox.x+22,gripBox.y+22);await page.mouse.down();
+  await page.mouse.move(gripBox.x+22,gripBox.y+22+Math.max(8,Math.round(childBox.height*.25)),{steps:6});await page.mouse.up();
+  await page.waitForFunction(({nestedId,sizeBefore})=>{
+   const n=document.querySelector('[data-child-id="'+nestedId+'"]');
+   return n&&parseFloat(n.style.height)>sizeBefore.h+1&&Math.abs(parseFloat(n.style.width)-sizeBefore.w)<.01;
+  },{nestedId,sizeBefore},{timeout:90000});
+  const heightAfter=await nested.evaluate(n=>parseFloat(n.style.height));
+  await openFormat();await page.locator('#undo').click();
+  await page.waitForFunction(({nestedId,sizeBefore})=>Math.abs(parseFloat(document.querySelector('[data-child-id="'+nestedId+'"]')?.style.height)-sizeBefore.h)<.01,{nestedId,sizeBefore},{timeout:90000});
+  await page.locator('#redo').click();
+  await page.waitForFunction(({nestedId,heightAfter})=>Math.abs(parseFloat(document.querySelector('[data-child-id="'+nestedId+'"]')?.style.height)-heightAfter)<.01,{nestedId,heightAfter},{timeout:90000});
+  assert.deepEqual(errors,[]);
+  // Move the independent nested register down, preserving size and x.
+  await page.locator('#local-object').selectOption(nestedId);
+  await page.locator('#wordcount').click();
+  const nm=page.locator('#linked-move-handle');
+  await nm.waitFor({state:'visible',timeout:90000});
+  const positionBefore=await nested.evaluate(n=>({x:parseFloat(n.style.left),y:parseFloat(n.style.top),w:parseFloat(n.style.width),h:parseFloat(n.style.height)}));
+  const mb=await nm.boundingBox(),nb=await nested.boundingBox();
+  await page.mouse.move(mb.x+22,mb.y+22);await page.mouse.down();
+  await page.mouse.move(mb.x+22,mb.y+22+Math.max(8,Math.round(nb.height*.25)),{steps:6});await page.mouse.up();
+  await page.waitForFunction(({nestedId,positionBefore})=>{
+   const n=document.querySelector('[data-child-id="'+nestedId+'"]');
+   return n&&parseFloat(n.style.top)>positionBefore.y+1&&Math.abs(parseFloat(n.style.height)-positionBefore.h)<.01&&Math.abs(parseFloat(n.style.width)-positionBefore.w)<.01;
+  },{nestedId,positionBefore},{timeout:90000});
+  const positionAfter=await nested.evaluate(n=>parseFloat(n.style.top));
+  await openFormat();await page.locator('#undo').click();
+  await page.waitForFunction(({nestedId,positionBefore})=>Math.abs(parseFloat(document.querySelector('[data-child-id="'+nestedId+'"]')?.style.top)-positionBefore.y)<.01,{nestedId,positionBefore},{timeout:90000});
+  await page.locator('#redo').click();
+  await page.waitForFunction(({nestedId,positionAfter})=>Math.abs(parseFloat(document.querySelector('[data-child-id="'+nestedId+'"]')?.style.top)-positionAfter)<.01,{nestedId,positionAfter},{timeout:90000});
+  assert.deepEqual(errors,[]);
+  console.log('PASS '+name+' register wrap, local artwork, nested register resize and move, undo/redo and direct writing');
   await context.close();
  }finally{await browser.close();}
 }

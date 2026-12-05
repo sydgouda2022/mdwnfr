@@ -38,6 +38,41 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   const wordId=await page.locator('.paper .word').first().getAttribute('data-id');
   const art=page.locator('.paper .clipart-object[data-id="'+artId+'"]');
   const word=page.locator('.paper .word[data-id="'+wordId+'"]');
+  // Exercise the new selection-first path before testing explicit anchors.
+  // Compare stable object geometry rather than CSS selection decorations.
+  const geometry=()=>page.evaluate(()=>[...document.querySelectorAll('#pages .word,#pages .clipart-object')].map(n=>[n.dataset.id,n.style.left,n.style.top,n.style.width,n.style.height]).sort((a,b)=>a[0].localeCompare(b[0])));
+  const beforeLink=await geometry();
+  await word.press('Space');
+  const revision=await page.locator('#revision').textContent();
+  await page.locator('#word-action-link').click();
+  await art.click();
+  await page.waitForFunction(old=>document.getElementById('revision')?.textContent!==old,revision,{timeout:90000});
+  await page.waitForTimeout(500);
+  assert.deepEqual(await geometry(),beforeLink,'Link alone must not reposition ink');
+  assert.equal(await word.locator('.hieroglyph-direction-layer').getAttribute('data-writing-direction'),'rtl');
+  await page.locator('#format-toggle').click();
+  await page.locator('#adjust-document').click();
+  await page.waitForFunction(({artId,wordId})=>{
+   const a=document.querySelector('#pages [data-id="'+artId+'"]'),b=document.querySelector('#pages [data-id="'+wordId+'"]');
+   return a&&b&&Math.abs((parseFloat(b.style.left)-parseFloat(a.style.left))/parseFloat(a.style.width)-.5)<.001;
+  },{artId,wordId},{timeout:90000});
+  const expectedDirection=await art.evaluate(async node=>{
+   const img=node.querySelector('img'),asset=(await (await fetch('/artwork/catalog.json')).json()).artworks.find(a=>a.name===img.alt);
+   if(!asset||asset.native_facing==='neutral')return 'rtl';
+   const facing=img.style.transform.includes('-1')?(asset.native_facing==='left'?'right':'left'):asset.native_facing;
+   return facing==='left'?'ltr':'rtl';
+  });
+  assert.equal(await word.locator('.hieroglyph-direction-layer').getAttribute('data-writing-direction'),expectedDirection);
+  const undoRevision=await page.locator('#revision').textContent();
+  await openGeometry();
+  await page.locator('#undo').click();
+  await page.waitForFunction(old=>document.getElementById('revision')?.textContent!==old,undoRevision,{timeout:90000});
+  const secondUndo=await page.locator('#revision').textContent();
+  await page.locator('#undo').click();
+  await page.waitForFunction(old=>document.getElementById('revision')?.textContent!==old,secondUndo,{timeout:90000});
+  await page.locator('#wordcount').click();
+  await page.waitForFunction(before=>JSON.stringify([...document.querySelectorAll('#pages .word,#pages .clipart-object')].map(n=>[n.dataset.id,n.style.left,n.style.top,n.style.width,n.style.height]).sort((a,b)=>a[0].localeCompare(b[0])))===JSON.stringify(before),beforeLink,{timeout:90000});
+
   await art.press('Space');
   await art.locator('xpath=self::*[contains(concat(" ",normalize-space(@class)," ")," selected ")]').waitFor({state:'visible'});
   await openGeometry();
@@ -63,19 +98,8 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await art.press('Space');
   await art.locator('xpath=self::*[contains(concat(" ",normalize-space(@class)," ")," selected ")]').waitFor({state:'visible'});
   await openGeometry();
-  await page.locator('#stage-role').selectOption('figure');
-  await page.locator('#stage-body').fill('80');
-  await page.locator('#stage-importance').fill('1');
-  await page.locator('#stage-scale').fill('66.6666666667');
-  await page.locator('#stage-reference').fill('6');
-  const originalWidth=await art.evaluate(node=>parseFloat(node.style.width));
-  await page.locator('#stage-save-adjust').click();
-  await page.waitForFunction(({artId,originalWidth})=>{
-   const a=document.querySelector('#pages [data-id="'+artId+'"]');
-   return a&&Math.abs(parseFloat(a.style.width)-originalWidth)>1;
-  },{artId,originalWidth},{timeout:90000});
-  const [adjustedX,adjustedY]=await anchor();
-  assert(Math.abs(adjustedX-.5)<.001);assert(Math.abs(adjustedY-.2)<.001);
+  assert.equal(await page.locator('#stage-adjust,#stage-save-adjust,#stage-role,#link-resolve').count(),0);
+  await page.locator('#wordcount').click();
   await word.press('Space');
   await word.locator('xpath=self::*[contains(concat(" ",normalize-space(@class)," ")," selected ")]').waitFor({state:'visible'});
   await openGeometry();
@@ -152,14 +176,14 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await page.locator('#link-apply').click();
   await page.locator('#pages .word[data-linked-text-conflict]').first().waitFor({state:'visible',timeout:90000});
   await secondWord.press('Space');await openGeometry();
-  await page.locator('#link-resolve').click();
+  await page.locator('#adjust-document').click();
   await page.waitForFunction(()=>document.querySelectorAll('#pages .word').length===2&&!document.querySelector('#pages [data-linked-text-conflict]'),null,{timeout:90000});
   await openGeometry();await page.locator('#undo').click();
   await page.locator('#pages .word[data-linked-text-conflict]').first().waitFor({state:'visible',timeout:90000});
   await page.locator('#redo').click();
   await page.waitForFunction(()=>document.querySelectorAll('#pages .word').length===2&&!document.querySelector('#pages [data-linked-text-conflict]'),null,{timeout:90000});
   assert.deepEqual(errors,[]);
-  console.log('PASS '+name+' semantic link, stage adjustment and visual anchor placement');
+  console.log('PASS '+name+' semantic link, unified Adjust and visual anchor placement');
   await context.close();
  }finally{await browser.close();}
 }

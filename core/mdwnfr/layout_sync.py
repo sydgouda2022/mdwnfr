@@ -7,7 +7,7 @@ when recovering a missing revision. One batch produces one coherent snapshot.
 """
 from __future__ import annotations
 from .document import assert_document, DocumentError, MAX_ATOMIC_OBJECTS
-from .layout import LayoutSession, expand_compact_page, expand_compact_layout
+from .layout import LayoutSession, expand_compact_page, expand_compact_layout, _art_x
 
 
 def summarize_layout(snapshot: dict) -> dict:
@@ -84,9 +84,9 @@ def _apply_delta_in_place(document: dict, change: dict, revision: int) -> None:
                     or len(objects) > MAX_ATOMIC_OBJECTS):
                 raise DocumentError('Invalid layout splice delta')
             items[index:index+count] = objects
-        elif kind == 'update':
+        elif kind in ('update','adjustment'):
             edits = change.get('updates')
-            if not isinstance(edits, list) or not edits:
+            if not isinstance(edits, list) or (not edits and kind=='update'):
                 raise DocumentError('Invalid layout update delta')
             seen = set()
             for edit in edits:
@@ -98,13 +98,20 @@ def _apply_delta_in_place(document: dict, change: dict, revision: int) -> None:
                         or index in seen):
                     raise DocumentError('Layout word identity mismatch')
                 seen.add(index)
+                if kind=='adjustment' and (items[index]['type']!='register' or obj.get('type')!='register'):
+                    raise DocumentError('Invalid adjustment register update')
                 items[index] = obj
+            if kind=='adjustment':
+                props=change.get('properties')
+                if not isinstance(props,dict) or not set(props).issubset({'relations'}):
+                    raise DocumentError('Invalid adjustment properties')
+                document.update(props)
         elif kind == 'relocate':
             src, dest, ident = change.get('from_index'), change.get('to_index'), change.get('object_id')
             obj = change.get('object')
             if (not _int(src) or not _int(dest) or not 0 <= src < len(items)
                     or not 0 <= dest < len(items) or items[src]['id'] != ident
-                    or not isinstance(obj, dict) or obj.get('id') != ident or obj.get('type') not in ('clipart','image','table','cartouche')):
+                    or not isinstance(obj, dict) or obj.get('id') != ident or obj.get('type') not in ('clipart','image','table','cartouche','register')):
                 raise DocumentError('Invalid graphical-object relocation delta')
             items.pop(src)
             items.insert(dest,obj)
@@ -196,9 +203,20 @@ class LayoutDocumentSession:
             lo=min(c['x'] for c in cols)
             hi=max(c['x']+c['width'] for c in cols)
             selected={c['index'] for c in cols}
-            cols=sorted([*cols,*(c for c in page['columns'] if c.get('kind')=='composition'
-                and c['index'] not in selected and c['composition_x']<hi
-                and c['composition_x']+c['composition_width']>lo)],key=lambda c:c['index'])
+            def overlaps_window(c):
+                if c['index'] in selected or not c['placements']:
+                    return False
+                if c.get('kind')=='composition':
+                    x,w=c['composition_x'],c['composition_width']
+                elif c.get('span',1)==0 and c.get('kind') in ('clipart','table','cartouche','register'):
+                    ident,_,_,w=c['placements'][0]
+                    x=_art_x(c['x'],c['width'],w,self._items_by_id[ident],
+                             doc['direction'],c.get('float_offset'))
+                else:
+                    return False
+                return x<hi and x+w>lo
+            cols=sorted([*cols,*(c for c in page['columns'] if overlaps_window(c))],
+                        key=lambda c:c['index'])
         # Divider boundaries belong to the *completed* layout; never infer
         # them from the requested subset or reflow missing columns.
         if cols:

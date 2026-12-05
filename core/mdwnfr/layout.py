@@ -16,7 +16,7 @@ from .silhouette import free_sectors, free_word_starts, solid_object_mask, carto
 from .tables import typeset_table, paginate_table, TableError
 from .cartouches import typeset_cartouche, CartoucheError
 from .typography import divider_stroke_mm
-from .geometry import writing_scale, document_grid
+from .geometry import writing_scale, document_grid, word_ink_color, divider_policy
 from .stage import stage_active, aligned_top
 
 MARGIN_MM = 18.0
@@ -179,6 +179,23 @@ def _physical_auto_flip(owner: dict, physical_x: float, page_w: float,
     return 'normal' if natural==inward else 'mirror'
 
 
+def _linked_word_direction(owner: dict, resolved_flip: str, scope_direction: str) -> str:
+    """Caption direction follows known physical facing, not the page direction.
+
+    Only catalogued art has authoritative facing metadata. Imported images and
+    neutral artwork fall back to their scope; never infer a person's orientation
+    from the fact that an arbitrary image is horizontally reflected.
+    """
+    if owner['type'] != 'clipart':
+        return scope_direction
+    facing = asset_for(owner)['native_facing']
+    if facing == 'neutral':
+        return scope_direction
+    if resolved_flip == 'mirror':
+        facing = 'right' if facing == 'left' else 'left'
+    return 'ltr' if facing == 'left' else 'rtl'
+
+
 def _logical_auto_flip(owner:dict, logical_x:float, image_w:float,
                        page_w:float, margins:dict, direction:str, papyrus:bool) -> str:
     physical_x=(margins['left']+logical_x if direction=='ltr' else
@@ -222,6 +239,7 @@ def _pack_pages(doc: dict, columns: list[dict], width: float, page_width: float,
                 compact: bool = False, nested_masks: dict | None = None) -> list[dict]:
     margins = validated_margins(doc)
     gap = gap_for_column(width)
+    ruled_columns = divider_policy(doc.get('style_profile')) == 'occupied-columns'
     # Text columns alone consume writing slots. Floating objects are
     # zero-span overlays with independent silhouettes and clearance. Their
     # anchors may extend across several slots without reserving any of them.
@@ -317,7 +335,7 @@ def _pack_pages(doc: dict, columns: list[dict], width: float, page_width: float,
         # They stop near actual silhouette ink (not its rectangular frame)
         # and resume in unobstructed sectors after the shared column gap.
         artworks=[]
-        for col in positioned:
+        for col in positioned if ruled_columns else ():
             if col['kind']=='composition':
                 root=col['composition_root_id']
                 artworks.append({'id':root,'mask':nested_masks[root],
@@ -352,7 +370,7 @@ def _pack_pages(doc: dict, columns: list[dict], width: float, page_width: float,
         # Bridge only short normal inter-quadrat gaps, never a long
         # illustration-caused gap or unused lower part of a column.
         word_slots = {}
-        for col in positioned:
+        for col in positioned if ruled_columns else ():
             if col['kind'] != 'words' or not col['placements']:
                 continue
             index = round((col['x']-margins['left'])/width)
@@ -408,7 +426,8 @@ def _quadrat_object_payload(item: dict, quad) -> dict:
 def _layout(doc: dict, glyph_metrics: dict | None,
             previous: tuple[dict, dict, dict | None] | None,
             compact: bool = False, *, register_projection: bool = False,
-            text_prefix: list[dict] | None = None, start_index: int = 0) -> tuple[dict, dict]:
+            text_prefix: list[dict] | None = None, start_index: int = 0,
+            reserved_objects: dict | None = None, protect_objects: bool = True) -> tuple[dict, dict]:
     """Object-sequence compositor.
 
     Persistent document objects know nothing about pages or columns. A single
@@ -457,9 +476,16 @@ def _layout(doc: dict, glyph_metrics: dict | None,
     columns = deepcopy(text_prefix) if text_prefix else []
     if columns:
         stats.update(mode='papyrus_text_prefix',reused_prefix_columns=len(columns),start_index=start_index)
-    nested_masks = {}
-    obstacles = []
-    relations = doc.get('relations') or []
+    # First pass chooses object anchors against other protected objects.
+    # Only if preceding ink blocks a chosen anchor, repeat the SAME text
+    # compositor with every protected silhouette already reserved.
+    priority = (protect_objects and papyrus and doc.get('style_profile') is not None
+                and text_prefix is None and reserved_objects is None)
+    reserved = {} if priority else None
+    needs_protected_reflow = False
+    nested_masks = {} if reserved_objects is None else dict(reserved_objects['masks'])
+    obstacles = [] if reserved_objects is None else list(reserved_objects['obstacles'])
+    relations = [r for r in doc.get('relations') or [] if not r.get('pending')]
     objects = {obj['id']:obj for obj in doc['items']}
     linked_sources = {r['source_id'] for r in relations}
     children = {}
@@ -518,8 +544,8 @@ def _layout(doc: dict, glyph_metrics: dict | None,
         # Tiny (five-decimal) serialization differences do not create sectors.
         sectors = []
         for entry in pending:
-            if not sectors or entry[2] > (
-                    sectors[-1][-1][2] + sectors[-1][-1][1].height + .001):
+            if (not sectors or entry[0].get('heading') != sectors[-1][-1][0].get('heading')
+                    or entry[2] > sectors[-1][-1][2] + sectors[-1][-1][1].height + .001):
                 sectors.append([entry])
             else:
                 sectors[-1].append(entry)
@@ -608,7 +634,8 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                                    round(shape.height, 5), round(correction, 10)))
             else:
                 placements.append({'id': item['id'], 'type': 'word',
-                    'signs': item['signs'], 'color': item.get('color', '#192433'),
+                    'signs': item['signs'], 'color': word_ink_color(item),
+                    **({'heading':item['heading']} if 'heading' in item else {}),
                     'bold': item.get('bold', False), 'y': round(origin, 5),
                     'height': round(shape.height, 5),
                     'quadrat': _quadrat_object_payload(item, shape)})
@@ -814,6 +841,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
         All members are editable canonical objects, not a rasterized group.
         """
         members, ink = [], []
+        caption_directions = {}
         pending_members = [(root,0.0,0.0,None)]
         cursor = 0
         while cursor < len(pending_members):
@@ -825,11 +853,13 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                 iw,ih=quad.width,quad.height
                 # A caption follows the local writing direction; individual
                 # glyphs are reserved rather than the full caption rectangle.
+                direction=caption_directions.get(parent,doc['direction'])
                 placement={'type':'word','id':item['id'],'signs':item['signs'],
-                    'color':item.get('color','#192433'),'bold':item.get('bold',False),
-                    'quadrat':_quadrat_object_payload(item,quad)}
+                    'color':word_ink_color(item),'bold':item.get('bold',False),
+                    **({'heading':item['heading']} if 'heading' in item else {}),
+                    'direction':direction,'quadrat':_quadrat_object_payload(item,quad)}
                 for glyph in quad.signs:
-                    gx=iw-glyph.x-glyph.width if doc['direction']=='rtl' else glyph.x
+                    gx=iw-glyph.x-glyph.width if direction=='rtl' else glyph.x
                     ink.append({'x':x+gx,'y':y+glyph.y,'width':glyph.width,'height':glyph.height,
                                 'word_id':item['id']})
             else:
@@ -844,6 +874,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                     # Never reflect the anchor positions along with image pixels.
                     face=_physical_auto_flip(item,0,0,doc['direction'],True)
                     placement.update(artwork_id=item.get('artwork_id'),flip=item['flip'],resolved_flip=face)
+                    caption_directions[item['id']]=_linked_word_direction(item,face,doc['direction'])
                     part.update(artwork_id=item.get('artwork_id'),flip=face)
                 else:
                     placement[kind]=geometry
@@ -882,7 +913,15 @@ def _layout(doc: dict, glyph_metrics: dict | None,
         silhouette, never an enclosing group of reserved columns, restricts
         subsequent quadrat origins. Already placed glyphs constrain the anchor.
         """
-        nonlocal slot,lane_cursor,lane_start
+        nonlocal slot,lane_cursor,lane_start,needs_protected_reflow
+        if reserved_objects is not None:
+            # Reinsert the exact zero-span object seed at its logical stream
+            # event. Offset is relative to the *new* text cursor; its absolute
+            # reading-axis anchor remains the one chosen in the first pass.
+            for absolute,seed in reserved_objects['seeds'][item['id']]:
+                columns.append({**seed,'slot_offset':absolute-slot})
+                stats['computed_columns']+=1
+            return
         composite=item['id'] in children
         fragments=measure_composition(item) if composite else measure(item)
         art_id=None if composite else item.get('artwork_id')
@@ -952,7 +991,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                             slot_left=px,slot_right=px+pw,top=y,bottom=y+h,
                             clearance=clearance,flip=facing,image_top=wanted_y))
                         for px,y,pw,h in preceding if px<x+iw+clearance and px+pw>x-clearance)
-                    if clashes_word:continue
+                    if clashes_word and not priority:continue
                     if any(silhouettes_collide(
                             {'x':px,'y':py,'width':pw,'height':ph,'mask':mask,
                              'flip':flip,'artwork_id':aid},
@@ -962,7 +1001,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                             clearance)
                             for aid,mask,pw,ph,px,flip,py in obstacles):
                         continue
-                    return candidate,x,new
+                    return candidate,x,new,clashes_word
                 return None
 
             placement_plan=choose_anchor()
@@ -980,7 +1019,9 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                 placement_plan=choose_anchor()
             if placement_plan is None:
                 raise DocumentError('Object has no collision-free anchor')
-            anchor,x,new_obstacle=placement_plan
+            anchor,x,new_obstacle,clashes_word=placement_plan
+            if priority and clashes_word:
+                needs_protected_reflow=True
             if composite:
                 placement=None  # full member geometry is retained in this small linked column
             elif compact:
@@ -1013,6 +1054,8 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                 seed['table_fragment_index']=fragment_index
             elif item['type']=='table':seed['table_fragment_index']=0
             columns.append(seed)
+            if priority:
+                reserved.setdefault(item['id'],[]).append((anchor,seed))
             stats['computed_columns']+=1
             obstacles.append(new_obstacle)
             origin_cache.clear()
@@ -1027,12 +1070,24 @@ def _layout(doc: dict, glyph_metrics: dict | None,
         else:
             place_object(item)
     finish_lane()
+    if priority and needs_protected_reflow:
+        # Multi-fragment tables currently use page-continuation mechanics;
+        # do not freeze their overlapping local slot counters. Keep their
+        # established layout until continuation anchors are unified.
+        if any(len(seeds)>1 for seeds in reserved.values()):
+            return _layout(doc,metrics,None,compact,register_projection=register_projection,
+                           protect_objects=False)
+        result, final_stats = _layout(doc,metrics,None,compact,
+            register_projection=register_projection,protect_objects=False,
+            reserved_objects={'seeds':reserved,'masks':nested_masks,'obstacles':obstacles})
+        final_stats['mode']='protected_object_reflow'
+        return result, final_stats
     pages = _pack_pages(doc,columns,width,page_width,page_height,capacity,compact,nested_masks)
     result = {'document_id':doc['id'],'revision':doc['revision'],
               'font_size_pt':doc['font_size_pt'],'direction':doc['direction'],
               'column_width_mm':width,'surface':surface,
               'margins_mm':margins,'pages':pages,'warnings':warnings,
-              'relations':deepcopy(doc.get('relations') or [])}
+              'relations':deepcopy(relations)}
     return result,stats
 
 
@@ -1064,14 +1119,16 @@ def _register_geometry_cached(content,metrics):
 def _typeset_register(item: dict, glyph_metrics: dict | None = None) -> dict:
     """Reuse the sole compositor inside a local grid, not a second text engine.
 
-    A register has fixed local height and expandable width; a supplied width
-    is a minimum. Its children use local coordinates. Root text treats this
-    independent field as a protected rectangle.
+    A fixed-width register rejects a composition that exceeds its rectangle.
+    Older expandable fields retain their minimum-width semantics. Children
+    use local coordinates; root text treats the field as a protected rectangle.
     """
     child=register_document(item)
     layout,_=_layout(child,glyph_metrics,None,register_projection=True)
     page=layout['pages'][0]
-    requested=max(page['width'],item['width_mm'])
+    if item.get('fixed_width') and page['width'] > item['width_mm']+1e-7:
+        raise DocumentError('Register content exceeds its fixed width; resize the register or reduce its contents')
+    requested=item['width_mm'] if item.get('fixed_width') else max(page['width'],item['width_mm'])
     delta=requested-page['width'] if item['direction']=='rtl' else 0
     if delta:
         for column in page['columns']:
@@ -1096,7 +1153,7 @@ def validate_linked_geometry(before: dict | None, after: dict, *,
     An ordinary text edit outside the relationship graph does not recompose
     the linked groups here; unrelated text remains the layout worker's job.
     """
-    relations=after.get('relations') or []
+    relations=[r for r in after.get('relations') or [] if not r.get('pending')]
     prior=before or {}
     endpoints={r[k] for r in relations for k in ('source_id','target_id')}
     endpoints.update(obj['id'] for obj in after['items'] if stage_active(obj))
@@ -1116,6 +1173,10 @@ def validate_linked_geometry(before: dict | None, after: dict, *,
             continue
         old=previous_registers.get(obj['id'])
         if obj!=old:
+            # A bounded field must fit before the edit/history/import commits,
+            # including when a nested edit changes the extent of its parent.
+            if obj.get('fixed_width'):
+                typeset_register(obj)
             validate_linked_geometry(register_document(old) if old is not None else None,
                                      register_document(obj),register_projection=True)
 
@@ -1128,7 +1189,8 @@ def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: boo
     legal axis displacement. This bounded search is not a global optimizer.
     Failure is atomic; the caller commits only after canonical validation.
     """
-    relations=doc.get('relations') or []
+    all_relations=doc.get('relations') or []
+    relations=[r for r in all_relations if not r.get('pending')]
     parents={r['source_id']:r for r in relations}
     children={}
     for relation in relations:
@@ -1152,12 +1214,12 @@ def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: boo
     pos={p['id']:p for page in initial['pages'] for col in page['columns'] for p in col['placements']}
     width=initial['column_width_mm']
     gap=gap_for_column(width)
-    rtl=doc['direction']=='rtl'
     labels=[i for i in scoped['items'] if i['type']=='word']
     if len(labels)>64 or sum(len(i['signs']) for i in labels)>1024:
         raise DocumentError('Too much linked text for a single automatic adjustment')
     def rects(ident):
         p=pos[ident]
+        rtl=p.get('direction',doc['direction'])=='rtl'
         return [(p['x']+(p['width_mm']-g['x']-g['width'] if rtl else g['x']),
                  p['y']+g['y'],g['width'],g['height']) for g in p['quadrat']['signs']]
     def bounds(rectangles):
@@ -1213,12 +1275,82 @@ def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: boo
             raise DocumentError('No legal automatic linked-text adjustment; move or resize the composition manually')
     if not changed:
         raise DocumentError('No linked text overlaps in the selected composition')
-    revised=[{**r,'anchor':changed[r['source_id']]} if r['source_id'] in changed else r for r in relations]
-    repaired={**scoped,'relations':[r for r in revised if r['source_id'] in ids]}
+    revised=[{**r,'anchor':changed[r['source_id']]} if r['source_id'] in changed else r for r in all_relations]
+    repaired={**scoped,'relations':[r for r in revised if r['source_id'] in ids and not r.get('pending')]}
     verified=_layout(repaired,None,None,register_projection=register_projection)[0]
     if any(p.get('linked_text_conflict') for page in verified['pages'] for c in page['columns'] for p in c['placements']):
         raise DocumentError('Automatic adjustment did not resolve every linked-text overlap')
     return revised
+
+
+def adjust_pending_links(doc: dict, *, register_projection: bool = False) -> list:
+    """Activate deferred text links atomically, then resolve word overlaps.
+
+    This is the first constraint-solving step, not the final historical
+    composition solver. A neutral anchor is an initial placement candidate;
+    the existing bounded resolver handles overlaps. Never change object sizes.
+    """
+    relations=doc.get('relations') or []
+    pending=[r for r in relations if r.get('pending')]
+    if not pending:
+        raise DocumentError('No text links awaiting adjustment')
+    if len(pending)>64:
+        raise DocumentError('Adjust at most 64 newly linked words per scope')
+    revised=[{k:v for k,v in r.items() if k!='pending'} if r.get('pending') else deepcopy(r) for r in relations]
+    candidate={**doc,'relations':revised}
+    parents={r['source_id']:r['target_id'] for r in revised}
+    roots=set()
+    for r in pending:
+        root=r['target_id']
+        while root in parents:
+            root=parents[root]
+        roots.add(root)
+    for root in sorted(roots):
+        snapshot=_layout(candidate,None,None,register_projection=register_projection)[0]
+        if any(p['id']==root and p.get('linked_text_conflict')
+               for page in snapshot['pages'] for col in page['columns'] for p in col['placements']):
+            candidate['relations']=resolve_linked_text(candidate,root,register_projection=register_projection)
+    verified=_layout(candidate,None,None,register_projection=register_projection)[0]
+    if any(p['id'] in roots and p.get('linked_text_conflict')
+           for page in verified['pages'] for col in page['columns'] for p in col['placements']):
+        raise DocumentError('Linked text cannot be adjusted within the current constraints')
+    return candidate['relations']
+
+
+def adjust_document(doc: dict, *, register_projection: bool = False) -> dict:
+    """One bottom-up constraint pass; no mutation of the input document.
+
+    Each register owns its geometry and relation graph. Activate deferred
+    links, repair active text conflicts and validate each affected scope
+    using the same compositor. Unchanged objects retain their identity.
+    This does not perform stage calibration or alter author-defined sizes.
+    """
+    items=[]
+    for obj in doc['items']:
+        if obj['type']=='register':
+            child=adjust_document(register_document(obj),register_projection=True)
+            if child['items']!=obj['items'] or child['relations']!=obj['relations']:
+                obj={**obj,'items':child['items'],'relations':child['relations']}
+        items.append(obj)
+    candidate={**doc,'items':items}
+    relations=doc.get('relations') or []
+    if any(r.get('pending') for r in relations):
+        candidate['relations']=adjust_pending_links(candidate,register_projection=register_projection)
+    if candidate.get('relations'):
+        snapshot=_layout(candidate,None,None,register_projection=register_projection)[0]
+        roots=sorted({p['id'] for page in snapshot['pages'] for col in page['columns']
+                      for p in col['placements'] if p.get('linked_text_conflict')
+                      and p.get('composition_root_id')==p['id']})
+        for root in roots:
+            candidate['relations']=resolve_linked_text(candidate,root,register_projection=register_projection)
+    # Ordinary text-only scopes already have canonical layout. Do not create
+    # a revision, run aesthetic redesign or resize objects just to Adjust.
+    if candidate['items']!=doc['items'] or candidate.get('relations')!=doc.get('relations'):
+        verified=_layout(candidate,None,None,register_projection=register_projection)[0]
+        if any(p.get('linked_text_conflict') for page in verified['pages']
+               for col in page['columns'] for p in col['placements']):
+            raise DocumentError('Unresolved linked text constraint')
+    return candidate
 
 
 def layout_document(doc: dict, glyph_metrics: dict | None = None) -> dict:
@@ -1391,7 +1523,7 @@ def _reuse_style_only_layout(doc: dict, old_doc: dict, old_layout: dict,
                 or {k: v for k, v in now.items() if k != 'color'}
                    != {k: v for k, v in before.items() if k != 'color'}):
             return None
-        changed_colors[now['id']] = now.get('color', '#192433')
+        changed_colors[now['id']] = word_ink_color(now)
     if not changed_colors:
         return None
     # The unchanged document can still have acquired an invalid duplicated
@@ -1542,7 +1674,8 @@ def expand_compact_page(page: dict, document_by_id: dict[str, dict],
             quadrat=(expand_to_ink_bottom(source,extra) if last_ink
                      else expand_internal(source,extra))
             placements.append({'id': ident, 'type': 'word', 'signs': signs,
-                               'color': obj.get('color', '#192433'),
+                               'color': word_ink_color(obj),
+                               **({'heading':obj['heading']} if 'heading' in obj else {}),
                                'bold': obj.get('bold', False),
                                'y': y, 'height': height,
                                 'quadrat': _quadrat_object_payload(obj,quadrat),

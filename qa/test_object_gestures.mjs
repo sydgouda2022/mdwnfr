@@ -26,6 +26,10 @@ for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
    const insert=async(kind)=>{
     if(!await page.locator('#format-panel').isVisible())await page.locator('#format-toggle').click();
     await page.locator('#insert-'+kind).click();
+    if(kind==='register'){
+     await waitPersist(d=>d.items.some(o=>o.type===kind));
+     return;
+    }
     if(kind==='clipart'){
      await page.locator('#artwork-grid .artwork-choice').first().waitFor({state:'visible'});
      await page.locator('#artwork-grid .artwork-choice').first().click();
@@ -38,7 +42,7 @@ for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
     await page.locator('#insert-dialog-backdrop').waitFor({state:'hidden'});
     await waitPersist(d=>d.items.some(o=>o.type===kind));
    };
-   for(const kind of ['table','cartouche','clipart','image']){
+   for(const kind of ['table','cartouche','clipart','image','register']){
     await insert(kind);
     const doc=await saved(),obj=doc.items.find(o=>o.type===kind);
     assert.ok(obj,kind+' must persist');
@@ -96,6 +100,21 @@ for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
      return (kind==='cartouche'?(o?.enclosure_padding_mm||0):(o?.width_mm||0))>previous;
     });
     assert.ok(updated.items.find(o=>o.id===obj.id),'Object ID must be stable');
+    if(kind==='register'){
+     const resized=updated.items.find(o=>o.id===obj.id);
+     assert.equal(resized.height_mm,obj.height_mm,'Horizontal resize leaves register height unchanged');
+     assert.equal(resized.border,false);
+     assert.deepEqual(resized.items,obj.items);
+     const vertical=node.locator('.art-resize.bottom-right');
+     await vertical.hover({timeout:30000});
+     const v=await vertical.boundingBox();
+     await page.mouse.move(v.x+v.width/2,v.y+v.height/2);
+     await page.mouse.down();await page.mouse.move(v.x+v.width/2,v.y+v.height/2+24,{steps:6});await page.mouse.up();
+     const taller=await waitPersist(d=>d.items.find(o=>o.id===obj.id)?.height_mm>resized.height_mm);
+     assert.equal(taller.items.find(o=>o.id===obj.id).width_mm,resized.width_mm,'Vertical resize preserves width');
+     // The normal cancellation and move checks below use the latest snapshot.
+     updated.items=taller.items;updated.revision=taller.revision;
+    }
     assert.equal(await page.locator('.object-resize-ghost').count(),0);
     // A cancelled touch gesture must never become a committed edit, even if
     // its intermediate movement has started an asynchronous Python preview.

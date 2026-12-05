@@ -2,7 +2,12 @@
 import math
 import unittest
 
-from mdwnfr.document import new_document, word, clipart
+from copy import deepcopy
+from mdwnfr.api import handle
+from mdwnfr.document import new_document, word, clipart, register, transaction
+from mdwnfr.layout_sync import LayoutDocumentSession
+from mdwnfr.session import DocumentSession
+from mdwnfr.printing import print_plan
 from mdwnfr.layout import divider_ink_runs, layout_document, object_clearance_mm
 from mdwnfr.silhouette import free_sectors
 
@@ -93,6 +98,62 @@ class InkBoundedDividers(unittest.TestCase):
                                 'Divider extends outside actual text ink')
                         tested += 1
                 self.assertGreater(tested, 0)
+
+    def test_style_owns_automatic_dividers_without_moving_text(self):
+        doc=handle({"method":"new"})["document"]
+        doc["items"]=[word(["𓅓","𓏏"]) for _ in range(100)]
+        before=layout_document(doc)
+        self.assertTrue(before["pages"][0]["dividers"])
+        session=DocumentSession()
+        session.open(doc)
+        profile={**doc["style_profile"],"divider_policy":"none"}
+        session.edit({"op":"set_document","style_profile":profile})
+        changed=deepcopy(session.document)
+        after=layout_document(changed)
+        self.assertTrue(all(not p["dividers"] for p in after["pages"]))
+        self.assertEqual([p["columns"] for p in before["pages"]],
+                         [p["columns"] for p in after["pages"]])
+        self.assertEqual(after,LayoutDocumentSession().open(changed)["layout"])
+        self.assertTrue(all(not s["page"]["dividers"] for s in print_plan(after)["sheets"]))
+        session.history("undo")
+        self.assertEqual(layout_document(session.document)["pages"],before["pages"])
+        session.history("redo")
+        self.assertEqual(layout_document(session.document)["pages"],after["pages"])
+        with self.assertRaises(ValueError):
+            transaction(changed,{"op":"set_document","style_profile":{**profile,"divider_policy":"arbitrary"}})
+
+    def test_register_uses_local_rule_without_inventing_an_outline(self):
+        doc=handle({"method":"new"})["document"]
+        style={**doc["style_profile"],"divider_policy":"none"}
+        block=register(100,60,items=[word(["𓅓"]) for _ in range(90)],style_profile=style)
+        doc["items"]=[block]
+        layout=layout_document(doc)
+        child=next(p["register"] for c in layout["pages"][0]["columns"] for p in c["placements"] if p["id"]==block["id"])
+        self.assertFalse(child["border"])
+        self.assertEqual(child["dividers"],[])
+        self.assertEqual(layout["pages"][0]["dividers"],[])
+        updated=transaction(doc,{"op":"replace_register","id":block["id"],
+                                 "object":{**block,"style_profile":doc["style_profile"]}})
+        child2=next(p["register"] for c in layout_document(updated)["pages"][0]["columns"] for p in c["placements"] if p["id"]==block["id"])
+        self.assertTrue(child2["dividers"])
+        self.assertEqual(child2["columns"],child["columns"])
+        self.assertFalse(child2["border"])
+
+    def test_old_style_snapshot_retains_automatic_rules(self):
+        doc=handle({"method":"new"})["document"]
+        doc["items"]=[word(["𓅓"]) for _ in range(80)]
+        original=layout_document(doc)
+        old=deepcopy(doc)
+        del old["style_profile"]["divider_policy"]
+        self.assertEqual(layout_document(old),original)
+
+    def test_rubric_does_not_create_an_independent_divider(self):
+        doc=handle({"method":"new"})["document"]
+        doc["items"]=[word(["𓅓"]),word(["𓏏"]),word(["𓈖"])]
+        styled=transaction(doc,{"op":"set_styles","styles":[{"id":doc["items"][1]["id"],"heading":"rubric"}]})
+        page=layout_document(styled)["pages"][0]
+        self.assertEqual(len(page["columns"]),1)
+        self.assertEqual(page["dividers"],[])
 
 
 if __name__ == '__main__':

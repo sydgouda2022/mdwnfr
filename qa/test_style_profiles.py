@@ -66,3 +66,49 @@ class StyleProfileTests(unittest.TestCase):
         baseline = layout_document(doc)["column_width_mm"]
         resized = transaction(doc, {"op":"set_document","papyrus_height_mm":240})
         self.assertEqual(layout_document(resized)["column_width_mm"], baseline)
+
+    def test_automatic_papyrus_margins_are_reversible(self):
+        doc = self.document()
+        session = DocumentSession()
+        session.open(doc)
+        result = session.edit({"op": "set_document", "papyrus_height_mm": 240})
+        expected = {key: 14.4 for key in ("top", "bottom", "left", "right")}
+        self.assertEqual(result["change"]["properties"]["margins_mm"], expected)
+        self.assertEqual(session.document["margins_mm"], expected)
+        self.assertEqual(session.document["items"], doc["items"])
+        session.history("undo")
+        self.assertEqual(session.document["margins_mm"], doc["margins_mm"])
+        session.history("redo")
+        self.assertEqual(session.document["margins_mm"], expected)
+
+
+    def test_rubric_is_semantic_reversible_and_keeps_normal_scale(self):
+        doc = self.document()
+        doc["items"] = [word(["𓅓"]),word(["𓏏"]),word(["𓈖"])]
+        session = DocumentSession()
+        session.open(doc)
+        ids = [w["id"] for w in doc["items"][:2]]
+        session.edit({"op":"set_styles","styles":[{"id":i,"heading":"rubric"} for i in ids]})
+        changed = deepcopy(session.document)
+        self.assertEqual([w.get("heading") for w in changed["items"]],["rubric","rubric",None])
+        self.assertEqual([w["color"] for w in changed["items"]],[w["color"] for w in doc["items"]])
+        full = layout_document(changed)
+        self.assertEqual(full,LayoutDocumentSession().open(changed)["layout"])
+        self.assertEqual(full["column_width_mm"],layout_document(doc)["column_width_mm"])
+        pos={p["id"]:p for page in full["pages"] for c in page["columns"] for p in c["placements"]}
+        self.assertEqual([pos[w["id"]]["color"] for w in doc["items"]],["#ac2533","#ac2533","#192433"])
+        self.assertEqual([pos[w["id"]].get("heading") for w in doc["items"]],["rubric","rubric",None])
+        self.assertIn(ids[-1],full["pages"][0]["columns"][0]["sector_terminal_ids"])
+        session.history("undo")
+        self.assertEqual(session.document["items"],doc["items"])
+        session.history("redo")
+        self.assertEqual(session.document["items"],changed["items"])
+        session.edit({"op":"set_styles","styles":[{"id":i,"heading":None} for i in ids]})
+        self.assertEqual(session.document["items"],doc["items"])
+
+    def test_unsupported_heading_role_is_atomic(self):
+        doc=self.document()
+        for role in ("h1","h2","title"):
+            with self.assertRaises(ValueError):
+                transaction(doc,{"op":"set_styles","styles":[{"id":doc["items"][0]["id"],"heading":role}]})
+        self.assertNotIn("heading",doc["items"][0])

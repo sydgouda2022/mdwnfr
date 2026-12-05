@@ -79,7 +79,7 @@ for(const [label,engine,width,height] of [
    const r=node.getBoundingClientRect();
    return {width:r.width,height:r.height,label:node.getAttribute('aria-label')};
   }));
-  assert.ok(hitTargets.length>=6);
+  assert.ok(hitTargets.length>=5);
   assert.ok(hitTargets.every(t=>t.width>=43.9&&t.height>=43.9),
    'Contextual actions must remain finger-sized at every zoom');
   const rect=await bar.boundingBox();
@@ -87,9 +87,7 @@ for(const [label,engine,width,height] of [
    rect.x+rect.width<=width&&rect.y+rect.height<=height,
    'Quick actions may not overflow the screen');
 
-  await page.locator('#word-action-bold').click();
-  await page.waitForFunction(()=>document.getElementById('word-action-bold')?.getAttribute('aria-pressed')==='true',
-   null,{timeout:90000});
+  assert.equal(await page.locator('#word-action-bold').count(),0,'Bold is not an authoring command');
   await page.locator('#word-action-red').click();
   await page.waitForFunction(()=>document.querySelector('.word .glyph-ink-svg text')?.getAttribute('fill')==='#ac2533',
    null,{timeout:90000});
