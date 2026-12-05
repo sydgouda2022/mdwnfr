@@ -49,8 +49,9 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await page.locator('#register-edit-content').click();
   await page.locator('#local-register-editor').waitFor({state:'visible'});
   await page.locator('#local-object').selectOption(ids[0]);
-  await page.locator('#local-ink').fill('#ac2533');
-  await page.locator('#local-save-word').click();
+  assert.equal(await page.locator('#local-ink,#local-save-word,#local-art-flip,#local-save-art').count(),0);
+  assert.equal(await page.locator('#register-height,#register-width,#register-update').count(),0);
+  await page.locator('#color-red').click();
   const child=page.locator('.register-word[data-child-id="'+ids[0]+'"]');
   await child.locator('svg text[fill="#ac2533"]').first().waitFor({state:'attached',timeout:90000});
   await openFormat();
@@ -105,6 +106,43 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   assert.equal(await page.locator('#stage-role').count(),0);
   assert.equal(await page.locator('.register-object').count(),1);
   assert.equal(await page.locator('.register-word').count(),2);
+  // Select two contiguous local words visually (Shift-click) and create
+  // deferred links together through the ordinary context menu.
+  await openGeometry();
+  await page.locator('#local-object').selectOption(ids[0]);
+  await page.locator('#wordcount').click();
+  const second=page.locator('.register-word[data-child-id="'+ids[1]+'"]');
+  await second.scrollIntoViewIfNeeded();
+  const sb=await second.boundingBox();
+  await page.keyboard.down('Shift');
+  await page.mouse.click(sb.x+sb.width/2,sb.y+sb.height/2);
+  await page.keyboard.up('Shift');
+  await page.waitForFunction(()=>document.querySelectorAll('.register-word.local-selected').length===2);
+  await page.mouse.click(sb.x+sb.width/2,sb.y+sb.height/2,{button:'right'});
+  await page.locator('#link-selection').click();
+  await image.scrollIntoViewIfNeeded();
+  const rangeTarget=await image.boundingBox();
+  await page.touchscreen.tap(rangeTarget.x+rangeTarget.width/2,rangeTarget.y+rangeTarget.height/2);
+  await openGeometry();
+  await page.waitForFunction(()=>!document.querySelector('#local-link-remove').disabled);
+  assert.equal(await page.locator('.register-word.local-selected').count(),2);
+  await page.locator('#local-link-remove').click();
+  await page.waitForFunction(()=>document.querySelector('#local-link-remove').disabled);
+  // Local clipboard replacement uses the same scoped transaction and
+  // must not modify the outer register or reuse copied identities.
+  await page.locator('#local-object').selectOption('');
+  await page.locator('#wordcount').click();
+  await page.evaluate(()=>{
+   const data=new DataTransfer();data.setData('text/plain','𓅓 𓈖');
+   document.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+  });
+  await page.waitForFunction(()=>document.querySelectorAll('.register-word').length===4,null,{timeout:90000});
+  const pastedIds=await page.locator('.register-word').evaluateAll(nodes=>nodes.map(n=>n.dataset.childId));
+  assert.equal(new Set(pastedIds).size,4);
+  await openFormat();
+  await page.locator('#undo').click();
+  await page.waitForFunction(()=>document.querySelectorAll('.register-word').length===2,null,{timeout:90000});
+  assert.equal(await page.locator('.register-object').count(),1);
   // Link an existing local word to the embedded image, then move it using
   // the same on-canvas grip without switching to root document geometry.
   await openGeometry();
@@ -187,7 +225,8 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
    await page.locator('#register-edit-content').click();
   }
   assert.equal(await page.locator('#local-new-height').count(),0);
-  await page.locator('#local-create-register').click();
+  assert.equal(await page.locator('#local-create-register').count(),0);
+  await page.locator('#insert-register').click();
   const nested=page.locator('.register-object[data-child-id]');
   await nested.waitFor({state:'visible',timeout:90000});
   const nestedId=await nested.getAttribute('data-child-id');
@@ -229,7 +268,48 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await page.locator('#redo').click();
   await page.waitForFunction(({nestedId,positionAfter})=>Math.abs(parseFloat(document.querySelector('[data-child-id="'+nestedId+'"]')?.style.top)-positionAfter)<.01,{nestedId,positionAfter},{timeout:90000});
   assert.deepEqual(errors,[]);
-  console.log('PASS '+name+' register wrap, local artwork, nested register resize and move, undo/redo and direct writing');
+  // Insert local structures through the existing Format Insert actions.
+  await openFormat();
+  await page.locator('#insert-table').click();
+  const table=page.locator('.register-content .table-object[data-child-id]');
+  await table.waitFor({state:'visible',timeout:90000});
+  const tableId=await table.getAttribute('data-child-id');
+  const cell=table.locator('.table-cell-view[data-row="0"][data-column="0"]');
+  await cell.scrollIntoViewIfNeeded();
+  const cb=await cell.boundingBox();
+  await page.touchscreen.tap(cb.x+cb.width/2,cb.y+cb.height/2);
+  await page.locator('#keyboard-panel').waitFor({state:'visible'});
+  await key.click();
+  await page.locator('#suggestions button').first().click();
+  await cell.locator('.table-cell-word').waitFor({state:'visible',timeout:90000});
+  await openFormat();
+  await page.locator('#insert-cartouche').click();
+  const cart=page.locator('.register-content .cartouche-object[data-child-id]');
+  await cart.waitFor({state:'visible',timeout:90000});
+  await cart.scrollIntoViewIfNeeded();
+  const ct=await cart.boundingBox();
+  await page.touchscreen.tap(ct.x+ct.width/2,ct.y+ct.height/2);
+  await page.locator('#keyboard-panel').waitFor({state:'visible'});
+  await key.click();
+  await page.locator('#suggestions button').first().click();
+  await cart.locator('.cartouche-word').waitFor({state:'visible',timeout:90000});
+  assert.equal(await table.getAttribute('data-child-id'),tableId);
+  await openGeometry();
+  const cartId=await cart.getAttribute('data-child-id');
+  await page.locator('#local-object').selectOption(cartId);
+  await page.locator('#local-cartouche-orientation').selectOption('horizontal');
+  await page.waitForFunction(id=>{const n=document.querySelector('[data-child-id="'+id+'"]');return n&&parseFloat(n.style.width)>parseFloat(n.style.height);},cartId,{timeout:90000});
+  await page.locator('#local-object').selectOption(tableId);
+  await page.locator('#local-table-rows').fill('3');
+  await page.locator('#local-table-border').selectOption('dashed');
+  await page.locator('#local-table-save').click();
+  await table.locator('.table-cell-view[data-row="2"][data-column="0"]').waitFor({state:'visible',timeout:90000});
+  assert.equal(await cell.locator('.table-cell-word').count(),1);
+  await page.locator('#wordcount').click();
+  await page.locator('#linked-move-handle').waitFor({state:'visible',timeout:90000});
+  await page.locator('#linked-resize-handle').waitFor({state:'visible',timeout:90000});
+  assert.deepEqual(errors,[]);
+  console.log('PASS '+name+' register wrap, local artwork, nested registers, tables, cartouches and direct writing');
   await context.close();
  }finally{await browser.close();}
 }

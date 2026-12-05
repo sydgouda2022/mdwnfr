@@ -864,6 +864,8 @@ def _layout(doc: dict, glyph_metrics: dict | None,
             try:
                 geo = typeset_table(item,width,iw,None,metrics,doc['direction'])
                 fragments = paginate_table(geo,usable_height)
+                if register_projection and len(fragments)>1:
+                    raise TableError('Table cannot split across a local register; enlarge the register or reduce the table')
             except TableError as error:
                 raise DocumentError(str(error)) from error
             return [(frag['width_mm'],frag['height'],
@@ -1244,7 +1246,7 @@ def validate_linked_geometry(before: dict | None, after: dict, *,
         if obj!=old:
             # A bounded field must fit before the edit/history/import commits,
             # including when a nested edit changes the extent of its parent.
-            if obj.get('fixed_width'):
+            if obj.get('fixed_width') or any(child['type'] in ('table','cartouche') for child in obj['items']):
                 typeset_register(obj)
             validate_linked_geometry(register_document(old) if old is not None else None,
                                      register_document(obj),register_projection=True)
@@ -1268,7 +1270,8 @@ def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: boo
     Remaining words use stream order, preferring a downward exit from another
     word of the same caption when activating new links. Existing conflict
     repair otherwise keeps the earlier-word priority and nearest-axis search.
-    This bounded search is not a global optimizer.
+    The bounded search backtracks within a tree, preserving shared-anchor
+    caption order. It is not a global optimizer.
     Failure is atomic; the caller commits only after canonical validation.
     """
     activation=preserve_ids is not None
@@ -1321,25 +1324,25 @@ def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: boo
     changed={}
     limit=_register_width_limit(doc,register_projection)
     trials=0
+    attempts=0
     graph_bounds=[(p['x'],p['y'],p['x']+p['width_mm'],p['y']+p['height'])
                   for p in pos.values() if p['type']!='word']
     label_ids={label['id'] for label in labels}
+    margins=validated_margins(doc)
+    height=doc['papyrus_height_mm'] if doc['surface']=='papyrus' else SURFACES[doc['surface']][1]
+    usable_height=height-margins['top']-margins['bottom']
+    usable_width=None if limit is None else limit-margins['left']-margins['right']
 
-    def fits_trial(ident, anchor):
-        """Project the current partial solution with the real compositor.
-
-        Unprocessed words in this tree are omitted; they have no dependents.
-        All other scope items/edges remain. The last candidate therefore
-        verifies the entire scope, not merely the group's bounding box.
-        """
+    def fits_trial(ident=None, anchor=None):
+        """Validate a partial or complete solution using the canonical compositor."""
         nonlocal trials
-        if limit is None:
+        if limit is None and ident is not None:
             return True
         if trials>=256:
             raise DocumentError('Register adjustment reached its bounded search limit')
         trials+=1
-        omit=label_ids-set(accepted_ids)-{ident}
-        anchors={**changed,ident:anchor}
+        omit=label_ids-set(accepted_ids)-({ident} if ident else set())
+        anchors={**changed,**({ident:anchor} if ident else {})}
         trial={**doc,'items':[i for i in doc['items'] if i['id'] not in omit],
                'relations':[{**r,'anchor':anchors[r['source_id']]} if r['source_id'] in anchors else r
                             for r in all_relations if r['source_id'] not in omit and r['target_id'] not in omit]}
@@ -1347,83 +1350,141 @@ def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: boo
             projection=_layout(trial,None,None,register_projection=register_projection)[0]
         except DocumentError:
             return False
-        return _fits_register_width(projection,limit)
+        if not _fits_register_width(projection,limit):
+            return False
+        return ident is not None or not any(
+            p['id']==root and p.get('linked_text_conflict')
+            for page in projection['pages'] for col in page['columns'] for p in col['placements'])
 
-    for label in labels:
-        ident=label['id']
+    def full_rect(ident,dx=0.,dy=0.):
+        p=pos[ident]
+        return (p['x']+dx,p['y']+dy,p['x']+dx+p['width_mm'],p['y']+dy+p['height'])
+
+    def range_key(ident):
+        r=parents[ident]
+        return (r['target_id'],r['anchor']['x'],r['anchor']['y'])
+
+    def previous_in_range(ident):
+        if not activation or ident in preserve_ids:
+            return None
+        return next((entry[2] for other,entry in reversed(list(zip(accepted_ids,accepted)))
+                     if other not in preserve_ids and range_key(other)==range_key(ident)),None)
+
+    def ordered(box,previous,rtl):
+        if previous is None:
+            return True
+        left,top,right,bottom=box
+        pl,pt,pr,pb=previous
+        # Right-aligned RTL columns and left-aligned LTR columns. The next
+        # column may start at the top, but cannot move against reading order.
+        same=abs((right-pr) if rtl else (left-pl))<=1e-4
+        forward=right<=pl+1e-4 if rtl else left>=pr-1e-4
+        return (same and top>=pb-1e-4) or forward
+
+    def search(index):
+        nonlocal attempts
+        if index==len(labels):
+            return fits_trial()
+        ident=labels[index]['id']
         ink=rects(ident)
         envelope=bounds(ink)
         relation=parents[ident]
         owner=pos[relation['target_id']]
         anchor=relation['anchor']
-        overlap=any(intersects(envelope,box) and collides(ink,other) for other,box in accepted)
-        if not overlap and fits_trial(ident,anchor):
-            accepted.append((ink,envelope))
-            accepted_ids.append(ident)
-            continue
-        if ident in preserve_ids:
-            if overlap:
-                raise DocumentError('Existing linked captions conflict; resolve their overlap before activating new links')
-            raise DocumentError('Existing linked caption cannot fit the fixed register without changing its anchor')
-        # Candidate exits from all previously placed word envelopes, ranked
-        # by physical movement. Prefer the existing axis on equal distance.
-        candidates=set()
-        for _,box in accepted:
-            candidates.update(((box[0]-envelope[2]-gap,0.),
-                               (box[2]-envelope[0]+gap,0.),
-                               (0.,box[1]-envelope[3]-gap),
-                               (0.,box[3]-envelope[1]+gap)))
-        if limit is not None:
-            # A caption may be collision-free yet extend outside the fixed
-            # width. Try aligning its full rectangle with already accepted
-            # composition geometry, optionally combined with vertical exits.
-            p=pos[ident]
-            placed=graph_bounds+[(pos[other]['x']+(changed[other]['x']-parents[other]['anchor']['x'])*pos[parents[other]['target_id']]['width_mm'] if other in changed else pos[other]['x'],
-                                  b[1],pos[other]['x']+(changed[other]['x']-parents[other]['anchor']['x'])*pos[parents[other]['target_id']]['width_mm']+pos[other]['width_mm'] if other in changed else pos[other]['x']+pos[other]['width_mm'],b[3])
-                                 for other,(_,b) in zip(accepted_ids,accepted)]
+        p=pos[ident]
+        rtl=p.get('direction',doc['direction'])=='rtl'
+        previous=previous_in_range(ident)
+        overlap=any(intersects(envelope,b) and collides(ink,other) for other,b,_ in accepted)
+        if ident in preserve_ids and overlap:
+            raise DocumentError('Existing linked captions conflict; resolve their overlap before activating new links')
+
+        candidates={(0.,0.)}
+        if ident not in preserve_ids:
+            for _,b,_ in accepted:
+                candidates.update(((b[0]-envelope[2]-gap,0.),
+                                   (b[2]-envelope[0]+gap,0.),
+                                   (0.,b[1]-envelope[3]-gap),
+                                   (0.,b[3]-envelope[1]+gap)))
+            placed=graph_bounds+[r for _,_,r in accepted]
             left=min(b[0] for b in placed)
             right=max(b[2] for b in placed)
-            margins=validated_margins(doc)
-            usable=limit-margins['left']-margins['right']
-            xs={left-p['x'],right-p['width_mm']-p['x'],
-                right-usable-p['x'],left+usable-p['width_mm']-p['x']}
-            ys={0.,*(dy for dx,dy in candidates if dx==0.)}
-            candidates.update((dx,dy) for dx in xs for dy in ys)
-            candidates.discard((0.,0.))
+            upper=min(b[1] for b in placed)
+            lower=max(b[3] for b in placed)
+            if usable_width is not None:
+                xs={left-p['x'],right-p['width_mm']-p['x'],
+                    right-usable_width-p['x'],left+usable_width-p['width_mm']-p['x']}
+                ys={0.,*(dy for dx,dy in candidates if dx==0.)}
+                candidates.update((dx,dy) for dx in xs for dy in ys)
+            # Height exits also work when the initial position has no ink
+            # collision; consider the full word rectangle, not just its ink.
+            candidates.update(((0.,upper-p['y']),
+                               (0.,lower-p['height']-p['y']),
+                               (0.,upper+usable_height-p['height']-p['y']),
+                               (0.,lower-usable_height-p['y'])))
+            if previous is not None:
+                pl,pt,pr,pb=previous
+                align=(pr-p['width_mm'] if rtl else pl)-p['x']
+                advance=(pl-p['width_mm']-gap if rtl else pr+gap)-p['x']
+                start=min(p['y'],pt,*(r[1] for other,(_,_,r) in zip(accepted_ids,accepted)
+                                        if range_key(other)==range_key(ident) and other not in preserve_ids))
+                candidates.update(((align,pb+gap-p['y']),
+                                   (advance,start-p['y']),(advance,0.)))
         same_owner=any(parents[other]['target_id']==relation['target_id'] for other in accepted_ids)
-        def candidate_priority(d):
-            # Vertical columns read top to bottom in either facing direction.
-            # Apply this preference only when activating links, not when
-            # repairing a composition with explicitly authored anchors.
-            downward=bool(activation and same_owner and d[0]==0 and d[1]>0)
-            return (not downward,abs(d[0])+abs(d[1]),bool(d[0]),d[0],d[1])
-        for dx,dy in sorted(candidates,key=candidate_priority):
+
+        def priority(d):
+            dx,dy=d
+            if abs(dx)+abs(dy)<1e-10:
+                return (0,0.,False,0.,0.)
+            rect=full_rect(ident,dx,dy)
+            aligned=previous is not None and abs(
+                (rect[2]-previous[2]) if rtl else (rect[0]-previous[0]))<=1e-4
+            downward=activation and (aligned or (same_owner and dx==0 and dy>0))
+            return (1 if downward else 2,abs(dx)+abs(dy),bool(dx),dx,dy)
+
+        seen=set()
+        for dx,dy in sorted(candidates,key=priority):
+            attempts+=1
+            if attempts>4096:
+                raise DocumentError('Linked-text adjustment reached its bounded search limit')
             ax=round(anchor['x']+dx/owner['width_mm'],8)
             ay=round(anchor['y']+dy/owner['height'],8)
-            if not -2<=ax<=3 or not -2<=ay<=3:
+            if (ax,ay) in seen or not -2<=ax<=3 or not -2<=ay<=3:
                 continue
-            dx=(ax-anchor['x'])*owner['width_mm']
-            dy=(ay-anchor['y'])*owner['height']
+            seen.add((ax,ay))
+            # Do not round a previously authored anchor when leaving it alone.
+            proposed=anchor if dx==0. and dy==0. else {'x':ax,'y':ay}
+            dx=(proposed['x']-anchor['x'])*owner['width_mm']
+            dy=(proposed['y']-anchor['y'])*owner['height']
             shifted=[(x+dx,y+dy,w,h) for x,y,w,h in ink]
             box=bounds(shifted)
-            if any(intersects(box,prior_box) and collides(shifted,other) for other,prior_box in accepted):
+            rect=full_rect(ident,dx,dy)
+            if not ordered(rect,previous,rtl):
                 continue
-            # The group must still fit its writing height, including art.
-            top=min([p['y'] for p in pos.values() if p['type']!='word']+[box[1]]+[b[1] for _,b in accepted])
-            bottom=max([p['y']+p['height'] for p in pos.values() if p['type']!='word']+[box[3]]+[b[3] for _,b in accepted])
-            margins=validated_margins(doc)
-            height=doc['papyrus_height_mm'] if doc['surface']=='papyrus' else SURFACES[doc['surface']][1]
-            if bottom-top>height-margins['top']-margins['bottom']:
+            if any(intersects(box,b) and collides(shifted,other) for other,b,_ in accepted):
                 continue
-            proposed={'x':ax,'y':ay}
+            combined=graph_bounds+[r for _,_,r in accepted]+[rect]
+            if max(b[3] for b in combined)-min(b[1] for b in combined)>usable_height+1e-7:
+                continue
+            if usable_width is not None and max(b[2] for b in combined)-min(b[0] for b in combined)>usable_width+1e-7:
+                continue
             if not fits_trial(ident,proposed):
                 continue
-            changed[ident]=proposed
-            accepted.append((shifted,box))
+            if proposed!=anchor:
+                changed[ident]=proposed
+            accepted.append((shifted,box,rect))
             accepted_ids.append(ident)
-            break
-        else:
-            raise DocumentError('No legal automatic linked-text adjustment; move or resize the composition manually')
+            if search(index+1):
+                return True
+            # Roll back the tentative word and try another legal candidate.
+            accepted.pop()
+            accepted_ids.pop()
+            changed.pop(ident,None)
+        if ident in preserve_ids:
+            raise DocumentError('Existing linked caption cannot fit the fixed register without changing its anchor')
+        return False
+
+    if not search(0):
+        raise DocumentError('No legal automatic linked-text adjustment; move or resize the composition manually')
     if not changed:
         if limit is not None and activation:
             return all_relations
