@@ -755,13 +755,14 @@ def _layout(doc: dict, glyph_metrics: dict | None,
             return [(iw,ih,{'mask':mask},geometry)]
         if kind=='table':
             ncols = len(item['rows'][0])
-            # A table must occupy a usable portion of the writing frame,
-            # not a miniature block of 1.6 glyph widths per cell. Preserve
-            # Explicit user widths are retained; only automatic sizing changes.
+            # A table must occupy a usable portion of the writing frame.
+            # Continuous papyrus has no fixed horizontal capacity, but its
+            # default table must still provide the established ten-lane
+            # readable minimum. Explicit user widths remain unchanged.
             if item.get('width_mm') is None:
                 minimum = ncols * max(width*3.5, 14.0)
                 target = (min(capacity*width*.40, 14*width)
-                          if capacity is not None else minimum)
+                          if capacity is not None else 10*width)
                 desired = max(minimum, target)
             else:
                 desired = item['width_mm']
