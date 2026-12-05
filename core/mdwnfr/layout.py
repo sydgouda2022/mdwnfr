@@ -16,7 +16,7 @@ from .silhouette import free_sectors, free_word_starts, solid_object_mask, carto
 from .tables import typeset_table, paginate_table, TableError
 from .cartouches import typeset_cartouche, CartoucheError
 from .typography import divider_stroke_mm
-from .geometry import writing_scale, document_grid
+from .geometry import writing_scale, document_grid, word_ink_color
 from .stage import stage_active, aligned_top
 
 MARGIN_MM = 18.0
@@ -535,8 +535,8 @@ def _layout(doc: dict, glyph_metrics: dict | None,
         # Tiny (five-decimal) serialization differences do not create sectors.
         sectors = []
         for entry in pending:
-            if not sectors or entry[2] > (
-                    sectors[-1][-1][2] + sectors[-1][-1][1].height + .001):
+            if (not sectors or entry[0].get('heading') != sectors[-1][-1][0].get('heading')
+                    or entry[2] > sectors[-1][-1][2] + sectors[-1][-1][1].height + .001):
                 sectors.append([entry])
             else:
                 sectors[-1].append(entry)
@@ -625,7 +625,8 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                                    round(shape.height, 5), round(correction, 10)))
             else:
                 placements.append({'id': item['id'], 'type': 'word',
-                    'signs': item['signs'], 'color': item.get('color', '#192433'),
+                    'signs': item['signs'], 'color': word_ink_color(item),
+                    **({'heading':item['heading']} if 'heading' in item else {}),
                     'bold': item.get('bold', False), 'y': round(origin, 5),
                     'height': round(shape.height, 5),
                     'quadrat': _quadrat_object_payload(item, shape)})
@@ -845,7 +846,8 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                 # glyphs are reserved rather than the full caption rectangle.
                 direction=caption_directions.get(parent,doc['direction'])
                 placement={'type':'word','id':item['id'],'signs':item['signs'],
-                    'color':item.get('color','#192433'),'bold':item.get('bold',False),
+                    'color':word_ink_color(item),'bold':item.get('bold',False),
+                    **({'heading':item['heading']} if 'heading' in item else {}),
                     'direction':direction,'quadrat':_quadrat_object_payload(item,quad)}
                 for glyph in quad.signs:
                     gx=iw-glyph.x-glyph.width if direction=='rtl' else glyph.x
@@ -1446,7 +1448,7 @@ def _reuse_style_only_layout(doc: dict, old_doc: dict, old_layout: dict,
                 or {k: v for k, v in now.items() if k != 'color'}
                    != {k: v for k, v in before.items() if k != 'color'}):
             return None
-        changed_colors[now['id']] = now.get('color', '#192433')
+        changed_colors[now['id']] = word_ink_color(now)
     if not changed_colors:
         return None
     # The unchanged document can still have acquired an invalid duplicated
@@ -1597,7 +1599,8 @@ def expand_compact_page(page: dict, document_by_id: dict[str, dict],
             quadrat=(expand_to_ink_bottom(source,extra) if last_ink
                      else expand_internal(source,extra))
             placements.append({'id': ident, 'type': 'word', 'signs': signs,
-                               'color': obj.get('color', '#192433'),
+                               'color': word_ink_color(obj),
+                               **({'heading':obj['heading']} if 'heading' in obj else {}),
                                'bold': obj.get('bold', False),
                                'y': y, 'height': height,
                                 'quadrat': _quadrat_object_payload(obj,quadrat),

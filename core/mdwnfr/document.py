@@ -13,7 +13,7 @@ from pathlib import Path
 import json, math, re, base64, hashlib
 from .tables import table, validate_table, cell_at, cell, MAX_ROWS, MAX_COLS, TableError
 from .cartouches import validate_cartouche, MAX_CARTOUCHE_WORDS
-from .geometry import DEFAULT_PAPYRUS_HEIGHT_MM, default_style_profile, validate_style_profile
+from .geometry import DEFAULT_PAPYRUS_HEIGHT_MM, default_style_profile, validate_style_profile, heading_types
 from .stage import default_stage, validate_stage, adjust_items
 
 SURFACES = {"A4": (297.0, 210.0), "A3": (420.0, 297.0), "A2": (594.0, 420.0)}
@@ -362,6 +362,8 @@ def validate_word_record(obj: dict) -> None:
         raise DocumentError('Invalid word color')
     if type(obj.get('bold')) is not bool:
         raise DocumentError('Word bold must be a boolean')
+    if 'heading' in obj and obj['heading'] != 'rubric':
+        raise DocumentError('Invalid historical heading role')
     ref=obj.get('lexicon_ref')
     if ref is not None and (not isinstance(ref,str) or len(ref)>512):
         raise DocumentError('Invalid word reference')
@@ -712,6 +714,14 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
                 updated["color"] = value
             if "bold" in change:
                 updated["bold"] = bool(change["bold"])
+            if "heading" in change:
+                role = change["heading"]
+                if role is None:
+                    updated.pop("heading", None)
+                elif role in heading_types(document.get("style_profile")):
+                    updated["heading"] = role
+                else:
+                    raise DocumentError("Heading is not supported by this document style")
             items[idx] = updated
     elif op == "insert_existing":
         index = action.get("index", len(items))

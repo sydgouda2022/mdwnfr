@@ -54,9 +54,11 @@ def recorded_transaction(document: dict, action: dict) -> dict:
         original = {item['id']:item for item in before if item['id'] in ids}
         final = {item['id']:item for item in after if item['id'] in ids}
         undo = {'op':'set_styles','styles':[{'id':ident,'color':original[ident]['color'],
-                                          'bold':original[ident]['bold']} for ident in sorted(ids)]}
+                                          'bold':original[ident]['bold'],
+                                          **({'heading':original[ident].get('heading')} if any(c['id']==ident and 'heading' in c for c in action['styles']) else {})} for ident in sorted(ids)]}
         redo = {'op':'set_styles','styles':[{'id':ident,'color':final[ident]['color'],
-                                          'bold':final[ident]['bold']} for ident in sorted(ids)]}
+                                          'bold':final[ident]['bold'],
+                                          **({'heading':final[ident].get('heading')} if any(c['id']==ident and 'heading' in c for c in action['styles']) else {})} for ident in sorted(ids)]}
     elif op in ('insert_word', 'insert_existing', 'insert_clipart', 'insert_image','insert_table','insert_cartouche','insert_register'):
         index = action.get('index', len(before))
         obj = deepcopy(after[index])

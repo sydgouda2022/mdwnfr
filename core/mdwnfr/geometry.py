@@ -101,3 +101,13 @@ def writing_scale(document: dict) -> float:
     if document.get("surface") != "papyrus" or profile is None:
         return 1.0
     return document_grid(document).unit_mm / profile["reference_unit_mm"]
+
+
+# Historically attested rubrication is distinct from the provisional grid.
+# This first profile policy is intentionally small; no H1/H2 hierarchy.
+def heading_types(profile: dict | None) -> tuple[str, ...]:
+    return ("rubric",) if profile and profile.get("period") == "middle-kingdom" else ()
+
+
+def word_ink_color(item: dict) -> str:
+    return "#ac2533" if item.get("heading") == "rubric" else item.get("color", "#192433")
