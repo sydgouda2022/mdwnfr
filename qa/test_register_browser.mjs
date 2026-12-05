@@ -186,7 +186,26 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await page.locator('#redo').click();
   await page.waitForFunction(({nestedId,heightAfter})=>Math.abs(parseFloat(document.querySelector('[data-child-id="'+nestedId+'"]')?.style.height)-heightAfter)<.01,{nestedId,heightAfter},{timeout:90000});
   assert.deepEqual(errors,[]);
-  console.log('PASS '+name+' register wrap, local artwork, nested register independent resize, undo/redo and direct writing');
+  // Move the independent nested register down, preserving size and x.
+  await page.locator('#local-object').selectOption(nestedId);
+  await page.locator('#wordcount').click();
+  const nm=page.locator('#linked-move-handle');
+  await nm.waitFor({state:'visible',timeout:90000});
+  const positionBefore=await nested.evaluate(n=>({x:parseFloat(n.style.left),y:parseFloat(n.style.top),w:parseFloat(n.style.width),h:parseFloat(n.style.height)}));
+  const mb=await nm.boundingBox(),nb=await nested.boundingBox();
+  await page.mouse.move(mb.x+22,mb.y+22);await page.mouse.down();
+  await page.mouse.move(mb.x+22,mb.y+22+Math.max(8,Math.round(nb.height*.25)),{steps:6});await page.mouse.up();
+  await page.waitForFunction(({nestedId,positionBefore})=>{
+   const n=document.querySelector('[data-child-id="'+nestedId+'"]');
+   return n&&parseFloat(n.style.top)>positionBefore.y+1&&Math.abs(parseFloat(n.style.height)-positionBefore.h)<.01&&Math.abs(parseFloat(n.style.width)-positionBefore.w)<.01;
+  },{nestedId,positionBefore},{timeout:90000});
+  const positionAfter=await nested.evaluate(n=>parseFloat(n.style.top));
+  await openFormat();await page.locator('#undo').click();
+  await page.waitForFunction(({nestedId,positionBefore})=>Math.abs(parseFloat(document.querySelector('[data-child-id="'+nestedId+'"]')?.style.top)-positionBefore.y)<.01,{nestedId,positionBefore},{timeout:90000});
+  await page.locator('#redo').click();
+  await page.waitForFunction(({nestedId,positionAfter})=>Math.abs(parseFloat(document.querySelector('[data-child-id="'+nestedId+'"]')?.style.top)-positionAfter)<.01,{nestedId,positionAfter},{timeout:90000});
+  assert.deepEqual(errors,[]);
+  console.log('PASS '+name+' register wrap, local artwork, nested register resize and move, undo/redo and direct writing');
   await context.close();
  }finally{await browser.close();}
 }

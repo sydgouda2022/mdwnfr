@@ -1737,8 +1737,33 @@ function selectedComposition(){
  const relation=scope.relations.find(r=>!r.pending&&r.source_id===source);
  return {documentId:doc.id,revision:doc.revision,path,source,target:relation?.target_id??null};
 }
-function selectedLinkMode(){
- const mode=selectedComposition();return mode?.target?mode:null;
+function localFreeMove(mode){
+ if(!mode?.path.length||mode.target||!doc||doc.id!==mode.documentId||doc.revision!==mode.revision||
+    JSON.stringify(localPath)!==JSON.stringify(mode.path))return null;
+ const scope=currentLocalRegister();
+ if(!scope||scope.relations.some(r=>!r.pending&&r.source_id===mode.source))return null;
+ const item=scope.items.find(i=>i.id===mode.source&&['register','clipart','image'].includes(i.type));
+ return item?{scope,item}:null;
+}
+async function commitLocalPosition(mode,delta,geometry){
+ const context=localFreeMove(mode);
+ if(!context)return false;
+ const {scope,item}=context;
+ const {dx,dy}=delta;
+ const {unit,room,top,margin}=geometry;
+ const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
+ const command={op:item.type==='register'?'set_nested_position':item.type==='image'?'set_image':'set_clipart',id:item.id};
+ if(Math.abs(dx)>=2){
+  const offset=clamp((item.x_offset_mm||0)+(scope.direction==='rtl'?-dx:dx)/unit,-2000,2000);
+  command.x_offset_mm=Math.round(offset*10)/10;
+ }
+ if(Math.abs(dy)>=2&&room>0)
+  command.y_align=Math.round(clamp((top+dy/unit-margin)/room,0,1)*10000)/10000;
+ if(Object.keys(command).length===2||Object.keys(command).slice(2).every(k=>command[k]===item[k]))return false;
+ const action={op:'edit_register',id:mode.path[0],path:mode.path,command};
+ const done=await apply(action,()=>Boolean(localFreeMove(mode)));
+ if(done)status('Local position saved');
+ scheduleLinkHandle();return done;
 }
 function resizeScope(mode){
  if(!doc||doc.id!==mode.documentId||doc.revision!==mode.revision)return null;
@@ -1761,7 +1786,7 @@ function scheduleLinkHandle(){
   if(!b.width||!b.height||b.right<v.left||b.left>v.right||b.bottom<v.top||b.top>v.bottom||v.width<56||v.height<56)return;
   const left=b.right+50<=v.right?b.right+5:b.left-49;
   const x=Math.max(v.left+3,Math.min(v.right-47,left));
-  const canResize=Boolean(resizeScope(mode)),canMove=Boolean(target);
+  const canResize=Boolean(resizeScope(mode)),canMove=Boolean(target||localFreeMove(mode));
   const y=Math.max(v.top+3,Math.min(v.bottom-(canMove&&canResize?95:47),b.top+(b.height-44)/2));
   if(canMove){handle.style.left=x+'px';handle.style.top=y+'px';handle.hidden=false;}
   if(canResize){resize.style.left=x+'px';resize.style.top=(canMove?y+48:y)+'px';resize.hidden=false;}
@@ -1771,11 +1796,21 @@ $('canvas-area').addEventListener('scroll',scheduleLinkHandle,{passive:true});
 window.addEventListener('resize',scheduleLinkHandle);
 $('linked-move-handle').addEventListener('pointerdown',event=>{
  if(event.button!==0||!event.isPrimary||linkDrag)return;
- const mode=selectedLinkMode(),scope=mode&&linkScope(mode);
- const source=mode&&linkNode(mode.path,mode.source),target=mode&&linkNode(mode.path,mode.target);
- if(!scope||!source||!target)return;
- const owner=target.getBoundingClientRect(),anchor=scope.relations.find(r=>r.source_id===mode.source).anchor;
- if(!owner.width||!owner.height)return;
+ const mode=selectedComposition();
+ const free=mode&&localFreeMove(mode);
+ const scope=mode?.target?linkScope(mode):free?.scope;
+ const source=mode&&linkNode(mode.path,mode.source),target=mode?.target&&linkNode(mode.path,mode.target);
+ if(!scope||!source||(!target&&!free))return;
+ const owner=target?.getBoundingClientRect(),anchor=target&&scope.relations.find(r=>r.source_id===mode.source)?.anchor;
+ if(target&&(!owner.width||!owner.height||!anchor))return;
+ let geometry=null;
+ if(free){
+  const parent=linkNode(mode.path.slice(0,-1),mode.path.at(-1));
+  const p=parent?.getBoundingClientRect(),b=source.getBoundingClientRect();
+  if(!p?.height||!b.height)return;
+  const unit=p.height/scope.height_mm,margin=Math.min(80,scope.height_mm/scope.style_profile.grid_rows);
+  geometry={unit,margin,top:(b.top-p.top)/unit,room:Math.max(0,scope.height_mm-2*margin-b.height/unit)};
+ }
  // A ghost outlines the source and all same-scope descendants; no preview
  // changes the document or claims to solve collisions before Python validates.
  const ids=new Set([mode.source]);
@@ -1796,7 +1831,8 @@ $('linked-move-handle').addEventListener('pointerdown',event=>{
  if(!trackObjectPointer(event,{node:handle,escapeCancels:true,onMove:update,onCancel:reset,
   onFinish:({moved,dx,dy})=>{
    reset();
-   if(moved)void commitLinkAnchor(mode,anchor.x+dx/owner.width,anchor.y+dy/owner.height);
+   if(moved){if(free)void commitLocalPosition(mode,{dx,dy},geometry);
+    else void commitLinkAnchor(mode,anchor.x+dx/owner.width,anchor.y+dy/owner.height);}
   }}))reset();
 });
 $('linked-resize-handle').addEventListener('pointerdown',event=>{
