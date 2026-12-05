@@ -70,8 +70,12 @@ try{
   await reed.click();
    assert.equal(await page.locator('#quadrat-preview').count(),0,
      'The unrequested secondary preview should not exist');
-   assert.equal(await page.locator('#composer').textContent(),'𓇋𓇋',
-     'The normal composer shows exactly the sequence entered');
+   assert.equal(await page.locator('#suggestions .user-choice').textContent(),'𓇋𓇋',
+     'The sole candidate strip shows exactly the sequence entered');
+   assert.equal(await page.locator('#composer,#composer-title,#clear,#keyboard-close,#expand-predictions,#color-close').count(),0);
+   assert.equal(await page.locator('#wordcount').textContent(),'0 words','Typing is not insertion');
+   assert.equal(await page.locator('#suggestions button').first().getAttribute('class'),'user-choice');
+   const size=await reed.boundingBox();assert.ok(size.width>=44&&size.height>=44,'Large finger targets');assert.ok(Math.abs(size.width-size.height)<3,'Square key targets');
    const keyboardLayout=await page.evaluate(()=>{
      const numerals=document.getElementById('numbers');
      const keys=document.getElementById('keys');
@@ -87,17 +91,19 @@ try{
    assert.ok(keyboardLayout.numeralsFirst,'Numerals appear above all sign keys');
    assert.ok(keyboardLayout.gap>=-3&&keyboardLayout.gap<=12,
      'Keyboard sits immediately above footer, without wasted gap');
-  await page.locator('#clear').click();
+  await page.locator('#backspace').click();await page.locator('#backspace').click();
   await page.locator('.tab[data-tab="others"]').click();
   assert.equal(await page.locator('#keys button').count(),818,
     'Other page exposes every remaining installed-font glyph');
   await page.locator('#keys button').first().click();
-  assert.equal(await page.locator('#composer').textContent(),'𓀀',
+  assert.equal(await page.locator('#suggestions .user-choice').textContent(),'𓀀',
     'An uncatalogued but font-verified glyph is directly insertable');
-  await page.locator('#clear').click();
+  await page.locator('#backspace').click();
   await page.locator('.tab[data-tab="unilaterals"]').click();
   const reedAgain=page.locator('#keys button').filter({hasText:'𓇋'}).first();
   await reedAgain.click();await reedAgain.click();
+  await page.locator('#format-toggle').click();
+  await page.locator('.personal-word-controls summary').click();
   await page.waitForFunction(()=>document.getElementById('save-personal-word')?.disabled===false,
     null,{timeout:90000});
   await page.locator('#save-personal-word').click();
@@ -108,6 +114,7 @@ try{
   await ownSaved.locator('button[aria-label^="Remove personal word"]').click();
   await page.waitForFunction(()=>document.getElementById('personal-words-list')?.textContent.includes('No saved'));
   await page.locator('#manage-personal-words').click();
+  await page.locator('#keyboard-toggle').click();
   const own=page.locator('#suggestions button.user-choice').first();
   await own.waitFor({state:'visible'});
   await own.click();
@@ -142,7 +149,7 @@ try{
 
   // Close the floating Format inspector before selecting ink beneath it.
   // This matches the normal document editing flow on a small screen.
-  await page.locator('#format-toggle').click();
+  await page.locator('#wordcount').click();
   await page.locator('#format-panel').waitFor({state:'hidden'});
   // Physical Ctrl+B must work despite an Arabic key value.
   await page.locator('.word').first().click();
@@ -192,7 +199,7 @@ try{
   assert.equal(await page.locator('#format-panel').isVisible(),false,
     'Cell selection must not pop an inspector over the next touch');
   await page.locator('#keyboard-panel').waitFor({state:'visible'});
-  await page.locator('#keyboard-close').click();
+  await page.locator('#wordcount').click();
   await page.locator('#keyboard-panel').waitFor({state:'hidden'});
   await page.locator('#format-toggle').click();
   assert.equal(await page.locator('#table-controls').count(),0,'No second table editor');
@@ -200,7 +207,7 @@ try{
   const actualWidth=await table.evaluate(el=>el.getBoundingClientRect().width);
   const inkColumnWidth=await page.locator('.word').first().evaluate(el=>el.getBoundingClientRect().width);
   assert.ok(actualWidth>=inkColumnWidth*9,'Table remains readable');
-  await page.locator('#format-toggle').click();
+  await page.locator('#wordcount').click();
   await table.locator('.table-cell-view').first().click();
   await page.locator('#keyboard-panel').waitFor({state:'visible'});
   await page.locator('#keys .key').first().click();
@@ -240,7 +247,7 @@ try{
   await page.locator('.cartouche-object').first().waitFor({state:'visible',timeout:90000});
   await page.locator('.cartouche-object').first().click();
   await page.locator('#keyboard-panel').waitFor({state:'visible'});
-  await page.locator('#keyboard-close').click();
+  await page.locator('#wordcount').click();
   await page.locator('#keyboard-panel').waitFor({state:'hidden'});
   await page.locator('#object-quick-actions').waitFor({state:'visible'});
   await page.locator('#object-action-edit').click();

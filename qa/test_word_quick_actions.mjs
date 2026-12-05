@@ -178,7 +178,8 @@ for(const [label,engine,width,height] of [
   await page.locator('#word-action-edit').click();
   await page.locator('#keyboard-panel').waitFor({state:'visible'});
   assert.equal(await bar.isVisible(),false,'Word editing must prioritize keyboard');
-  assert.equal(await page.locator('#composer-title').textContent(),'Edit selected word');
+  assert.match(await page.locator('#suggestions').getAttribute('aria-label'),/^Edit selected word/);
+  assert.ok(await page.locator('#suggestions .user-choice').textContent());
   assert.deepEqual(errors,[]);
   console.log('PASS:',label,'word selection, formatting, multi-select, undo and keyboard');
  }finally{
