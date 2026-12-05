@@ -187,3 +187,130 @@ class RegisterTests(unittest.TestCase):
         full=layout_document(doc)
         p=next(p for c in full["pages"][0]["columns"] for p in c["placements"] if p["id"]==legacy["id"])
         self.assertGreater(p["width_mm"],20)
+
+
+    def test_nested_table_cartouche_editing_is_atomic_and_replayable(self):
+        for direction in ('rtl','ltr'):
+            with self.subTest(direction=direction):
+                doc=self.doc()
+                child=register(100,90,direction=direction,fixed_width=True)
+                outer=register(160,130,direction=direction,items=[child],fixed_width=True)
+                doc['items']=[outer]
+                session=DocumentSession()
+                session.open(doc)
+                path=[outer['id'],child['id']]
+                def edit(command):
+                    return session.edit({'op':'edit_register','id':outer['id'],'path':path,'command':command})
+                def local():
+                    return session.document['items'][0]['items'][0]
+                edit({'op':'insert_table','rows':2,'columns':2,'width_mm':24})
+                table=local()['items'][0]
+                cell_id=table['rows'][0][1]['id']
+                edit({'op':'set_table_cell','id':table['id'],'row':0,'column':1,'words':[['𓅓']]})
+                word_id=local()['items'][0]['rows'][0][1]['items'][0]['id']
+                edit({'op':'set_table_cell','id':table['id'],'row':0,'column':1,'words':[['𓅓'],['𓈖']]})
+                edit({'op':'insert_cartouche','orientation':'vertical'})
+                cart=local()['items'][1]
+                edit({'op':'set_cartouche_words','id':cart['id'],'words':[['𓏏']]})
+                final=deepcopy(session.document)
+                self.assertEqual(local()['items'][0]['rows'][0][1]['id'],cell_id)
+                self.assertEqual(local()['items'][0]['rows'][0][1]['items'][0]['id'],word_id)
+                self.assertEqual(local()['items'][1]['items'][0]['signs'],['𓏏'])
+                self.assertEqual(layout_document(final),LayoutDocumentSession().open(final)['layout'])
+                session.history('undo')
+                self.assertEqual(local()['items'][1]['items'],[])
+                session.history('redo')
+                self.assertEqual(session.document['items'],final['items'])
+                self.assertIsNone(session.edit({'op':'adjust_document'})['change'])
+
+    def test_local_table_cannot_fragment_and_lose_rows(self):
+        doc=self.doc()
+        block=register(30,100)
+        doc['items']=[block]
+        session=DocumentSession()
+        session.open(doc)
+        before=deepcopy(session.document)
+        with self.assertRaisesRegex(ValueError,'Table cannot split across a local register'):
+            session.edit({'op':'edit_register','id':block['id'],'path':[block['id']],
+                          'command':{'op':'insert_table','rows':24,'columns':2,'width_mm':24}})
+        self.assertEqual(session.document,before)
+        self.assertFalse(session.undo)
+
+
+    def test_local_table_and_cartouche_geometry_commands_preserve_contents(self):
+        doc=self.doc()
+        block=register(130,140,fixed_width=True)
+        doc['items']=[block]
+        session=DocumentSession()
+        session.open(doc)
+        def edit(command):
+            return session.edit({'op':'edit_register','id':block['id'],'path':[block['id']],'command':command})
+        def items():
+            return session.document['items'][0]['items']
+        edit({'op':'insert_table','rows':2,'columns':2,'width_mm':24})
+        tid=items()[0]['id']
+        edit({'op':'set_table_cell','id':tid,'row':0,'column':0,'words':[['𓅓']]})
+        original=deepcopy(items()[0]['rows'][0][0])
+        edit({'op':'set_table_spec','id':tid,'rows':2,'columns':3,'style':{'border_style':'dashed'}})
+        edit({'op':'set_table_cell','id':tid,'row':1,'column':1,'mode':'formula','formula':'=2+3'})
+        edit({'op':'set_table_width','id':tid,'width_mm':40})
+        edit({'op':'set_nested_position','id':tid,'y_align':.4,'x_offset_mm':2})
+        self.assertEqual(items()[0]['rows'][0][0],original)
+        self.assertEqual(items()[0]['width_mm'],40)
+        self.assertEqual(items()[0]['rows'][1][1]['formula'],'=2+3')
+        edit({'op':'insert_cartouche','words':[['𓈖']]})
+        cart=deepcopy(items()[1])
+        edit({'op':'set_cartouche_orientation','id':cart['id'],'orientation':'horizontal'})
+        edit({'op':'replace_cartouche','id':cart['id'],'object':{**items()[1],'enclosure_padding_mm':2}})
+        edit({'op':'set_nested_position','id':cart['id'],'y_align':.6})
+        self.assertEqual(items()[1]['items'],cart['items'])
+        final=deepcopy(session.document)
+        self.assertEqual(layout_document(final),LayoutDocumentSession().open(final)['layout'])
+        session.history('undo')
+        session.history('redo')
+        self.assertEqual(session.document['items'],final['items'])
+
+
+    def test_local_clipboard_splice_preserves_format_and_generates_new_ids(self):
+        doc=self.doc()
+        first=word(['𓅓'],color='#ac2533',bold=True)
+        second=word(['𓈖'])
+        block=register(120,100,items=[first,second],fixed_width=True)
+        doc['items']=[block]
+        session=DocumentSession()
+        session.open(doc)
+        def splice(index,count,objects):
+            return session.edit({'op':'edit_register','id':block['id'],'path':[block['id']],
+                                 'command':{'op':'splice','index':index,'delete_count':count,'objects':objects}})
+        splice(2,0,[first,second])
+        items=session.document['items'][0]['items']
+        self.assertEqual(len({w['id'] for w in items}),4)
+        self.assertEqual(items[2]['signs'],first['signs'])
+        self.assertEqual(items[2]['color'],first['color'])
+        self.assertEqual(items[2]['bold'],first['bold'])
+        self.assertNotEqual(items[2]['symbol_ids'],first['symbol_ids'])
+        pasted=deepcopy(items)
+        splice(0,2,[])
+        self.assertEqual(session.document['items'][0]['items'],pasted[2:])
+        session.history('undo')
+        self.assertEqual(session.document['items'][0]['items'],pasted)
+        session.history('redo')
+        self.assertEqual(session.document['items'][0]['items'],pasted[2:])
+        self.assertEqual(layout_document(session.document),LayoutDocumentSession().open(session.document)['layout'])
+
+    def test_local_splice_rejects_dangling_relationship_without_history_change(self):
+        doc=self.doc()
+        art=clipart('amun-ra',12)
+        caption=word(['𓅓'])
+        block=register(100,100,items=[art,caption],fixed_width=True)
+        block['relations']=[{'source_id':caption['id'],'target_id':art['id'],
+                             'kind':'label','anchor':{'x':.5,'y':0},'pending':True}]
+        doc['items']=[block]
+        session=DocumentSession()
+        session.open(doc)
+        before=deepcopy(session.document)
+        with self.assertRaises(ValueError):
+            session.edit({'op':'edit_register','id':block['id'],'path':[block['id']],
+                          'command':{'op':'splice','index':1,'delete_count':1,'objects':[]}})
+        self.assertEqual(session.document,before)
+        self.assertFalse(session.undo)
