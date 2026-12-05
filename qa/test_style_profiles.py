@@ -66,3 +66,17 @@ class StyleProfileTests(unittest.TestCase):
         baseline = layout_document(doc)["column_width_mm"]
         resized = transaction(doc, {"op":"set_document","papyrus_height_mm":240})
         self.assertEqual(layout_document(resized)["column_width_mm"], baseline)
+
+    def test_automatic_papyrus_margins_are_reversible(self):
+        doc = self.document()
+        session = DocumentSession()
+        session.open(doc)
+        result = session.edit({"op": "set_document", "papyrus_height_mm": 240})
+        expected = {key: 14.4 for key in ("top", "bottom", "left", "right")}
+        self.assertEqual(result["change"]["properties"]["margins_mm"], expected)
+        self.assertEqual(session.document["margins_mm"], expected)
+        self.assertEqual(session.document["items"], doc["items"])
+        session.history("undo")
+        self.assertEqual(session.document["margins_mm"], doc["margins_mm"])
+        session.history("redo")
+        self.assertEqual(session.document["margins_mm"], expected)

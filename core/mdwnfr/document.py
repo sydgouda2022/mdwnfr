@@ -959,6 +959,12 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
             if not isinstance(raw, dict) or set(raw) != set(DEFAULT_MARGINS_MM):
                 raise DocumentError('All four page margins are required')
             edge = raw['left']
+            # A new height for a profiled papyrus derives its symmetric
+            # margin from the baseline writing frame (18 mm at 300 mm).
+            # Explicit snapshots are retained for import, undo and redo.
+            if (not register_projection and result.get('style_profile') is not None
+                    and 'papyrus_height_mm' in action and 'margins_mm' not in action):
+                edge = min(80.0, float(result['papyrus_height_mm']) * 0.06)
             result['margins_mm'] = {name: edge for name in DEFAULT_MARGINS_MM}
     else:
         raise DocumentError(f"Unknown command: {op}")

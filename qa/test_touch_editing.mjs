@@ -79,7 +79,7 @@ for(const engineName of engines){
     await page.waitForFunction(()=>document.getElementById('create-document')?.disabled===false,null,{timeout:180000});
     await page.locator('#create-document').click();
     await page.locator('#editor-screen').waitFor({state:'visible'});
-    assert.equal(await page.locator('#font-size').inputValue(),'10','New documents must start at 10');
+    assert.equal(await page.locator('#papyrus-height').inputValue(),'300','New papyri start at 300 mm');
     await pasteText('𓅓𓏏 𓈖 𓂋');await count(3);
     await page.locator('.word').first().waitFor({state:'visible'});
     await page.locator('.word').first().click();
@@ -87,21 +87,22 @@ for(const engineName of engines){
     const layout=await page.evaluate(()=>{
      const panel=document.getElementById('format-panel'),r=panel.getBoundingClientRect();
      const groups=[...document.querySelectorAll('[data-format-group]')].map(x=>x.dataset.formatGroup);
-     const bad=[...document.querySelectorAll('#format-main .format-control,#font-size,#font-family,#surface')]
+     const bad=[...document.querySelectorAll('#format-main .format-control,#font-family,#document-style,#papyrus-height')]
       .filter(el=>!el.hidden&&el.getClientRects().length).map(el=>({id:el.id,r:el.getBoundingClientRect()}))
       .filter(({r})=>r.width<43.9||r.height<43.9).map(({id,r})=>({id,width:r.width,height:r.height}));
      return {groups,width:r.width,left:r.left,right:r.right,top:r.top,bottom:r.bottom,bad,viewport:{width:innerWidth,height:innerHeight}};
     });
-    assert.deepEqual(layout.groups,['size','colors','history','font','surface','direction','insert']);
+    assert.deepEqual(layout.groups,['colors','history','font','surface','insert']);
     assert.equal(await page.locator('#format-panel #surface').count(),0,'Paper size must not be an authoring option');
     assert.equal(await page.locator('#format-panel #papyrus-height').count(),1);
-    assert.equal(await page.locator('#format-panel #grid-rows').inputValue(),'20');
+    assert.equal(await page.locator('#format-panel #grid-rows,#format-panel #papyrus-margin,#format-panel #font-size,#format-panel #bold').count(),0);
+    assert.match(await page.locator('#document-style option:checked').textContent(),/Middle Kingdom/);
     assert.equal(await page.locator('#pages-panel,#pages-toggle').count(),0,'Continuous papyrus has no Pages panel');
     assert.ok(layout.width<=260,'The inspector must be slim');
     assert.ok(layout.left>=0&&layout.right<=viewport.width&&layout.top>=0&&layout.bottom<=viewport.height);
     assert.deepEqual(layout.bad,[],'All editing targets must be at least 44 CSS px');
-    assert.equal(await page.locator('#font-family').textContent(),'𓅓 𓈖 𓂋');
-    assert.equal(await page.locator('#font-family option').count(),0);
+    assert.equal(await page.locator('#font-family').inputValue(),'hieroglyphic');
+    assert.equal(await page.locator('#font-family option').count(),1);
     await page.locator('#color-picker').click();
     await page.locator('#format-colors').waitFor({state:'visible'});
     assert.equal(await page.locator('#format-main').isVisible(),false,'Colors replace the same inspector');
@@ -194,7 +195,7 @@ for(const engineName of engines){
     // Native form fields retain their own Select All shortcut.
     await page.locator('#format-toggle').click();
     const before=await page.locator('#selection-summary').textContent();
-    await page.locator('#font-size').focus();await page.keyboard.press('Control+a');
+    await page.locator('#papyrus-height').focus();await page.keyboard.press('Control+a');
     assert.equal(await page.locator('#selection-summary').textContent(),before);
     await closeFormat();
     await page.locator('#library').click();
@@ -202,20 +203,14 @@ for(const engineName of engines){
     await page.reload({waitUntil:'domcontentloaded'});
     await page.waitForFunction(()=>document.getElementById('create-document')?.disabled===false,null,{timeout:180000});
     await page.locator('.document-open').first().click();await count(6);
-    assert.equal(await page.locator('#font-size').inputValue(),'10');
-    // Authoring is continuous: a large font expands the papyrus horizontally
-    // instead of introducing artificial paper pages. Fixed-page navigation
-    // remains exercised by the separate cross-page print/layout tests.
+    assert.equal(await page.locator('#papyrus-height').inputValue(),'300');
+    // Authoring remains continuous as the papyrus grows and changes height.
     await clickBlank();
     await pasteText(Array(40).fill('𓅓').join(' '));await count(46);
-    const initial=await page.locator('#pages > .page-shell').evaluate(el=>({w:parseFloat(el.style.width),h:parseFloat(el.style.height)}));
     await page.locator('#format-toggle').click();
-    await page.locator('#font-size').fill('72');await page.locator('#font-size').press('Tab');
-    await page.waitForFunction(initial=>{
-     const shells=document.querySelectorAll('#pages > .page-shell');
-     return shells.length===1&&parseFloat(shells[0].style.width)>initial.w+1&&
-      Math.abs(parseFloat(shells[0].style.height)-initial.h)<.1;
-    },initial,{timeout:90000});
+    await page.locator('#papyrus-height').fill('240');
+    await page.locator('#papyrus-height').press('Tab');
+    await page.waitForFunction(()=>document.getElementById('papyrus-height')?.value==='240'&&document.querySelectorAll('#pages > .page-shell').length===1,null,{timeout:90000});
     assert.equal(await page.locator('#wordcount').textContent(),'46 words');
     assert.equal(await page.locator('#pages-panel,#pages-toggle,.page-overview-item').count(),0);
     assert.equal(await page.locator('#pages > .page-shell').count(),1,'A longer papyrus still uses a single continuous writing surface');

@@ -48,8 +48,10 @@ try{
   });
   assert.ok(panelAudit.two);assert.equal(panelAudit.obsolete,false);
   assert.ok(panelAudit.edit,'All five edit commands belong to the contextual menu');
-  assert.deepEqual(panelAudit.groups,['size','colors','history','font','surface','direction','insert']);
-  assert.equal(await page.locator('#font-size').inputValue(),'10');
+  assert.deepEqual(panelAudit.groups,['colors','history','font','surface','insert']);
+  assert.equal(await page.locator('#font-size,#bold,#dir-ltr,#dir-rtl,#grid-rows,#papyrus-margin').count(),0);
+  assert.equal(await page.locator('#papyrus-height').inputValue(),'300');
+  assert.equal(await page.locator('#font-family').inputValue(),'hieroglyphic');
   for(const tool of panelAudit.actions){
     assert.equal(tool.inside,true,tool.id+' must live in Format');
     assert.equal(tool.icon,true);assert.equal(tool.text,'');assert.ok(tool.label);
@@ -134,30 +136,11 @@ try{
   assert.match(await rtlLayer.getAttribute('transform'),/scale\(-1 1\)/);
   assert.deepEqual(await page.locator('.word .glyph-ink-svg text').allTextContents(),
     ['𓇋','𓇋'],'Mirroring cannot reverse stored logical glyph order');
-  await page.locator('#format-toggle').click();
-  await page.locator('#dir-ltr').click();
-  await page.waitForFunction(()=>
-   document.querySelector('.word .hieroglyph-direction-layer')?.getAttribute('data-writing-direction')==='ltr',
-   null,{timeout:30000});
-  assert.equal(await page.locator('.word .hieroglyph-direction-layer').first().getAttribute('transform'),null,
-    'Left-to-right outlines must remain in Unicode font baseline orientation');
-  await page.locator('#dir-rtl').click();
-  await page.waitForFunction(()=>
-   document.querySelector('.word .hieroglyph-direction-layer')?.getAttribute('data-writing-direction')==='rtl',
-   null,{timeout:30000});
-  assert.match(await page.locator('.word .hieroglyph-direction-layer').first().getAttribute('transform'),
-    /scale\(-1 1\)/,'Restored RTL faces should mirror again');
-
-  // Close the floating Format inspector before selecting ink beneath it.
-  // This matches the normal document editing flow on a small screen.
+  // Direction is a document-style rule, not a manual formatting command.
   await page.locator('#wordcount').click();
-  await page.locator('#format-panel').waitFor({state:'hidden'});
-  // Physical Ctrl+B must work despite an Arabic key value.
-  await page.locator('.word').first().click();
-  await page.evaluate(()=>document.dispatchEvent(
-    new KeyboardEvent('keydown',{code:'KeyB',key:'لا',ctrlKey:true,bubbles:true})));
-  await page.waitForFunction(()=>document.querySelector('#bold')?.getAttribute('aria-pressed')==='true',
-    null,{timeout:30000});
+  await page.locator('#wordcount').click();
+  assert.equal(await page.locator('#format-panel').isVisible(),false);
+  assert.equal(await page.locator('#word-action-bold,#bold,#dir-ltr,#dir-rtl').count(),0);
   await page.locator('#library').click();
   await page.locator('#library-screen').waitFor({state:'visible',timeout:45000});
   await page.locator('#doc-list .document-open').first().waitFor({state:'visible'});
