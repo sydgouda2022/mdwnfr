@@ -722,3 +722,6 @@ button:disabled{opacity:.42;cursor:not-allowed}
 
 .paper .register-object.selected>.art-resize{display:block}
 .paper .register-object.drag-preview{cursor:grabbing;outline:2px dashed #b68b40;z-index:8}
+
+#pages.choosing-link-target .clipart-object[data-id]{outline:2px dashed #3188c4;cursor:crosshair}
+#adjust-document{margin:8px 0;width:100%}

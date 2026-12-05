@@ -48,6 +48,7 @@ let linkTarget=null; // {documentId,objectId}; UI choice, not persisted geometry
 let selectedTableCell=null; // {tableId,row,column}; coordinates are UI-only
 let localPath=[],localSelectedId=null,localWordEdit=false,localDocumentId=null,localFieldsKey=null;
 let linkPlacement=null;
+let pendingLinkPick=null;
 let linkDrag=null,linkHandleFrame=0;
 // Selection endpoints are stable object IDs, never viewport coordinates.
 let selectionAnchorId=null,selectionFocusId=null;
@@ -1718,12 +1719,12 @@ async function commitLinkAnchor(mode,x,y){
  scheduleLinkHandle();return done;
 }
 function selectedComposition(){
- if(!doc||editorScreen.hidden||activePanel||insertDraft||linkPlacement||!$('edit-menu').hidden||
+ if(!doc||editorScreen.hidden||activePanel||insertDraft||linkPlacement||pendingLinkPick||!$('edit-menu').hidden||
     layoutCache?.document_id!==doc.id||layoutCache?.revision!==doc.revision)return null;
  const local=currentLocalRegister(),path=local?localPath.slice():[];
  const source=local?localSelectedId:selectedId,scope=local||doc;
- if(!scope.items.some(i=>i.id===source)||!scope.relations?.some(r=>r.source_id===source||r.target_id===source))return null;
- const relation=scope.relations.find(r=>r.source_id===source);
+ if(!scope.items.some(i=>i.id===source)||!scope.relations?.some(r=>!r.pending&&(r.source_id===source||r.target_id===source)))return null;
+ const relation=scope.relations.find(r=>!r.pending&&r.source_id===source);
  return {documentId:doc.id,revision:doc.revision,path,source,target:relation?.target_id??null};
 }
 function selectedLinkMode(){
@@ -1734,7 +1735,7 @@ function resizeScope(mode){
  const local=currentLocalRegister();
  if(JSON.stringify(local?localPath:[])!==JSON.stringify(mode.path))return null;
  const scope=local||doc;
- if(!scope.relations?.some(r=>r.source_id===mode.source||r.target_id===mode.source))return null;
+ if(!scope.relations?.some(r=>!r.pending&&(r.source_id===mode.source||r.target_id===mode.source)))return null;
  return scope.items.find(i=>i.id===mode.source&&['clipart','image'].includes(i.type))||null;
 }
 function scheduleLinkHandle(){
@@ -1769,7 +1770,7 @@ $('linked-move-handle').addEventListener('pointerdown',event=>{
  // changes the document or claims to solve collisions before Python validates.
  const ids=new Set([mode.source]);
  for(let i=0;i<scope.relations.length;i++)
-  for(const r of scope.relations)if(ids.has(r.target_id))ids.add(r.source_id);
+  for(const r of scope.relations)if(!r.pending&&ids.has(r.target_id))ids.add(r.source_id);
  const boxes=[...ids].map(id=>linkNode(mode.path,id)?.getBoundingClientRect()).filter(Boolean);
  const bounds={left:Math.min(...boxes.map(b=>b.left)),top:Math.min(...boxes.map(b=>b.top)),
   right:Math.max(...boxes.map(b=>b.right)),bottom:Math.max(...boxes.map(b=>b.bottom))};
@@ -1823,7 +1824,7 @@ $('linked-resize-handle').addEventListener('pointerdown',event=>{
 });
 function beginLinkPlacement(path,source){
  const scope=path.length?currentLocalRegister():doc;
- const relation=scope?.relations?.find(r=>r.source_id===source);
+ const relation=scope?.relations?.find(r=>!r.pending&&r.source_id===source);
  if(!relation)return;
  linkPlacement={documentId:doc.id,revision:doc.revision,path:path.slice(),source,target:relation.target_id};
  closePanels();scheduleLinkHandle();
@@ -1908,8 +1909,9 @@ function updateLinkControls(){
  $('link-apply').disabled=!target||!item||target.id===item.id||!['word','clipart','image','register'].includes(item.type);
  $('link-remove').disabled=!existing;
  $('link-load').disabled=!existing;
- $('link-place').disabled=!existing;
- $('link-resolve').disabled=!item||!(doc?.relations||[]).some(r=>r.source_id===item.id||r.target_id===item.id);
+ $('link-place').disabled=!existing||Boolean(existing.pending);
+ $('link-resolve').disabled=!item||!(doc?.relations||[]).some(r=>!r.pending&&(r.source_id===item.id||r.target_id===item.id));
+ updateSemanticLinkActions();
  if(currentLocalRegister())for(const id of ['link-target','link-apply','link-remove','link-load','link-place','link-resolve'])$(id).disabled=true;
 }
 $('link-target').onclick=()=>{
@@ -3308,6 +3310,83 @@ function selectedWholeWords(){
  const items=selectedItems();
  return items.length&&items.every(item=>item.type==='word')?items:[];
 }
+function updateSemanticLinkActions(){
+ const words=currentLocalRegister()?[]:selectedWholeWords();
+ const relations=doc?.relations||[];
+ const ids=new Set(words.map(w=>w.id));
+ const linked=relations.filter(r=>ids.has(r.source_id));
+ const canLink=words.length>0&&words.length<=64&&!linked.length;
+ for(const id of ['link-selection','word-action-link'])$(id).disabled=!canLink;
+ $('unlink-selection').disabled=!linked.length;
+ $('word-action-unlink').hidden=!linked.length;
+ $('word-action-link').hidden=Boolean(linked.length);
+}
+function cancelSemanticLinkPick(){
+ pendingLinkPick=null;
+ $('pages').classList.remove('choosing-link-target');
+ scheduleLinkHandle();
+}
+function beginSemanticLinkPick(){
+ const words=currentLocalRegister()?[]:selectedWholeWords();
+ if(!doc||!words.length||words.length>64||
+    (doc.relations||[]).some(r=>words.some(w=>w.id===r.source_id)))return;
+ hideEditMenu();closePanels();
+ pendingLinkPick={id:doc.id,revision:doc.revision,words:words.map(w=>w.id)};
+ $('pages').classList.add('choosing-link-target');
+ scheduleLinkHandle();
+ status('Tap an image or artwork to link the selected text; Escape cancels');
+}
+async function unlinkSelectedText(){
+ const ids=new Set(selectedWholeWords().map(w=>w.id));
+ if(!doc||currentLocalRegister()||!ids.size)return;
+ const id=doc.id,revision=doc.revision,old=doc.relations||[];
+ const relations=old.filter(r=>!ids.has(r.source_id));
+ hideEditMenu();
+ if(relations.length===old.length)return;
+ if(await apply({op:'set_document',relations},()=>doc?.id===id&&doc.revision===revision))
+  status('Text links removed');
+}
+$('link-selection').onclick=beginSemanticLinkPick;
+$('word-action-link').onclick=beginSemanticLinkPick;
+$('unlink-selection').onclick=unlinkSelectedText;
+$('word-action-unlink').onclick=unlinkSelectedText;
+// Consume target taps before art drag/selection handlers can change the range.
+document.addEventListener('pointerdown',e=>{
+ if(!pendingLinkPick)return;
+ if(e.target.closest('#pages')){e.stopPropagation();return;}
+ cancelSemanticLinkPick();
+},true);
+document.addEventListener('click',async e=>{
+ const mode=pendingLinkPick;
+ if(!mode||!e.target.closest('#pages'))return;
+ e.preventDefault();e.stopImmediatePropagation();
+ const node=e.target.closest('.clipart-object[data-id]');
+ const target=node&&objectById(node.dataset.id);
+ if(!target||!['clipart','image'].includes(target.type)){
+  status('Choose an image or artwork as the link target',true);return;
+ }
+ cancelSemanticLinkPick();
+ if(!doc||doc.id!==mode.id||doc.revision!==mode.revision)return;
+ const links=mode.words.map(source_id=>({source_id,target_id:target.id,kind:'label',anchor:{x:.5,y:0},pending:true}));
+ const relations=[...(doc.relations||[]),...links];
+ if(await apply({op:'set_document',relations},()=>doc?.id===mode.id&&doc.revision===mode.revision))
+  status('Text linked; choose Adjust to apply the composition');
+},true);
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&pendingLinkPick){cancelSemanticLinkPick();e.preventDefault();e.stopImmediatePropagation();status('Link canceled');}
+},true);
+$('adjust-document').onclick=async()=>{
+ if(!doc)return;
+ const local=currentLocalRegister(),scope=local||doc,path=local?localPath.slice():[];
+ if(!(scope.relations||[]).some(r=>r.pending)){
+  status('No new text links awaiting adjustment');return;
+ }
+ const id=doc.id,revision=doc.revision;
+ const command={op:'adjust_pending_links'};
+ const action=local?{op:'edit_register',id:path[0],path,command}:command;
+ if(await apply(action,()=>doc?.id===id&&doc.revision===revision&&JSON.stringify(currentLocalRegister()?localPath:[])===JSON.stringify(path)))
+  status('Linked text adjusted');
+};
 function updateObjectQuickActions(){
  scheduleLinkHandle();
  const available=!!doc&&!editorScreen.hidden&&!insertDraft&&!activePanel&&!currentLocalRegister()&&
@@ -3321,6 +3400,7 @@ function updateObjectQuickActions(){
    cartouche:'cartouche',register:'register'}[selected.type]||'object';
   $('object-action-edit').setAttribute('aria-label','Edit selected '+label);
  }
+ updateSemanticLinkActions();
  if(words.length){
   $('word-action-edit').hidden=words.length!==1;
   $('word-action-black').setAttribute('aria-pressed',
