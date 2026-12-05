@@ -1,0 +1,21 @@
+# Semantic Format and historical composition — approved target
+The author selects intent; the canonical Python engine solves geometry. No parallel layout engine or fabricated historical measurements.
+
+## Authoring surface
+- Continuous papyrus; 300 mm default height, editable. Automatic symmetric margins and style-owned grid. Font size is an internal constant for new documents, not a user setting; no Bold command. Font menu contains only implemented Hieroglyphic today, with Hieratic/Demotic added only after real font and writing support. Preserve existing saved documents without silently changing their ink or geometry.
+- Font, black/red/custom colors, undo/redo, height, historical document style, Heading, five Insert actions (artwork, image, table, cartouche, register), Adjust and My Words. Contextual editing properties remain in Format; cut/copy/paste/delete and Link/Unlink belong to the selection menu. No Pages.
+- Style snapshots own grid, direction, headings, automatic dividers and composition rules. The existing Middle Kingdom draft is provisional engineering geometry, not a historically established grid. Do not publish unsupported period options or invent measurements.
+
+## Registers and relations
+Register is an invisible rectangular independent local writing area. Insert it at the end of the stream; author can move and resize directly. No printed border for new registers. Nested content and relationships stay scope-local.
+Select a text range, choose Link, then tap its artwork target. Store the relationship without changing the displayed position until Adjust. Multiple words form one semantic range; no accidental links or automatic invention of relationships. Ordinary text is RTL by default; associated captions follow their figure's facing where appropriate (local LTR/RTL, not global manual controls). Use source-backed exceptions.
+
+## Adjust and headings
+Adjust is one canonical constraint-solving transaction, not aesthetic redesign. No-op for already compliant text-only content. Preserve text, object sizes and user placements/relations; honor register boundaries, tables, cartouches, linked content priority and historical heading rules. Diagnose unsatisfiable constraints without silently moving protected objects. Reflow ordinary words around protected composition. Undo/redo and compact/full, print and browser geometry must agree. Headings are semantic historical types defined by supported style evidence; no generic H1/H2/H3 or unsupported historical claims. Dividers are derived automatically where rules require.
+ 
+## Delivery stages
+1. Remove manual typography and root geometry controls; real font/style selectors limited to supported entries; insert invisible register at stream end. Preserve underlying validated document fields for old files and independent engine fixtures.
+2. Canonical automatic margins, fixed new-authoring typography policy, direct register resize/move with bounded geometry.
+3. Range-to-art linking, local direction in layout and undo/redo; retain existing composition capabilities until replacement works.
+4. Evidence-backed historical profiles/headings/dividers; canonical Adjust constraint solver and removal of old mechanical controls only after functional parity.
+5. Browser and core acceptance; publish only after verified CI.
