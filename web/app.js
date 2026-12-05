@@ -2700,13 +2700,14 @@ function receiveSessionResult(answer){
    throw new Error('Invalid document delta');
   const nextItems=items.slice(0,change.index).concat(change.objects,items.slice(change.index+change.delete_count));
   doc={...doc,items:nextItems,revision:answer.revision};
- }else if(change.kind==='update'){
+ }else if(change.kind==='update'||change.kind==='adjustment'){
   for(const entry of change.updates){
    if(!items[entry.index] || items[entry.index].id!==entry.object.id)
     throw new Error('Invalid word identity in document delta');
    items[entry.index]=entry.object;
   }
-  doc={...doc,items,revision:answer.revision};
+  properties=change.kind==='adjustment'?change.properties:{};
+  doc={...doc,...properties,items,revision:answer.revision};
  }else if(change.kind==='relocate'){
   if(items[change.from_index]?.id!==change.object_id || change.object?.id!==change.object_id)
    throw new Error('Invalid relocation identity');
@@ -2770,6 +2771,10 @@ function apply(action,guard=null){
   if(!doc||guard&&!guard())return false;
   try{
    const answer=await rpc('session_edit',{action:{...action,base_revision:doc.revision}});
+   if(action.op==='adjust_document'&&answer.document_id===doc.id&&answer.revision===doc.revision&&answer.change===null){
+    status('Composition already satisfies the supported constraints');
+    return false;
+   }
    receiveSessionResult(answer);
    
    scheduleAutosave();reflow();return true;
@@ -3379,16 +3384,14 @@ document.addEventListener('keydown',e=>{
  if(e.key==='Escape'&&pendingLinkPick){cancelSemanticLinkPick();e.preventDefault();e.stopImmediatePropagation();status('Link canceled');}
 },true);
 $('adjust-document').onclick=async()=>{
- if(!doc)return;
- const local=currentLocalRegister(),scope=local||doc,path=local?localPath.slice():[];
- if(!(scope.relations||[]).some(r=>r.pending)){
-  status('No new text links awaiting adjustment');return;
- }
- const id=doc.id,revision=doc.revision;
- const command={op:'adjust_pending_links'};
- const action=local?{op:'edit_register',id:path[0],path,command}:command;
- if(await apply(action,()=>doc?.id===id&&doc.revision===revision&&JSON.stringify(currentLocalRegister()?localPath:[])===JSON.stringify(path)))
-  status('Linked text adjusted');
+ if(!doc||insertDraft)return;
+ const id=doc.id,revision=doc.revision,button=$('adjust-document');
+ button.disabled=true;
+ try{
+  if(await apply({op:'adjust_document'},()=>doc?.id===id&&doc.revision===revision)){
+   status('Document composition adjusted');closePanels();
+  }
+ }finally{button.disabled=false;}
 };
 function updateObjectQuickActions(){
  scheduleLinkHandle();

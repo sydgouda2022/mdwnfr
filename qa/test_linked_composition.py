@@ -260,3 +260,75 @@ class LinkedCompositionTests(unittest.TestCase):
             neutral=next((a for a in artwork_catalog().values() if a["native_facing"]=="neutral"),None)
             if neutral:
                 self.assertEqual(_linked_word_direction(clipart(neutral["id"]),"mirror",direction),direction)
+
+
+    def test_adjust_document_recurses_and_replays_as_one_revision(self):
+        from mdwnfr.session import DocumentSession
+        doc=handle({"method":"new"})["document"]
+        art=clipart("amun-ra",24,flip="normal")
+        first,second=word(["𓅓"]),word(["𓈖"])
+        child_art=clipart("amun-ra",16,flip="normal")
+        child_word=word(["𓏏"])
+        child=register(100,75,items=[child_art,child_word])
+        child["relations"]=[{**relation(child_word,child_art),"pending":True}]
+        doc["items"]=[art,first,second,child]
+        doc["relations"]=[{**relation(w,art),"pending":True} for w in (first,second)]
+        original=deepcopy(doc)
+        session=DocumentSession()
+        session.open(doc)
+        mirror=LayoutDocumentSession()
+        mirror.open(deepcopy(doc))
+        receipt=session.edit({"op":"adjust_document"})
+        adjusted=deepcopy(session.document)
+        self.assertEqual(adjusted["revision"],doc["revision"]+1)
+        self.assertEqual(receipt["change"]["kind"],"adjustment")
+        self.assertEqual(receipt["change"]["updates"][0]["index"],3)
+        self.assertEqual(adjusted["items"][:3],doc["items"][:3])
+        self.assertEqual(adjusted["items"][3]["items"],child["items"])
+        self.assertEqual(adjusted["items"][3]["width_mm"],child["width_mm"])
+        self.assertEqual(adjusted["items"][3]["height_mm"],child["height_mm"])
+        self.assertFalse(any(r.get("pending") for r in adjusted["relations"]))
+        self.assertFalse(any(r.get("pending") for r in adjusted["items"][3]["relations"]))
+        self.assertEqual(len(session.undo),1)
+        self.assertEqual(doc,original)
+        def replay(receipt,base):
+            actual=mirror.sync(doc["id"],base,[{"document_id":doc["id"],"base_revision":base,
+                        "revision":receipt["revision"],"change":receipt["change"]}])["layout"]
+            self.assertEqual(actual,layout_document(session.document))
+        replay(receipt,0)
+        undo=session.history("undo")
+        self.assertEqual(session.document["items"],original["items"])
+        self.assertEqual(session.document["relations"],original["relations"])
+        replay(undo,1)
+        redo=session.history("redo")
+        self.assertEqual(session.document["items"],adjusted["items"])
+        self.assertEqual(session.document["relations"],adjusted["relations"])
+        replay(redo,2)
+        noop=session.edit({"op":"adjust_document"})
+        self.assertIsNone(noop["change"])
+        self.assertEqual(noop["revision"],3)
+        self.assertEqual(len(session.undo),1)
+
+    def test_adjust_document_text_only_is_noop_with_redo_intact(self):
+        from mdwnfr.session import DocumentSession
+        doc=handle({"method":"new"})["document"]
+        doc["items"]=[word(["𓅓"])]
+        session=DocumentSession()
+        session.open(doc)
+        session.edit({"op":"insert_word","signs":["𓈖"]})
+        session.history("undo")
+        before=deepcopy(session.document)
+        receipt=session.edit({"op":"adjust_document"})
+        self.assertEqual(session.document,before)
+        self.assertIsNone(receipt["change"])
+        self.assertTrue(receipt["redo_available"])
+
+    def test_adjust_document_repairs_active_conflicts_without_pending(self):
+        doc,art,first,_=self.fixture()
+        second=word(first["signs"])
+        doc["items"]=[art,first,second]
+        doc["relations"]=[relation(first,art),relation(second,art)]
+        fixed=transaction(doc,{"op":"adjust_document"})
+        self.assertEqual(fixed["items"],doc["items"])
+        self.assertFalse(any(p.get("linked_text_conflict") for p in placements(layout_document(fixed)).values()))
+        self.assertEqual(fixed["relations"][0],doc["relations"][0])
