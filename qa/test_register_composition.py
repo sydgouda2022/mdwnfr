@@ -269,3 +269,48 @@ class RegisterTests(unittest.TestCase):
         session.history('undo')
         session.history('redo')
         self.assertEqual(session.document['items'],final['items'])
+
+
+    def test_local_clipboard_splice_preserves_format_and_generates_new_ids(self):
+        doc=self.doc()
+        first=word(['𓅓'],color='#ac2533',bold=True)
+        second=word(['𓈖'])
+        block=register(120,100,items=[first,second],fixed_width=True)
+        doc['items']=[block]
+        session=DocumentSession()
+        session.open(doc)
+        def splice(index,count,objects):
+            return session.edit({'op':'edit_register','id':block['id'],'path':[block['id']],
+                                 'command':{'op':'splice','index':index,'delete_count':count,'objects':objects}})
+        splice(2,0,[first,second])
+        items=session.document['items'][0]['items']
+        self.assertEqual(len({w['id'] for w in items}),4)
+        self.assertEqual(items[2]['signs'],first['signs'])
+        self.assertEqual(items[2]['color'],first['color'])
+        self.assertEqual(items[2]['bold'],first['bold'])
+        self.assertNotEqual(items[2]['symbol_ids'],first['symbol_ids'])
+        pasted=deepcopy(items)
+        splice(0,2,[])
+        self.assertEqual(session.document['items'][0]['items'],pasted[2:])
+        session.history('undo')
+        self.assertEqual(session.document['items'][0]['items'],pasted)
+        session.history('redo')
+        self.assertEqual(session.document['items'][0]['items'],pasted[2:])
+        self.assertEqual(layout_document(session.document),LayoutDocumentSession().open(session.document)['layout'])
+
+    def test_local_splice_rejects_dangling_relationship_without_history_change(self):
+        doc=self.doc()
+        art=clipart('amun-ra',12)
+        caption=word(['𓅓'])
+        block=register(100,100,items=[art,caption],fixed_width=True)
+        block['relations']=[{'source_id':caption['id'],'target_id':art['id'],
+                             'kind':'label','anchor':{'x':.5,'y':0},'pending':True}]
+        doc['items']=[block]
+        session=DocumentSession()
+        session.open(doc)
+        before=deepcopy(session.document)
+        with self.assertRaises(ValueError):
+            session.edit({'op':'edit_register','id':block['id'],'path':[block['id']],
+                          'command':{'op':'splice','index':1,'delete_count':1,'objects':[]}})
+        self.assertEqual(session.document,before)
+        self.assertFalse(session.undo)

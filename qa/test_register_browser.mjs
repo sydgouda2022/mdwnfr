@@ -128,6 +128,21 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   assert.equal(await page.locator('.register-word.local-selected').count(),2);
   await page.locator('#local-link-remove').click();
   await page.waitForFunction(()=>document.querySelector('#local-link-remove').disabled);
+  // Local clipboard replacement uses the same scoped transaction and
+  // must not modify the outer register or reuse copied identities.
+  await page.locator('#local-object').selectOption('');
+  await page.locator('#wordcount').click();
+  await page.evaluate(()=>{
+   const data=new DataTransfer();data.setData('text/plain','𓅓 𓈖');
+   document.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+  });
+  await page.waitForFunction(()=>document.querySelectorAll('.register-word').length===4,null,{timeout:90000});
+  const pastedIds=await page.locator('.register-word').evaluateAll(nodes=>nodes.map(n=>n.dataset.childId));
+  assert.equal(new Set(pastedIds).size,4);
+  await openFormat();
+  await page.locator('#undo').click();
+  await page.waitForFunction(()=>document.querySelectorAll('.register-word').length===2,null,{timeout:90000});
+  assert.equal(await page.locator('.register-object').count(),1);
   // Link an existing local word to the embedded image, then move it using
   // the same on-canvas grip without switching to root document geometry.
   await openGeometry();

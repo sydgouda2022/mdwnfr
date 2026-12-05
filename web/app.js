@@ -843,18 +843,19 @@ function updateFormatState(){
  const words=editableStyleWords(selection);
  updateHeadingControl();
  const hasWords=words.length>0;
- $('delete').disabled=!selection.length||Boolean(currentLocalRegister());
+ const editable=scopedEditItems(),nested=Boolean(local&&localNestedWrite);
+ $('delete').disabled=!editable.length||nested;
  $('color-black').disabled=!hasWords;$('color-red').disabled=!hasWords;
  $('color-custom').disabled=!hasWords;$('color-picker').disabled=!hasWords;
  $('color-hex').disabled=!hasWords;
  if(hasWords)selectedColour=normalizeColour(words[0].color)||'#192433';
  refreshColourState();
- $('copy-selection').disabled=!selection.length||Boolean(local);
- $('cut-selection').disabled=!selection.length||Boolean(local);
- $('paste-selection').disabled=!doc||Boolean(local);
- $('select-all').disabled=!doc?.items.length||Boolean(local);
- $('selection-summary').textContent=selection.length
-   ? selection.length+' selected' : 'No selection';
+ $('copy-selection').disabled=!editable.length||nested;
+ $('cut-selection').disabled=!editable.length||nested;
+ $('paste-selection').disabled=!doc||nested;
+ $('select-all').disabled=local?!local.items.length||local.items.some(i=>i.type!=='word'):!doc?.items.length;
+ $('selection-summary').textContent=editable.length
+   ? editable.length+' selected' : 'No selection';
 }
 async function ensureArtworkCatalog(){
  if(artworkEntries)return artworkEntries;
@@ -1559,6 +1560,42 @@ function localSelectedWords(scope=currentLocalRegister()){
  const range=localRangeWords(scope);
  if(range.length)return range;
  return scope?.items.filter(w=>w.id===localSelectedId&&w.type==='word')||[];
+}
+function localEditRange(scope=currentLocalRegister()){
+ if(!scope)return null;
+ const words=localRangeWords(scope);
+ const first=words[0]?.id||localSelectedId;
+ const start=scope.items.findIndex(i=>i.id===first);
+ return start<0?null:{start,end:start+(words.length||1)};
+}
+function scopedEditItems(){
+ const local=currentLocalRegister();
+ if(!local)return selectedItems();
+ const range=localEditRange(local);
+ return range?local.items.slice(range.start,range.end):[];
+}
+function clipboardContext(){
+ const local=currentLocalRegister(),range=local?localEditRange(local):selectedRange();
+ return {id:doc?.id,revision:doc?.revision,path:local?localPath.slice():[],
+  ids:scopedEditItems().map(i=>i.id),index:range?.start??(local?local.items.length:caretIndex),
+  count:range?range.end-range.start:0,nestedWrite:Boolean(local&&localNestedWrite)};
+}
+function clipboardContextCurrent(context){
+ return JSON.stringify(context)===JSON.stringify(clipboardContext());
+}
+function scopedClipboardApply(context,objects){
+ const command={op:'splice',index:context.index,delete_count:context.count,objects};
+ const action=context.path.length?{op:'edit_register',id:context.path[0],path:context.path,command}:command;
+ return apply(action,()=>clipboardContextCurrent(context));
+}
+function protectedClipboardSelection(context){
+ const scope=context.path.length?currentLocalRegister():doc;
+ const ids=new Set(context.ids);
+ return (scope?.relations||[]).some(r=>ids.has(r.source_id)||ids.has(r.target_id));
+}
+function finishClipboardEdit(context,inserted=0){
+ if(context.path.length){selectLocalItem(null);return;}
+ clearSelection();editingId=null;buffer=[];caretIndex=context.index+inserted;updateSelection();renderComposer();
 }
 function localLinkSources(scope=currentLocalRegister()){
  const words=localSelectedWords(scope);
@@ -2944,11 +2981,11 @@ document.addEventListener('keydown',e=>{
  if(editorScreen.hidden||!doc||e.isComposing||e.altKey||editingField(e.target))return;
  const mod=e.ctrlKey||e.metaKey;
  const code=e.code||'';
- if(!mod&&!e.shiftKey&&['Delete','Backspace'].includes(code||e.key)&&selectedItems().length){
+ if(!mod&&!e.shiftKey&&['Delete','Backspace'].includes(code||e.key)&&scopedEditItems().length){
   e.preventDefault();hideEditMenu();deleteSelection();return;
  }
  if(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10'){
-  e.preventDefault();const node=$('pages').querySelector('.selected')||$('pages').querySelector('.paper');
+  e.preventDefault();const node=$('pages').querySelector(currentLocalRegister()?'.local-selected':'.selected')||$('pages').querySelector('.paper');
   if(node){const r=node.getBoundingClientRect();showEditMenu(r.left+r.width/2,r.top,node,true);}return;
  }
  if(!mod||e.shiftKey&&!['KeyZ'].includes(code))return;
@@ -2961,7 +2998,7 @@ document.addEventListener('keydown',e=>{
 });
 for(const [kind,action] of [['copy',copySelection],['cut',cutSelection],['paste',pasteSelection]]){
  document.addEventListener(kind,e=>{
-  if(editorScreen.hidden||!doc||editingField(e.target)||kind!=='paste'&&!selectedItems().length)return;
+  if(editorScreen.hidden||!doc||editingField(e.target)||kind!=='paste'&&!scopedEditItems().length)return;
   hideEditMenu();action(e);
  });
 }
@@ -3161,6 +3198,15 @@ function selectWord(id,extend=false){
 
 }
 function selectAll(){
+ const local=currentLocalRegister();
+ if(local){
+  if(!local.items.length||local.items.some(i=>i.type!=='word')){
+   status('Select a contiguous word range in this register',true);return;
+  }
+  selectLocalItem(local.items[0].id);
+  if(local.items.length>1)selectLocalItem(local.items.at(-1).id,true);
+  return;
+ }
  if(!doc?.items.length)return;
  resetLocalEditor();
  selectionAnchorId=doc.items[0].id;selectionFocusId=doc.items.at(-1).id;
@@ -3253,8 +3299,9 @@ function nearestWordToScreenPoint(x,y){
  return best;
 }
 async function copySelection(event=null){
- if(currentLocalRegister()){if(event)event.preventDefault();status('Exit register editing to copy the entire register');return false;}
- const items=selectedItems();if(!items.length)return false;
+ const context=clipboardContext();
+ if(context.nestedWrite){if(event)event.preventDefault();status('Exit cell or cartouche writing to copy the object',true);return false;}
+ const items=scopedEditItems();if(!items.length)return false;
  const plain=items.map(item=>item.type==='word'?item.signs.join(''):item.type==='register'?textForSharing(item.items):'').filter(Boolean).join(' ');
  const rich=JSON.stringify({format:'mdwnfr-fragment-v1',objects:items});
  internalClipboard={text:plain,objects:items,systemWritten:false};
@@ -3275,26 +3322,29 @@ async function copySelection(event=null){
  }
  return true;
 }
-async function deleteSelection(){
- if(currentLocalRegister()){status('Exit register editing to delete the complete register',true);return false;}
- const range=selectedRange();if(!range)return false;
- const success=await apply({op:'splice',index:range.start,delete_count:range.end-range.start,objects:[]});
- if(success){clearSelection();editingId=null;buffer=[];caretIndex=range.start;updateSelection();renderComposer();}
+async function deleteSelection(context=clipboardContext()){
+ if(!context.count||context.nestedWrite||!clipboardContextCurrent(context))return false;
+ if(protectedClipboardSelection(context)){status('Remove the selected elements’ links before deleting them',true);return false;}
+ const success=await scopedClipboardApply(context,[]);
+ if(success)finishClipboardEdit(context);
  return success;
 }
 async function cutSelection(event=null){
- const identity=doc?.id,revision=doc?.revision;
- const ids=selectedItems().map(item=>item.id).join(',');
+ const context=clipboardContext();
+ if(protectedClipboardSelection(context)){
+  if(event)event.preventDefault();
+  status('Remove the selected elements’ links before cutting them',true);return false;
+ }
  if(!await copySelection(event))return false;
- // Clipboard permission can be asynchronous. Never cut a different selection.
- if(identity!==doc?.id||revision!==doc?.revision||ids!==selectedItems().map(item=>item.id).join(',')){
+ if(!clipboardContextCurrent(context)){
   status('Selection changed; cut canceled');return false;
  }
- return deleteSelection();
+ return deleteSelection(context);
 }
 async function pasteSelection(event=null){
  if(!doc)return;
- if(currentLocalRegister()){if(event)event.preventDefault();status('Use Write word to add local text, or exit register editing to paste into the papyrus',true);return;}
+ const context=clipboardContext();
+ if(context.nestedWrite){if(event)event.preventDefault();status('Exit cell or cartouche writing to paste into this register',true);return false;}
  let textValue=event?.clipboardData?.getData('text/plain')??null;
  let richValue=event?.clipboardData?.getData(RICH_MIME)||null;
  // A private MIME type proves rich-fragment provenance; text equality does not.
@@ -3343,11 +3393,11 @@ async function pasteSelection(event=null){
  }
  if(!objects.length)return;
  if(objects.length>MAX_ATOMIC_OBJECTS){status('Paste exceeds 150,000 objects',true);return false;}
- const range=selectedRange();
- const index=range?range.start:caretIndex;
- const count=range?range.end-range.start:0;
- const success=await apply({op:'splice',index,delete_count:count,objects});
- if(success){clearSelection();editingId=null;buffer=[];caretIndex=index+objects.length;updateSelection();renderComposer();}
+ if(!clipboardContextCurrent(context)){status('Selection changed; paste canceled',true);return false;}
+ if(protectedClipboardSelection(context)){status('Remove links before replacing the selection',true);return false;}
+ const success=await scopedClipboardApply(context,objects);
+ if(success)finishClipboardEdit(context,objects.length);
+ return success;
 }
 for(const [id,action] of [['copy-selection',copySelection],['cut-selection',cutSelection],['paste-selection',pasteSelection],['select-all',selectAll]]){
  $(id).onclick=()=>{hideEditMenu();action();};
