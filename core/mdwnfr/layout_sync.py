@@ -7,7 +7,7 @@ when recovering a missing revision. One batch produces one coherent snapshot.
 """
 from __future__ import annotations
 from .document import assert_document, DocumentError, MAX_ATOMIC_OBJECTS
-from .layout import LayoutSession, expand_compact_page, expand_compact_layout
+from .layout import LayoutSession, expand_compact_page, expand_compact_layout, _art_x
 
 
 def summarize_layout(snapshot: dict) -> dict:
@@ -203,9 +203,20 @@ class LayoutDocumentSession:
             lo=min(c['x'] for c in cols)
             hi=max(c['x']+c['width'] for c in cols)
             selected={c['index'] for c in cols}
-            cols=sorted([*cols,*(c for c in page['columns'] if c.get('kind')=='composition'
-                and c['index'] not in selected and c['composition_x']<hi
-                and c['composition_x']+c['composition_width']>lo)],key=lambda c:c['index'])
+            def overlaps_window(c):
+                if c['index'] in selected or not c['placements']:
+                    return False
+                if c.get('kind')=='composition':
+                    x,w=c['composition_x'],c['composition_width']
+                elif c.get('span',1)==0 and c.get('kind') in ('clipart','table','cartouche','register'):
+                    ident,_,_,w=c['placements'][0]
+                    x=_art_x(c['x'],c['width'],w,self._items_by_id[ident],
+                             doc['direction'],c.get('float_offset'))
+                else:
+                    return False
+                return x<hi and x+w>lo
+            cols=sorted([*cols,*(c for c in page['columns'] if overlaps_window(c))],
+                        key=lambda c:c['index'])
         # Divider boundaries belong to the *completed* layout; never infer
         # them from the requested subset or reflow missing columns.
         if cols:

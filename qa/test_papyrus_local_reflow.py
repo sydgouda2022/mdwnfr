@@ -99,3 +99,24 @@ class LocalReflowTests(unittest.TestCase):
                 self.assertEqual(result,LayoutDocumentSession().open(doc)['layout'])
                 self.assertEqual(protected['height'],264)
                 self.assertEqual(protected['width_mm'],60)
+
+
+    def test_bounded_projection_includes_reserved_overlay_outside_stream_slice(self):
+        from mdwnfr.layout_sync import LayoutDocumentSession
+        for direction in ('rtl','ltr'):
+            doc=handle({'method':'new'})['document']
+            doc['direction']=direction
+            block=register(264,60)
+            doc['items']=[word(['𓅓','𓏏']) for _ in range(8)]+[block,word(['𓈖'])]
+            mirror=LayoutDocumentSession()
+            full=mirror.open(doc)['layout']['pages'][0]
+            object_column=next(c for c in full['columns'] if any(p['id']==block['id'] for p in c['placements']))
+            # Reflow leaves empty reading slots in the protected band.
+            # Their viewport must still render the register, even though the
+            # zero-span seed appears later in logical stream order.
+            protected=next(p for p in object_column['placements'] if p['id']==block['id'])
+            probe=next(c for c in full['columns'] if c['index']!=object_column['index']
+                       and c['x']<protected['x']+protected['width_mm']
+                       and c['x']+c['width']>protected['x'])
+            window=mirror.columns(doc['id'],doc['revision'],0,probe['index'],1)['page']
+            self.assertTrue(any(p['id']==block['id'] for c in window['columns'] for p in c['placements']))
