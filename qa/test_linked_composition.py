@@ -209,3 +209,54 @@ class LinkedCompositionTests(unittest.TestCase):
         self.assertEqual(layout_document(session.document)["pages"],before["pages"])
         session.history("redo")
         self.assertEqual(session.document["relations"],adjusted["relations"])
+
+    def test_local_caption_direction_uses_actual_catalogue_facing(self):
+        from mdwnfr.document import artwork_catalog
+        for scope_direction in ("rtl","ltr"):
+            for native in ("left","right"):
+                asset=next((a for a in artwork_catalog().values() if a["native_facing"]==native),None)
+                if asset is None:
+                    continue
+                for flip in ("normal","mirror","auto"):
+                    with self.subTest(scope=scope_direction,native=native,flip=flip):
+                        doc=handle({"method":"new"})["document"]
+                        doc["direction"]=scope_direction
+                        art=clipart(asset["id"],30,flip=flip)
+                        caption=word(["𓅓","𓏏"])
+                        ordinary=word(["𓈖"])
+                        doc["items"]=[art,caption,ordinary]
+                        doc["relations"]=[relation(caption,art)]
+                        result=layout_document(doc)
+                        pos=placements(result)
+                        expected=native
+                        if pos[art["id"]]["resolved_flip"]=="mirror":
+                            expected="right" if native=="left" else "left"
+                        expected="ltr" if expected=="left" else "rtl"
+                        self.assertEqual(pos[caption["id"]]["direction"],expected)
+                        self.assertEqual(pos[ordinary["id"]].get("direction",scope_direction),scope_direction)
+                        self.assertEqual(doc["direction"],scope_direction)
+                        self.assertEqual(pos[caption["id"]]["signs"],caption["signs"])
+                        self.assertEqual(result,LayoutDocumentSession().open(doc)["layout"])
+                        printed=[p for s in print_plan(result)["sheets"] for c in s["page"]["columns"] for p in c["placements"] if p["id"]==caption["id"]]
+                        self.assertEqual(len(printed),1)
+                        self.assertEqual(printed[0]["direction"],expected)
+
+    def test_deferred_caption_direction_changes_only_after_adjust(self):
+        doc=handle({"method":"new"})["document"]
+        art=clipart("amun-ra",30,flip="normal")
+        caption=word(["𓅓","𓏏"])
+        doc["items"]=[art,caption]
+        doc["relations"]=[{**relation(caption,art),"pending":True}]
+        self.assertEqual(placements(layout_document(doc))[caption["id"]].get("direction","rtl"),"rtl")
+        fixed=transaction(doc,{"op":"adjust_pending_links"})
+        self.assertEqual(placements(layout_document(fixed))[caption["id"]]["direction"],"ltr")
+        self.assertEqual(fixed["items"],doc["items"])
+
+    def test_unknown_and_neutral_targets_use_scope_direction(self):
+        from mdwnfr.layout import _linked_word_direction
+        for direction in ("rtl","ltr"):
+            self.assertEqual(_linked_word_direction({"type":"image"},"mirror",direction),direction)
+            self.assertEqual(_linked_word_direction({"type":"register"},"normal",direction),direction)
+            neutral=next((a for a in artwork_catalog().values() if a["native_facing"]=="neutral"),None)
+            if neutral:
+                self.assertEqual(_linked_word_direction(clipart(neutral["id"]),"mirror",direction),direction)

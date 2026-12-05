@@ -544,7 +544,7 @@ function paintPageContent(slot,p,shell,scope=null,registerPath=[]){
     node.append(img);
     if(!item.composition_root_id)addObjectResizeHandles(node,item,c,p);
    }else{
-    drawQuadratInk(node,item.quadrat,item.color,item.bold,direction);
+    drawQuadratInk(node,item.quadrat,item.color,item.bold,item.direction||direction);
    }
    paper.append(node);
   }

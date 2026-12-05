@@ -179,6 +179,23 @@ def _physical_auto_flip(owner: dict, physical_x: float, page_w: float,
     return 'normal' if natural==inward else 'mirror'
 
 
+def _linked_word_direction(owner: dict, resolved_flip: str, scope_direction: str) -> str:
+    """Caption direction follows known physical facing, not the page direction.
+
+    Only catalogued art has authoritative facing metadata. Imported images and
+    neutral artwork fall back to their scope; never infer a person's orientation
+    from the fact that an arbitrary image is horizontally reflected.
+    """
+    if owner['type'] != 'clipart':
+        return scope_direction
+    facing = asset_for(owner)['native_facing']
+    if facing == 'neutral':
+        return scope_direction
+    if resolved_flip == 'mirror':
+        facing = 'right' if facing == 'left' else 'left'
+    return 'ltr' if facing == 'left' else 'rtl'
+
+
 def _logical_auto_flip(owner:dict, logical_x:float, image_w:float,
                        page_w:float, margins:dict, direction:str, papyrus:bool) -> str:
     physical_x=(margins['left']+logical_x if direction=='ltr' else
@@ -814,6 +831,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
         All members are editable canonical objects, not a rasterized group.
         """
         members, ink = [], []
+        caption_directions = {}
         pending_members = [(root,0.0,0.0,None)]
         cursor = 0
         while cursor < len(pending_members):
@@ -825,11 +843,12 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                 iw,ih=quad.width,quad.height
                 # A caption follows the local writing direction; individual
                 # glyphs are reserved rather than the full caption rectangle.
+                direction=caption_directions.get(parent,doc['direction'])
                 placement={'type':'word','id':item['id'],'signs':item['signs'],
                     'color':item.get('color','#192433'),'bold':item.get('bold',False),
-                    'quadrat':_quadrat_object_payload(item,quad)}
+                    'direction':direction,'quadrat':_quadrat_object_payload(item,quad)}
                 for glyph in quad.signs:
-                    gx=iw-glyph.x-glyph.width if doc['direction']=='rtl' else glyph.x
+                    gx=iw-glyph.x-glyph.width if direction=='rtl' else glyph.x
                     ink.append({'x':x+gx,'y':y+glyph.y,'width':glyph.width,'height':glyph.height,
                                 'word_id':item['id']})
             else:
@@ -844,6 +863,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                     # Never reflect the anchor positions along with image pixels.
                     face=_physical_auto_flip(item,0,0,doc['direction'],True)
                     placement.update(artwork_id=item.get('artwork_id'),flip=item['flip'],resolved_flip=face)
+                    caption_directions[item['id']]=_linked_word_direction(item,face,doc['direction'])
                     part.update(artwork_id=item.get('artwork_id'),flip=face)
                 else:
                     placement[kind]=geometry
@@ -1153,12 +1173,12 @@ def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: boo
     pos={p['id']:p for page in initial['pages'] for col in page['columns'] for p in col['placements']}
     width=initial['column_width_mm']
     gap=gap_for_column(width)
-    rtl=doc['direction']=='rtl'
     labels=[i for i in scoped['items'] if i['type']=='word']
     if len(labels)>64 or sum(len(i['signs']) for i in labels)>1024:
         raise DocumentError('Too much linked text for a single automatic adjustment')
     def rects(ident):
         p=pos[ident]
+        rtl=p.get('direction',doc['direction'])=='rtl'
         return [(p['x']+(p['width_mm']-g['x']-g['width'] if rtl else g['x']),
                  p['y']+g['y'],g['width'],g['height']) for g in p['quadrat']['signs']]
     def bounds(rectangles):
