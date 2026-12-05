@@ -82,11 +82,9 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   assert.match(await image.locator('img').getAttribute('src'),/^data:image\/png;base64,/);
   const beforeWidth=await image.evaluate(node=>parseFloat(node.style.width));
   await page.locator('#local-object').selectOption(imageId);
-  await page.locator('#stage-role').selectOption('figure');
-  await page.locator('#stage-body').fill('100');
-  await page.locator('#stage-reference').fill('3');
-  await page.locator('#stage-save-adjust').click();
-  await page.waitForFunction(()=>document.querySelector('#stage-summary').textContent.includes('1 calibrated figure'),null,{timeout:90000});
+  assert.equal(await page.locator('#stage-role,#stage-save-adjust,#local-link-resolve').count(),0);
+  await page.locator('#local-art-width').fill('18');
+  await page.locator('#local-save-art').click();
   await page.waitForFunction(({imageId,beforeWidth})=>{
    const node=document.querySelector('[data-child-id="'+imageId+'"]');
    return node&&Math.abs(parseFloat(node.style.width)-beforeWidth)>1;
@@ -97,7 +95,7 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await page.waitForFunction(({imageId,beforeWidth})=>Math.abs(parseFloat(document.querySelector('[data-child-id="'+imageId+'"]')?.style.width)-beforeWidth)<.01,{imageId,beforeWidth},{timeout:90000});
   await page.locator('#redo').click();
   await page.waitForFunction(({imageId,adjustedWidth})=>Math.abs(parseFloat(document.querySelector('[data-child-id="'+imageId+'"]')?.style.width)-adjustedWidth)<.01,{imageId,adjustedWidth},{timeout:90000});
-  assert.equal(await page.locator('#stage-role').inputValue(),'figure');
+  assert.equal(await page.locator('#stage-role').count(),0);
   assert.equal(await page.locator('.register-object').count(),1);
   assert.equal(await page.locator('.register-word').count(),2);
   // Link an existing local word to the embedded image, then move it using
