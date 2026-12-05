@@ -235,3 +235,37 @@ class RegisterTests(unittest.TestCase):
                           'command':{'op':'insert_table','rows':24,'columns':2,'width_mm':24}})
         self.assertEqual(session.document,before)
         self.assertFalse(session.undo)
+
+
+    def test_local_table_and_cartouche_geometry_commands_preserve_contents(self):
+        doc=self.doc()
+        block=register(130,140,fixed_width=True)
+        doc['items']=[block]
+        session=DocumentSession()
+        session.open(doc)
+        def edit(command):
+            return session.edit({'op':'edit_register','id':block['id'],'path':[block['id']],'command':command})
+        def items():
+            return session.document['items'][0]['items']
+        edit({'op':'insert_table','rows':2,'columns':2,'width_mm':24})
+        tid=items()[0]['id']
+        edit({'op':'set_table_cell','id':tid,'row':0,'column':0,'words':[['𓅓']]})
+        original=deepcopy(items()[0]['rows'][0][0])
+        edit({'op':'set_table_spec','id':tid,'rows':2,'columns':3,'style':{'border_style':'dashed'}})
+        edit({'op':'set_table_cell','id':tid,'row':1,'column':1,'mode':'formula','formula':'=2+3'})
+        edit({'op':'set_table_width','id':tid,'width_mm':40})
+        edit({'op':'set_nested_position','id':tid,'y_align':.4,'x_offset_mm':2})
+        self.assertEqual(items()[0]['rows'][0][0],original)
+        self.assertEqual(items()[0]['width_mm'],40)
+        self.assertEqual(items()[0]['rows'][1][1]['formula'],'=2+3')
+        edit({'op':'insert_cartouche','words':[['𓈖']]})
+        cart=deepcopy(items()[1])
+        edit({'op':'set_cartouche_orientation','id':cart['id'],'orientation':'horizontal'})
+        edit({'op':'replace_cartouche','id':cart['id'],'object':{**items()[1],'enclosure_padding_mm':2}})
+        edit({'op':'set_nested_position','id':cart['id'],'y_align':.6})
+        self.assertEqual(items()[1]['items'],cart['items'])
+        final=deepcopy(session.document)
+        self.assertEqual(layout_document(final),LayoutDocumentSession().open(final)['layout'])
+        session.history('undo')
+        session.history('redo')
+        self.assertEqual(session.document['items'],final['items'])

@@ -804,6 +804,17 @@ function updateHistoryState(){
  $('redo').disabled=!canRedo||!doc;
 }
 function editableStyleWords(selection=selectedItems()){
+ const local=currentLocalRegister();
+ if(local){
+  const item=local.items.find(i=>i.id===localSelectedId);
+  if(item?.type==='word')return [item];
+  if(item?.type==='cartouche')return item.items;
+  if(item?.type==='table'&&localCell?.id===item.id){
+   const cell=item.rows[localCell.row]?.[localCell.column];
+   return cell?.mode==='text'&&cell.id===localCell.cellId?cell.items:[];
+  }
+  return [];
+ }
  const direct=selection.filter(item=>item.type==='word');
  if(direct.length)return direct;
  if(selection.length!==1)return [];
@@ -1549,7 +1560,7 @@ function refreshLocalEditor(){
  $('register-update').disabled=!linked||Boolean(local);
  if(linked){$('register-height').value=selected.height_mm;$('register-width').value=selected.width_mm;}
  if(!local){if(localPath.length)resetLocalEditor();for(const node of $('pages').querySelectorAll('.local-selected'))node.classList.remove('local-selected');return;}
- const key=doc.id+':'+doc.revision+':'+localPath.join('/')+':'+localSelectedId;
+ const key=doc.id+':'+doc.revision+':'+localPath.join('/')+':'+localSelectedId+':'+(localCell?.cellId||'');
  if(key!==localFieldsKey){
   localFieldsKey=key;
   if(!local.items.some(i=>i.id===localSelectedId)){localSelectedId=null;localCell=null;localNestedWrite=false;}
@@ -1566,6 +1577,17 @@ function refreshLocalEditor(){
   const item=local.items.find(i=>i.id===localSelectedId);
   $('local-word-properties').hidden=item?.type!=='word';
   $('local-art-properties').hidden=!['image','clipart'].includes(item?.type);
+  $('local-table-properties').hidden=item?.type!=='table';
+  $('local-cartouche-properties').hidden=item?.type!=='cartouche';
+  if(item?.type==='table'){
+   $('local-table-rows').value=item.rows.length;
+   $('local-table-columns').value=item.rows[0].length;
+   $('local-table-border').value=item.style?.border_style||'solid';
+   const cell=localCell?.id===item.id?item.rows[localCell.row]?.[localCell.column]:null;
+   $('local-cell-properties').hidden=!cell;
+   $('local-cell-formula').value=cell?.mode==='formula'?cell.formula:'';
+  }else $('local-cell-properties').hidden=true;
+  if(item?.type==='cartouche')$('local-cartouche-orientation').value=item.orientation;
   $('local-enter').disabled=!['register','table','cartouche'].includes(item?.type);
   $('local-enter').textContent=item?.type==='cartouche'?'Write inside cartouche':item?.type==='table'?'Write in selected cell':'Enter selected register';
   $('local-up').disabled=localPath.length===1;
@@ -1643,8 +1665,9 @@ function editLocalSelection(){
 }
 async function editLocal(command){
  const local=currentLocalRegister();if(!local)return false;
- const path=localPath.slice(),id=localDocumentId;
- const result=await apply({op:'edit_register',id:path[0],path,command});
+ const path=localPath.slice(),id=localDocumentId,revision=doc.revision;
+ const result=await apply({op:'edit_register',id:path[0],path,command},
+  ()=>doc?.id===id&&doc.revision===revision&&JSON.stringify(localPath)===JSON.stringify(path)&&Boolean(currentLocalRegister()));
  if(result&&doc?.id===id)refreshLocalEditor();
  return result;
 }
@@ -1670,6 +1693,40 @@ $('local-save-art').onclick=()=>{
  const item=currentLocalRegister()?.items.find(i=>i.id===localSelectedId);
  if(!item||!['clipart','image'].includes(item.type))return;
  void editLocal({op:item.type==='image'?'set_image':'set_clipart',id:item.id,flip:$('local-art-flip').value});
+};
+$('local-table-save').onclick=async()=>{
+ const item=currentLocalRegister()?.items.find(i=>i.id===localSelectedId&&i.type==='table');
+ if(!item)return;
+ const rows=Number($('local-table-rows').value),columns=Number($('local-table-columns').value);
+ if(!Number.isInteger(rows)||!Number.isInteger(columns)||rows<1||rows>24||columns<1||columns>12){
+  status('Choose 1–24 rows and 1–12 columns',true);return;
+ }
+ // Shrinking must not silently discard authored cell contents.
+ if(item.rows.some((row,r)=>row.some((cell,c)=>(r>=rows||c>=columns)&&
+      (cell.mode==='formula'||cell.items?.length)))){
+  status('Clear the cells that would be removed before reducing the table',true);return;
+ }
+ await editLocal({op:'set_table_spec',id:item.id,rows,columns,
+  style:{...(item.style||{}),border_style:$('local-table-border').value}});
+};
+$('local-cell-save').onclick=async()=>{
+ const table=currentLocalRegister()?.items.find(i=>i.id===localSelectedId&&i.type==='table');
+ const cell=localCell?.id===table?.id?table?.rows[localCell.row]?.[localCell.column]:null;
+ if(!cell||cell.id!==localCell.cellId)return;
+ const formula=$('local-cell-formula').value.trim();
+ if(formula&&!formula.startsWith('=')){status('A formula must begin with =',true);return;}
+ if(cell.mode==='text'&&cell.items.length&&formula){
+  status('Clear the text cell before replacing it with a formula',true);return;
+ }
+ if(!formula&&cell.mode==='text')return;
+ await editLocal({op:'set_table_cell',id:table.id,row:localCell.row,column:localCell.column,
+  ...(formula?{mode:'formula',formula}:{mode:'text',words:[]})});
+};
+$('local-cartouche-orientation').onchange=async e=>{
+ const item=currentLocalRegister()?.items.find(i=>i.id===localSelectedId&&i.type==='cartouche');
+ if(!item)return;
+ if(!await editLocal({op:'set_cartouche_orientation',id:item.id,orientation:e.target.value}))
+  e.target.value=item.orientation;
 };
 $('local-delete').onclick=async()=>{
  const item=currentLocalRegister()?.items.find(i=>i.id===localSelectedId);if(!item)return;
@@ -1807,7 +1864,7 @@ function selectedComposition(){
  const linked=scope.relations?.some(r=>!r.pending&&(r.source_id===source||r.target_id===source));
  // Root independent objects have their own handles; local independent artwork
  // and registers share the scope-aware composition resize gesture.
- if(!item||(!linked&&!(local&&['clipart','image','register'].includes(item.type))))return null;
+ if(!item||(!linked&&!(local&&['clipart','image','register','table','cartouche'].includes(item.type))))return null;
  const relation=scope.relations.find(r=>!r.pending&&r.source_id===source);
  return {documentId:doc.id,revision:doc.revision,path,source,target:relation?.target_id??null};
 }
@@ -1816,7 +1873,7 @@ function localFreeMove(mode){
     JSON.stringify(localPath)!==JSON.stringify(mode.path))return null;
  const scope=currentLocalRegister();
  if(!scope||scope.relations.some(r=>!r.pending&&r.source_id===mode.source))return null;
- const item=scope.items.find(i=>i.id===mode.source&&['register','clipart','image'].includes(i.type));
+ const item=scope.items.find(i=>i.id===mode.source&&['register','clipart','image','table','cartouche'].includes(i.type));
  return item?{scope,item}:null;
 }
 async function commitLocalPosition(mode,delta,geometry){
@@ -1826,7 +1883,7 @@ async function commitLocalPosition(mode,delta,geometry){
  const {dx,dy}=delta;
  const {unit,room,top,margin}=geometry;
  const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
- const command={op:item.type==='register'?'set_nested_position':item.type==='image'?'set_image':'set_clipart',id:item.id};
+ const command={op:['register','table','cartouche'].includes(item.type)?'set_nested_position':item.type==='image'?'set_image':'set_clipart',id:item.id};
  if(Math.abs(dx)>=2){
   const offset=clamp((item.x_offset_mm||0)+(scope.direction==='rtl'?-dx:dx)/unit,-2000,2000);
   command.x_offset_mm=Math.round(offset*10)/10;
@@ -1845,7 +1902,7 @@ function resizeScope(mode){
  if(JSON.stringify(local?localPath:[])!==JSON.stringify(mode.path))return null;
  const scope=local||doc;
  if(!local&&!scope.relations?.some(r=>!r.pending&&(r.source_id===mode.source||r.target_id===mode.source)))return null;
- return scope.items.find(i=>i.id===mode.source&&['clipart','image','register'].includes(i.type))||null;
+ return scope.items.find(i=>i.id===mode.source&&['clipart','image','register','table','cartouche'].includes(i.type))||null;
 }
 function scheduleLinkHandle(){
  if(linkHandleFrame)return;
@@ -1914,10 +1971,14 @@ $('linked-resize-handle').addEventListener('pointerdown',event=>{
  const mode=selectedComposition(),item=mode&&resizeScope(mode);
  const source=mode&&linkNode(mode.path,mode.source);
  if(!item||!source)return;
- const b=source.getBoundingClientRect(),initial=item.width_mm;
+ const b=source.getBoundingClientRect();
  if(!b.width||!b.height)return;
- const isRegister=item.type==='register';
+ const isRegister=item.type==='register',isTable=item.type==='table',isCartouche=item.type==='cartouche';
  const parent=currentLocalRegister();
+ const parentBox=parent&&linkNode(mode.path.slice(0,-1),mode.path.at(-1))?.getBoundingClientRect();
+ const unit=parentBox?.height/parent?.height_mm;
+ if((isTable||isCartouche)&&!(unit>0))return;
+ const initial=isCartouche?(item.enclosure_padding_mm||0):isTable?(item.width_mm??b.width/unit):item.width_mm;
  const parentHeight=parent?.height_mm??doc.papyrus_height_mm;
  const localMargin=parent?Math.min(80,parentHeight/parent.style_profile.grid_rows):0;
  const availableHeight=parent?parentHeight-2*localMargin:
@@ -1933,13 +1994,18 @@ $('linked-resize-handle').addEventListener('pointerdown',event=>{
    width:Math.abs(dx)<2?initial:Math.max(20,Math.min(20000,Math.round((measuredWidth+dx/pixelsPerMm)*10)/10)),
    height:Math.abs(dy)<2?item.height_mm:Math.max(20,Math.min(maxHeight,Math.round((item.height_mm+dy/pixelsPerMm)*10)/10))
   };
+  if(isTable)return {width:Math.abs(dx)<2?initial:Math.max(15,Math.min(500,Math.round((b.width/unit+dx/unit)*10)/10))};
+  if(isCartouche){
+   const delta=(Math.abs(dx)>=Math.abs(dy)?dx:dy)/unit;
+   return {width:Math.max(0,Math.min(30,Math.round((initial+delta/2)*10)/10))};
+  }
   const sx=dx/b.width,sy=dy/b.height;
   return {width:Math.max(6,Math.min(300,Math.round(initial*(1+(Math.abs(sx)>=Math.abs(sy)?sx:sy))*10)/10))};
  };
  const update=delta=>{
   const size=proposed(delta);
-  const w=isRegister?(Math.abs(delta.dx)<2?b.width:size.width*pixelsPerMm):b.width*size.width/initial;
-  const h=isRegister?size.height*pixelsPerMm:b.height*size.width/initial;
+  const w=isRegister?(Math.abs(delta.dx)<2?b.width:size.width*pixelsPerMm):isTable?(Math.abs(delta.dx)<2?b.width:size.width*unit):isCartouche?Math.max(1,b.width+2*(size.width-initial)*unit):b.width*size.width/initial;
+  const h=isRegister?size.height*pixelsPerMm:isTable?b.height:isCartouche?Math.max(1,b.height+2*(size.width-initial)*unit):b.height*size.width/initial;
   preview.style.left=b.left+'px';preview.style.top=b.top+'px';
   preview.style.width=w+'px';preview.style.height=h+'px';
   preview.style.transform='';preview.hidden=false;
@@ -1952,9 +2018,11 @@ $('linked-resize-handle').addEventListener('pointerdown',event=>{
    const {width,height}=proposed(delta);
    if(width===initial&&(!isRegister||height===item.height_mm))return;
    const command=isRegister?{op:'replace_register',id:item.id,object:{...structuredClone(item),width_mm:width,height_mm:height}}:
+    isTable?{op:'set_table_width',id:item.id,width_mm:width}:
+    isCartouche?{op:'replace_cartouche',id:item.id,object:{...structuredClone(item),enclosure_padding_mm:width}}:
     {op:item.type==='image'?'set_image':'set_clipart',id:item.id,width_mm:width};
    const action=mode.path.length?{op:'edit_register',id:mode.path[0],path:mode.path,command}:command;
-   if(await apply(action,()=>Boolean(resizeScope(mode))))status(isRegister?'Register size saved':'Artwork size saved');
+   if(await apply(action,()=>Boolean(resizeScope(mode))))status(isRegister?'Register size saved':isTable?'Table width saved':isCartouche?'Cartouche enclosure saved':'Artwork size saved');
    scheduleLinkHandle();
   }}))reset();
 });
@@ -3800,6 +3868,24 @@ $('heading-role').onchange=async e=>{
      ()=>doc?.id===id&&doc.revision===revision&&JSON.stringify(currentLocalRegister()?localPath:[])===JSON.stringify(path)))updateHeadingControl();
 };
 function styleSelected(patch){
+ const local=currentLocalRegister();
+ if(local){
+  const owner=local.items.find(i=>i.id===localSelectedId);
+  if(owner?.type==='word')return editLocal({op:'set_styles',styles:[{id:owner.id,...patch}]});
+  if(!owner)return false;
+  const copy=structuredClone(owner);
+  if(owner.type==='cartouche'&&copy.items.length){
+   copy.items=copy.items.map(word=>({...word,...patch}));
+   return editLocal({op:'replace_cartouche',id:owner.id,object:copy});
+  }
+  if(owner.type==='table'&&localCell?.id===owner.id){
+   const cell=copy.rows[localCell.row]?.[localCell.column];
+   if(cell?.mode!=='text'||cell.id!==localCell.cellId||!cell.items.length)return false;
+   cell.items=cell.items.map(word=>({...word,...patch}));
+   return editLocal({op:'replace_table',id:owner.id,object:copy});
+  }
+  return false;
+ }
  const selected=selectedItems();
  const words=selected.filter(item=>item.type==='word');
  if(words.length)return apply({op:'set_styles',styles:words.map(item=>({id:item.id,...patch}))});
