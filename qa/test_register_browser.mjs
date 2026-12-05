@@ -49,8 +49,9 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await page.locator('#register-edit-content').click();
   await page.locator('#local-register-editor').waitFor({state:'visible'});
   await page.locator('#local-object').selectOption(ids[0]);
-  await page.locator('#local-ink').fill('#ac2533');
-  await page.locator('#local-save-word').click();
+  assert.equal(await page.locator('#local-ink,#local-save-word,#local-art-flip,#local-save-art').count(),0);
+  assert.equal(await page.locator('#register-height,#register-width,#register-update').count(),0);
+  await page.locator('#color-red').click();
   const child=page.locator('.register-word[data-child-id="'+ids[0]+'"]');
   await child.locator('svg text[fill="#ac2533"]').first().waitFor({state:'attached',timeout:90000});
   await openFormat();
@@ -187,7 +188,8 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
    await page.locator('#register-edit-content').click();
   }
   assert.equal(await page.locator('#local-new-height').count(),0);
-  await page.locator('#local-create-register').click();
+  assert.equal(await page.locator('#local-create-register').count(),0);
+  await page.locator('#insert-register').click();
   const nested=page.locator('.register-object[data-child-id]');
   await nested.waitFor({state:'visible',timeout:90000});
   const nestedId=await nested.getAttribute('data-child-id');

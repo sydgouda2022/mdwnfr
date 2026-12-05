@@ -831,7 +831,9 @@ function updateFormatState(){
  updateLinkControls();
  refreshLocalEditor();
  const selection=selectedItems();
- const clip=selection.length===1&&['clipart','image'].includes(selection[0]?.type)?selection[0]:null;
+ const local=currentLocalRegister();
+ const focused=local?local.items.find(item=>item.id===localSelectedId):selection.length===1?selection[0]:null;
+ const clip=['clipart','image'].includes(focused?.type)?focused:null;
  $('clipart-controls').hidden=!clip;
  if(clip)$('clipart-flip').value=clip.flip;
 
@@ -1552,13 +1554,9 @@ function refreshLocalEditor(){
  const local=currentLocalRegister();
  updateHeadingControl();
  $('local-register-editor').hidden=!local;
- for(const id of ['insert-register','register-wrap'])$(id).disabled=Boolean(local);
+ $('insert-register').disabled=!doc;
+ $('register-wrap').disabled=Boolean(local);
  for(const id of ['register-unwrap','register-edit-content','register-write'])$(id).disabled=!selectedRegister()||Boolean(local);
- const selected=selectedRegister();
- const linked=selected&&(doc?.relations||[]).some(r=>!r.pending&&(r.source_id===selected.id||r.target_id===selected.id));
- $('linked-register-geometry').hidden=!linked||Boolean(local);
- $('register-update').disabled=!linked||Boolean(local);
- if(linked){$('register-height').value=selected.height_mm;$('register-width').value=selected.width_mm;}
  if(!local){if(localPath.length)resetLocalEditor();for(const node of $('pages').querySelectorAll('.local-selected'))node.classList.remove('local-selected');return;}
  const key=doc.id+':'+doc.revision+':'+localPath.join('/')+':'+localSelectedId+':'+(localCell?.cellId||'');
  if(key!==localFieldsKey){
@@ -1576,7 +1574,6 @@ function refreshLocalEditor(){
   list.value=localSelectedId||'';
   const item=local.items.find(i=>i.id===localSelectedId);
   $('local-word-properties').hidden=item?.type!=='word';
-  $('local-art-properties').hidden=!['image','clipart'].includes(item?.type);
   $('local-table-properties').hidden=item?.type!=='table';
   $('local-cartouche-properties').hidden=item?.type!=='cartouche';
   if(item?.type==='table'){
@@ -1594,8 +1591,6 @@ function refreshLocalEditor(){
   $('local-delete').disabled=!item;
   const idx=local.items.indexOf(item);
   $('local-earlier').disabled=idx<=0;$('local-later').disabled=idx<0||idx>=local.items.length-1;
-  if(item?.type==='word')$('local-ink').value=item.color;
-  if(['clipart','image'].includes(item?.type)){$('local-art-flip').value=item.flip;}
   const targets=$('local-link-target');targets.replaceChildren(new Option('No target',''));
   for(const other of local.items.filter(o=>o.id!==item?.id&&['image','clipart','register'].includes(o.type)))
    targets.add(new Option(localObjectName(other),other.id));
@@ -1620,7 +1615,7 @@ function selectLocalItem(id){
  if(!local)return;
  localSelectedId=local.items.some(i=>i.id===id)?id:null;
  localWordEdit=false;localCell=null;localNestedWrite=false;buffer=[];editingId=null;
- refreshLocalEditor();renderComposer();
+ updateFormatState();renderComposer();
 }
 function selectLocalAtPoint(root,event){
  const path=JSON.stringify(localPath);
@@ -1640,7 +1635,7 @@ function selectLocalAtPoint(root,event){
    const row=Number(cell.dataset.row),column=Number(cell.dataset.column);
    const table=currentLocalRegister()?.items.find(i=>i.id===localSelectedId&&i.type==='table');
    const entry=table?.rows[row]?.[column];
-   if(entry){localCell={id:table.id,row,column,cellId:entry.id};localNestedWrite=true;refreshLocalEditor();openNestedKeyboard();}
+   if(entry){localCell={id:table.id,row,column,cellId:entry.id};localNestedWrite=true;updateFormatState();openNestedKeyboard();}
   }
  }else if(hit?.classList.contains('cartouche-object')){
   localNestedWrite=true;openNestedKeyboard();
@@ -1649,7 +1644,7 @@ function selectLocalAtPoint(root,event){
 function editLocalSelection(){
  const local=currentLocalRegister();
  const item=local?.items.find(i=>i.id===localSelectedId);
- if(item?.type==='register'){localPath=[...localPath,item.id];localSelectedId=null;localCell=null;localNestedWrite=false;refreshLocalEditor();renderComposer();return;}
+ if(item?.type==='register'){localPath=[...localPath,item.id];localSelectedId=null;localCell=null;localNestedWrite=false;updateFormatState();renderComposer();return;}
  if(item?.type==='table'){
   if(localCell?.id!==item.id){status('Tap a cell on the papyrus first',true);return;}
   localNestedWrite=true;openNestedKeyboard();return;
@@ -1684,16 +1679,10 @@ $('local-object').onchange=e=>selectLocalItem(e.target.value);
 $('local-enter').onclick=editLocalSelection;
 $('local-up').onclick=()=>{
  if(localPath.length<2)return;
- localSelectedId=localPath.pop();localWordEdit=false;localCell=null;localNestedWrite=false;buffer=[];refreshLocalEditor();renderComposer();
+ localSelectedId=localPath.pop();localWordEdit=false;localCell=null;localNestedWrite=false;buffer=[];updateFormatState();renderComposer();
 };
 $('local-edit-word').onclick=editLocalSelection;
-$('local-write').onclick=()=>{localWordEdit=false;localNestedWrite=false;localCell=null;refreshLocalEditor();openNestedKeyboard();};
-$('local-save-word').onclick=()=>editLocal({op:'set_word_style',id:localSelectedId,color:$('local-ink').value});
-$('local-save-art').onclick=()=>{
- const item=currentLocalRegister()?.items.find(i=>i.id===localSelectedId);
- if(!item||!['clipart','image'].includes(item.type))return;
- void editLocal({op:item.type==='image'?'set_image':'set_clipart',id:item.id,flip:$('local-art-flip').value});
-};
+$('local-write').onclick=()=>{selectLocalItem(null);openNestedKeyboard();};
 $('local-table-save').onclick=async()=>{
  const item=currentLocalRegister()?.items.find(i=>i.id===localSelectedId&&i.type==='table');
  if(!item)return;
@@ -1769,7 +1758,7 @@ function localArtworkWidth(local,aspect,preferred){
  // Initial size is a conservative engineering default, not a historical rule.
  return Math.max(6,Math.floor(Math.min(limit,preferred,available*aspect*.5)*10)/10);
 }
-$('local-create-register').onclick=async()=>{
+async function insertChildRegister(){
  const local=currentLocalRegister();if(!local)return;
  const available=localUsableHeight(local);
  if(available<20){status('This register is too short for a child register',true);return;}
@@ -1779,7 +1768,7 @@ $('local-create-register').onclick=async()=>{
   const child=currentLocalRegister()?.items[index];
   if(child?.type==='register'){selectLocalItem(child.id);closePanels();}
  }
-};
+}
 $('local-load-art').onclick=async()=>{
  try{
   await ensureArtworkCatalog();
@@ -2068,7 +2057,8 @@ function registerOptions(){
  return {height_mm:height,width_mm:height,direction:doc.direction,border:false};
 }
 $('insert-register').onclick=async()=>{
- if(!doc||currentLocalRegister())return;
+ if(!doc)return;
+ if(currentLocalRegister())return insertChildRegister();
  const index=doc.items.length;
  if(await apply({op:'insert_register',index,...registerOptions(),fixed_width:true})){
   selectWord(doc.items[index].id);closePanels();
@@ -2086,13 +2076,6 @@ $('register-wrap').onclick=async()=>{
  if(await apply({op:'wrap_register',index:range.start,count:range.end-range.start,...registerOptions()})){
   selectWord(doc.items[range.start].id);closePanels();
  }
-};
-$('register-update').onclick=async()=>{
- const item=selectedId?objectById(selectedId):null;
- if(item?.type!=='register'){status('Select a register to edit its geometry',true);return;}
- const object={...item,height_mm:Number($('register-height').value),
-  width_mm:Number($('register-width').value)};
- if(await apply({op:'replace_register',id:item.id,object}))closePanels();
 };
 $('register-unwrap').onclick=async()=>{
  const item=selectedId?objectById(selectedId):null;
@@ -2172,9 +2155,12 @@ function selectTableCell(tableId,row,column){
  }
 }
 $('insert-image').onclick=()=>beginInsertSheet('image');
-$('clipart-flip').onchange=e=>{
- const item=selectedItems().length===1?selectedItems()[0]:null;
- if(item?.type==='clipart'||item?.type==='image')apply({op:item.type==='image'?'set_image':'set_clipart',id:item.id,flip:e.target.value});
+$('clipart-flip').onchange=async e=>{
+ const local=currentLocalRegister(),selection=selectedItems();
+ const item=local?local.items.find(i=>i.id===localSelectedId):selection.length===1?selection[0]:null;
+ if(!['clipart','image'].includes(item?.type))return;
+ const command={op:item.type==='image'?'set_image':'set_clipart',id:item.id,flip:e.target.value};
+ if(!await (local?editLocal(command):apply(command)))updateFormatState();
 };
 // Hit-test already-computed layout geometry. This is interaction mapping, not
 // quadrat composition or visual-page layout. The Python engine owns the result.
