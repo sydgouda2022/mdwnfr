@@ -16,7 +16,7 @@ from .silhouette import free_sectors, free_word_starts, solid_object_mask, carto
 from .tables import typeset_table, paginate_table, TableError
 from .cartouches import typeset_cartouche, CartoucheError
 from .typography import divider_stroke_mm
-from .geometry import writing_scale, document_grid, word_ink_color
+from .geometry import writing_scale, document_grid, word_ink_color, divider_policy
 from .stage import stage_active, aligned_top
 
 MARGIN_MM = 18.0
@@ -239,6 +239,7 @@ def _pack_pages(doc: dict, columns: list[dict], width: float, page_width: float,
                 compact: bool = False, nested_masks: dict | None = None) -> list[dict]:
     margins = validated_margins(doc)
     gap = gap_for_column(width)
+    ruled_columns = divider_policy(doc.get('style_profile')) == 'occupied-columns'
     # Text columns alone consume writing slots. Floating objects are
     # zero-span overlays with independent silhouettes and clearance. Their
     # anchors may extend across several slots without reserving any of them.
@@ -334,7 +335,7 @@ def _pack_pages(doc: dict, columns: list[dict], width: float, page_width: float,
         # They stop near actual silhouette ink (not its rectangular frame)
         # and resume in unobstructed sectors after the shared column gap.
         artworks=[]
-        for col in positioned:
+        for col in positioned if ruled_columns else ():
             if col['kind']=='composition':
                 root=col['composition_root_id']
                 artworks.append({'id':root,'mask':nested_masks[root],
@@ -369,7 +370,7 @@ def _pack_pages(doc: dict, columns: list[dict], width: float, page_width: float,
         # Bridge only short normal inter-quadrat gaps, never a long
         # illustration-caused gap or unused lower part of a column.
         word_slots = {}
-        for col in positioned:
+        for col in positioned if ruled_columns else ():
             if col['kind'] != 'words' or not col['placements']:
                 continue
             index = round((col['x']-margins['left'])/width)

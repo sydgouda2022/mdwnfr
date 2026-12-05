@@ -61,12 +61,16 @@ class Grid:
 def default_style_profile() -> dict:
     return {"id": "middle-kingdom-draft-v1", "name": "Middle Kingdom (draft)",
             "period": "middle-kingdom", "status": "provisional",
-            "grid_rows": DEFAULT_GRID_ROWS, "reference_unit_mm": 15.0}
+            "grid_rows": DEFAULT_GRID_ROWS, "reference_unit_mm": 15.0,
+            "divider_policy": "occupied-columns"}
 
 
 def validate_style_profile(profile: dict) -> None:
-    if not isinstance(profile, dict) or set(profile) != set(default_style_profile()):
+    required = set(default_style_profile()) - {"divider_policy"}
+    if not isinstance(profile, dict) or set(profile) not in (required, required | {"divider_policy"}):
         raise ValueError("Invalid style profile snapshot")
+    if divider_policy(profile) not in ("occupied-columns", "none"):
+        raise ValueError("Invalid style divider policy")
     for key in ("id", "name", "period"):
         value = profile[key]
         if not isinstance(value, str) or not value.strip() or len(value) > 120:
@@ -111,3 +115,14 @@ def heading_types(profile: dict | None) -> tuple[str, ...]:
 
 def word_ink_color(item: dict) -> str:
     return "#ac2533" if item.get("heading") == "rubric" else item.get("color", "#192433")
+
+
+def divider_policy(profile: dict | None) -> str:
+    """Rules belong to the saved style, not independent drawing commands.
+
+    Occupied columns retain the established provisional geometry. Older
+    snapshots and unprofiled paper preserve their existing appearance.
+    No automatic horizontal rule is inferred merely from a red rubric or
+    an independent register. Those require an evidenced profile convention.
+    """
+    return (profile or {}).get("divider_policy", "occupied-columns")
