@@ -115,6 +115,20 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await expectAnchor(.45,.5);
   await openGeometry();await page.locator('#undo').click();await expectAnchor(.3,.4);
   await page.locator('#redo').click();await expectAnchor(.45,.5);
+  // Resize the owner without detaching the label or rewriting its anchor.
+  await art.press('Space');
+  if(await page.locator('#format-panel').isVisible())await page.locator('#format-toggle').click();
+  const resize=page.locator('#linked-resize-handle');
+  await resize.waitFor({state:'visible',timeout:90000});
+  const initialWidth=await art.evaluate(n=>parseFloat(n.style.width)),rb=await resize.boundingBox(),ab=await art.boundingBox();
+  const delta=Math.max(8,Math.round(ab.width*.2));
+  await page.mouse.move(rb.x+22,rb.y+22);await page.mouse.down();
+  await page.mouse.move(rb.x+22+delta,rb.y+22,{steps:6});await page.mouse.up();
+  await page.waitForFunction(({artId,initialWidth})=>parseFloat(document.querySelector('[data-id="'+artId+'"]')?.style.width)>initialWidth+1,{artId,initialWidth},{timeout:90000});
+  await expectAnchor(.45,.5);
+  await openGeometry();await page.locator('#undo').click();
+  await page.waitForFunction(({artId,initialWidth})=>Math.abs(parseFloat(document.querySelector('[data-id="'+artId+'"]')?.style.width)-initialWidth)<.01,{artId,initialWidth},{timeout:90000});
+  await expectAnchor(.45,.5);
   assert.deepEqual(errors,[]);
   console.log('PASS '+name+' semantic link, stage adjustment and visual anchor placement');
   await context.close();

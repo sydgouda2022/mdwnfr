@@ -51,6 +51,44 @@ class LinkedCompositionTests(unittest.TestCase):
         owners=[{p['id'] for c in s['page']['columns'] for p in c['placements']} for s in plan['sheets']]
         self.assertTrue(any({art['id'],label['id']}<=ids for ids in owners))
 
+    def test_linked_member_resize_preserves_parent_and_descendant_anchors(self):
+        for direction in ('rtl','ltr'):
+            doc,art,label,other=self.fixture(direction)
+            doc['relations']=[relation(other,art,'contained',.5,.2),relation(label,other,'label',.2,.1)]
+            before=deepcopy(doc)
+            resized=transaction(doc,{'op':'set_clipart','id':other['id'],'width_mm':20})
+            pos=placements(layout_document(resized))
+            self.assertEqual(resized['relations'],before['relations'])
+            self.assertEqual([i['id'] for i in resized['items']],[i['id'] for i in before['items']])
+            self.assertAlmostEqual(pos[other['id']]['x']-pos[art['id']]['x'],.5*pos[art['id']]['width_mm'],places=4)
+            self.assertAlmostEqual(pos[label['id']]['x']-pos[other['id']]['x'],4,places=4)
+            self.assertEqual(layout_document(resized),LayoutDocumentSession().open(resized)['layout'])
+
+    def test_text_conflict_is_derived_without_relocating_intentional_overlays(self):
+        for direction in ('rtl','ltr'):
+            doc,art,label,other=self.fixture(direction)
+            second=word(label['signs'])
+            doc['items']=[art,label,second,other]
+            doc['relations']=[relation(label,art),relation(second,art),relation(other,art,'contained',.2,.1)]
+            before=deepcopy(doc)
+            full=layout_document(doc)
+            pos=placements(full)
+            self.assertTrue(pos[art['id']]['linked_text_conflict'])
+            self.assertTrue(pos[label['id']]['linked_text_conflict'])
+            self.assertTrue(pos[second['id']]['linked_text_conflict'])
+            self.assertFalse(pos[other['id']].get('linked_text_conflict',False))
+            self.assertEqual(pos[label['id']]['x'],pos[second['id']]['x'])
+            self.assertEqual(doc,before)
+            self.assertEqual(full,LayoutDocumentSession().open(doc)['layout'])
+            separated=transaction(doc,{'op':'set_document','relations':[
+                relation(label,art),relation(second,art,x=1.5,y=.1),relation(other,art,'contained',.2,.1)]})
+            self.assertFalse(any(p.get('linked_text_conflict') for p in placements(layout_document(separated)).values()))
+            block=register(180,80,items=doc['items'])
+            block['relations']=doc['relations']
+            nested={**doc,'items':[block],'relations':[]}
+            inner=placements(layout_document(nested))[block['id']]['register']
+            self.assertTrue(placements({'pages':[inner]})[label['id']]['linked_text_conflict'])
+
     def test_linked_word_color_refreshes_cached_compact_layout(self):
         doc,art,label,_=self.fixture()
         mirror=LayoutDocumentSession()
