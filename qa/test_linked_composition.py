@@ -561,3 +561,46 @@ class LinkedCompositionTests(unittest.TestCase):
                     self.assertAlmostEqual(a,b,places=4)
                 self.assertEqual(fixed['items'],doc['items'])
                 self.assertEqual(after,LayoutDocumentSession().open(fixed)['layout'])
+
+
+    def test_shared_anchor_caption_wraps_in_figure_facing_order(self):
+        for facing in ('left','right'):
+            with self.subTest(facing=facing):
+                asset=next(a for a in artwork_catalog().values()
+                           if a['native_facing']==facing)
+                doc=handle({'method':'new'})['document']
+                art=clipart(asset['id'],12,flip='normal')
+                words=[word(['𓅓']) for _ in range(8)]
+                # The first column starts near the bottom of the writing
+                # frame. Further words must eventually start a new column.
+                block=register(60,90,items=[art,*words],fixed_width=True)
+                block['relations']=[{**relation(w,art,x=.5,y=0),'pending':True} for w in words]
+                doc['items']=[block]
+                fixed=transaction(doc,{'op':'adjust_document'})
+                page=placements(layout_document(fixed))[block['id']]['register']
+                pos=placements({'pages':[page]})
+                self.assertEqual(fixed['items'][0]['items'],block['items'])
+                self.assertFalse(any(p.get('linked_text_conflict') for p in pos.values()))
+                for a,b in zip(words,words[1:]):
+                    p,q=pos[a['id']],pos[b['id']]
+                    rtl=p['direction']=='rtl'
+                    same=abs((p['x']+p['width_mm']-q['x']-q['width_mm']) if rtl else (p['x']-q['x']))<1e-3
+                    forward=q['x']+q['width_mm']<=p['x']+1e-3 if rtl else q['x']>=p['x']+p['width_mm']-1e-3
+                    self.assertTrue((same and q['y']>=p['y']+p['height']-1e-3) or forward)
+                self.assertEqual(layout_document(fixed),LayoutDocumentSession().open(fixed)['layout'])
+
+    def test_ordered_caption_search_is_deterministic_in_nested_register(self):
+        doc=handle({'method':'new'})['document']
+        art=clipart('amun-ra',12,flip='normal')
+        words=[word(['𓅓']),word(['𓈖']),word(['𓏏']),word(['𓅓'])]
+        child=register(70,65,items=[art,*words],fixed_width=True)
+        child['relations']=[{**relation(w,art,x=.5,y=.1),'pending':True} for w in words]
+        parent=register(140,100,items=[child],fixed_width=True)
+        doc['items']=[parent]
+        baseline=deepcopy(doc)
+        a=transaction(doc,{'op':'adjust_document'})
+        b=transaction(deepcopy(doc),{'op':'adjust_document'})
+        self.assertEqual(a,b)
+        self.assertEqual(doc,baseline)
+        self.assertEqual(a['items'][0]['items'][0]['items'],child['items'])
+        self.assertEqual(layout_document(a),LayoutDocumentSession().open(a)['layout'])
