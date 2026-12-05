@@ -91,6 +91,30 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   },{artId,wordId},{timeout:90000});
   const [placedX,placedY]=await anchor();
   assert(Math.abs(placedX-.3)<.01);assert(Math.abs(placedY-.4)<.01);
+  // The dedicated 44px grip moves the relative anchor, never the logical stream.
+  const grip=page.locator('#linked-move-handle');
+  await grip.waitFor({state:'visible',timeout:90000});
+  const ownerBox=await art.boundingBox(),g=await grip.boundingBox();
+  assert.ok(g.width>=44&&g.height>=44);
+  const dx=ownerBox.width*.15,dy=ownerBox.height*.1;
+  await page.mouse.move(g.x+g.width/2,g.y+g.height/2);
+  await page.mouse.down();await page.mouse.move(g.x+g.width/2+dx,g.y+g.height/2+dy,{steps:5});
+  await page.locator('#linked-move-preview').waitFor({state:'visible'});
+  await page.keyboard.press('Escape');await page.mouse.up();
+  assert.equal(await page.locator('#linked-move-preview').isVisible(),false);
+  assert.deepEqual(await anchor(),[placedX,placedY]);
+  await grip.waitFor({state:'visible'});
+  const again=await grip.boundingBox();
+  await page.mouse.move(again.x+22,again.y+22);await page.mouse.down();
+  await page.mouse.move(again.x+22+dx,again.y+22+dy,{steps:6});await page.mouse.up();
+  const expectAnchor=async(x,y)=>page.waitForFunction(({artId,wordId,x,y})=>{
+   const a=document.querySelector('#pages [data-id="'+artId+'"]'),b=document.querySelector('#pages [data-id="'+wordId+'"]');
+   return a&&b&&Math.abs((parseFloat(b.style.left)-parseFloat(a.style.left))/parseFloat(a.style.width)-x)<.035&&
+    Math.abs((parseFloat(b.style.top)-parseFloat(a.style.top))/parseFloat(a.style.height)-y)<.025;
+  },{artId,wordId,x,y},{timeout:90000});
+  await expectAnchor(.45,.5);
+  await openGeometry();await page.locator('#undo').click();await expectAnchor(.3,.4);
+  await page.locator('#redo').click();await expectAnchor(.45,.5);
   assert.deepEqual(errors,[]);
   console.log('PASS '+name+' semantic link, stage adjustment and visual anchor placement');
   await context.close();

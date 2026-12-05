@@ -208,6 +208,8 @@
     <div id="selection-summary" class="visually-hidden" role="status" aria-live="polite">No selection</div>
     <!-- Like a document editor: select an embedded object and act directly.
          This compact strip shares the existing validated commands. -->
+    <button type="button" id="linked-move-handle" aria-label="Drag linked item" title="Drag linked item relative to its owner" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <div id="linked-move-preview" aria-hidden="true" hidden></div>
     <nav id="object-quick-actions" class="object-quick-actions" aria-label="Selected object actions" hidden>
       <button id="object-action-edit" type="button" aria-label="Edit selected object">Edit</button>
       <button id="object-action-copy" type="button" aria-label="Copy selected object">Copy</button>

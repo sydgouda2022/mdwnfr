@@ -100,6 +100,31 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   assert.equal(await page.locator('#stage-role').inputValue(),'figure');
   assert.equal(await page.locator('.register-object').count(),1);
   assert.equal(await page.locator('.register-word').count(),2);
+  // Link an existing local word to the embedded image, then move it using
+  // the same on-canvas grip without switching to root document geometry.
+  await openGeometry();
+  await page.locator('#local-object').selectOption(ids[0]);
+  await page.locator('#local-link-target').selectOption(imageId);
+  await page.locator('#local-link-x').fill('20');
+  await page.locator('#local-link-y').fill('20');
+  await page.locator('#local-link-save').click();
+  const waitLocalAnchor=async(x,y)=>page.waitForFunction(({imageId,wordId,x,y})=>{
+   const a=document.querySelector('[data-child-id="'+imageId+'"]'),b=document.querySelector('[data-child-id="'+wordId+'"]');
+   return a&&b&&Math.abs((parseFloat(b.style.left)-parseFloat(a.style.left))/parseFloat(a.style.width)-x)<.04&&
+    Math.abs((parseFloat(b.style.top)-parseFloat(a.style.top))/parseFloat(a.style.height)-y)<.04;
+  },{imageId,wordId:ids[0],x,y},{timeout:90000});
+  await waitLocalAnchor(.2,.2);
+  await page.locator('#format-toggle').click();
+  const grip=page.locator('#linked-move-handle');
+  await grip.waitFor({state:'visible'});
+  const g=await grip.boundingBox(),owner=await image.boundingBox();
+  // Touch-compatible target, real pointer drag. Account for integer pixels.
+  const dx=Math.round(owner.width*.5),dy=Math.round(owner.height*.5);
+  await page.mouse.move(g.x+22,g.y+22);await page.mouse.down();
+  await page.mouse.move(g.x+22+dx,g.y+22+dy,{steps:6});await page.mouse.up();
+  await waitLocalAnchor(.2+dx/owner.width,.2+dy/owner.height);
+  await openGeometry();await page.locator('#undo').click();await waitLocalAnchor(.2,.2);
+  await page.locator('#redo').click();await waitLocalAnchor(.2+dx/owner.width,.2+dy/owner.height);
   assert.deepEqual(errors,[]);
   // The active register uses the same direct-mode composer and commit path.
   await openGeometry();
