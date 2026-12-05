@@ -1660,7 +1660,7 @@ $('local-link-remove').onclick=()=>{
 $('local-create-register').onclick=()=>{
  const local=currentLocalRegister();if(!local)return;
  const height=Number($('local-new-height').value);
- void editLocal({op:'insert_register',height_mm:height,index:local.items.length});
+ void editLocal({op:'insert_register',height_mm:height,width_mm:height,direction:local.direction,border:false,index:local.items.length});
 };
 $('local-load-art').onclick=async()=>{
  try{
@@ -1732,8 +1732,8 @@ function selectedComposition(){
  const item=scope.items.find(i=>i.id===source);
  const linked=scope.relations?.some(r=>!r.pending&&(r.source_id===source||r.target_id===source));
  // Root independent objects have their own handles; local independent artwork
- // shares the scope-aware composition resize gesture.
- if(!item||(!linked&&!(local&&['clipart','image'].includes(item.type))))return null;
+ // and registers share the scope-aware composition resize gesture.
+ if(!item||(!linked&&!(local&&['clipart','image','register'].includes(item.type))))return null;
  const relation=scope.relations.find(r=>!r.pending&&r.source_id===source);
  return {documentId:doc.id,revision:doc.revision,path,source,target:relation?.target_id??null};
 }
@@ -1746,7 +1746,7 @@ function resizeScope(mode){
  if(JSON.stringify(local?localPath:[])!==JSON.stringify(mode.path))return null;
  const scope=local||doc;
  if(!local&&!scope.relations?.some(r=>!r.pending&&(r.source_id===mode.source||r.target_id===mode.source)))return null;
- return scope.items.find(i=>i.id===mode.source&&['clipart','image'].includes(i.type))||null;
+ return scope.items.find(i=>i.id===mode.source&&['clipart','image','register'].includes(i.type))||null;
 }
 function scheduleLinkHandle(){
  if(linkHandleFrame)return;
@@ -1806,29 +1806,45 @@ $('linked-resize-handle').addEventListener('pointerdown',event=>{
  if(!item||!source)return;
  const b=source.getBoundingClientRect(),initial=item.width_mm;
  if(!b.width||!b.height)return;
+ const isRegister=item.type==='register';
+ const parent=currentLocalRegister();
+ const parentHeight=parent?.height_mm??doc.papyrus_height_mm;
+ const localMargin=parent?Math.min(80,parentHeight/parent.style_profile.grid_rows):0;
+ const availableHeight=parent?parentHeight-2*localMargin:
+  (layoutCache?.pages?.[0]?.height??parentHeight)-(doc.margins_mm?.top??18)-(doc.margins_mm?.bottom??18);
+ const maxHeight=Math.max(20,Math.min(2000,availableHeight));
+ const pixelsPerMm=isRegister?b.height/item.height_mm:0;
+ const measuredWidth=isRegister?b.width/pixelsPerMm:0;
  const handle=$('linked-resize-handle'),preview=$('linked-move-preview');
  linkDrag=mode;
  const reset=()=>{preview.hidden=true;preview.style.transform='';handle.style.transform='';linkDrag=null;scheduleLinkHandle();};
  const proposed=({dx,dy})=>{
+  if(isRegister)return {
+   width:Math.abs(dx)<2?initial:Math.max(20,Math.min(20000,Math.round((measuredWidth+dx/pixelsPerMm)*10)/10)),
+   height:Math.abs(dy)<2?item.height_mm:Math.max(20,Math.min(maxHeight,Math.round((item.height_mm+dy/pixelsPerMm)*10)/10))
+  };
   const sx=dx/b.width,sy=dy/b.height;
-  return Math.max(6,Math.min(300,Math.round(initial*(1+(Math.abs(sx)>=Math.abs(sy)?sx:sy))*10)/10));
+  return {width:Math.max(6,Math.min(300,Math.round(initial*(1+(Math.abs(sx)>=Math.abs(sy)?sx:sy))*10)/10))};
  };
  const update=delta=>{
-  const scale=proposed(delta)/initial;
+  const size=proposed(delta);
+  const w=isRegister?(Math.abs(delta.dx)<2?b.width:size.width*pixelsPerMm):b.width*size.width/initial;
+  const h=isRegister?size.height*pixelsPerMm:b.height*size.width/initial;
   preview.style.left=b.left+'px';preview.style.top=b.top+'px';
-  preview.style.width=b.width*scale+'px';preview.style.height=b.height*scale+'px';
+  preview.style.width=w+'px';preview.style.height=h+'px';
   preview.style.transform='';preview.hidden=false;
-  handle.style.transform='translate('+b.width*(scale-1)+'px,'+b.height*(scale-1)+'px)';
+  handle.style.transform='translate('+(w-b.width)+'px,'+(h-b.height)+'px)';
  };
  if(!trackObjectPointer(event,{node:handle,escapeCancels:true,onMove:update,onCancel:reset,
   onFinish:async delta=>{
    reset();
    if(!delta.moved)return;
-   const width=proposed(delta);
-   if(width===initial)return;
-   const command={op:item.type==='image'?'set_image':'set_clipart',id:item.id,width_mm:width};
+   const {width,height}=proposed(delta);
+   if(width===initial&&(!isRegister||height===item.height_mm))return;
+   const command=isRegister?{op:'replace_register',id:item.id,object:{...structuredClone(item),width_mm:width,height_mm:height}}:
+    {op:item.type==='image'?'set_image':'set_clipart',id:item.id,width_mm:width};
    const action=mode.path.length?{op:'edit_register',id:mode.path[0],path:mode.path,command}:command;
-   if(await apply(action,()=>Boolean(resizeScope(mode))))status('Artwork size saved');
+   if(await apply(action,()=>Boolean(resizeScope(mode))))status(isRegister?'Register size saved':'Artwork size saved');
    scheduleLinkHandle();
   }}))reset();
 });
