@@ -426,7 +426,8 @@ def _quadrat_object_payload(item: dict, quad) -> dict:
 def _layout(doc: dict, glyph_metrics: dict | None,
             previous: tuple[dict, dict, dict | None] | None,
             compact: bool = False, *, register_projection: bool = False,
-            text_prefix: list[dict] | None = None, start_index: int = 0) -> tuple[dict, dict]:
+            text_prefix: list[dict] | None = None, start_index: int = 0,
+            reserved_objects: dict | None = None, protect_objects: bool = True) -> tuple[dict, dict]:
     """Object-sequence compositor.
 
     Persistent document objects know nothing about pages or columns. A single
@@ -475,8 +476,15 @@ def _layout(doc: dict, glyph_metrics: dict | None,
     columns = deepcopy(text_prefix) if text_prefix else []
     if columns:
         stats.update(mode='papyrus_text_prefix',reused_prefix_columns=len(columns),start_index=start_index)
-    nested_masks = {}
-    obstacles = []
+    # First pass chooses object anchors against other protected objects.
+    # Only if preceding ink blocks a chosen anchor, repeat the SAME text
+    # compositor with every protected silhouette already reserved.
+    priority = (protect_objects and papyrus and doc.get('style_profile') is not None
+                and text_prefix is None and reserved_objects is None)
+    reserved = {} if priority else None
+    needs_protected_reflow = False
+    nested_masks = {} if reserved_objects is None else dict(reserved_objects['masks'])
+    obstacles = [] if reserved_objects is None else list(reserved_objects['obstacles'])
     relations = [r for r in doc.get('relations') or [] if not r.get('pending')]
     objects = {obj['id']:obj for obj in doc['items']}
     linked_sources = {r['source_id'] for r in relations}
@@ -905,7 +913,15 @@ def _layout(doc: dict, glyph_metrics: dict | None,
         silhouette, never an enclosing group of reserved columns, restricts
         subsequent quadrat origins. Already placed glyphs constrain the anchor.
         """
-        nonlocal slot,lane_cursor,lane_start
+        nonlocal slot,lane_cursor,lane_start,needs_protected_reflow
+        if reserved_objects is not None:
+            # Reinsert the exact zero-span object seed at its logical stream
+            # event. Offset is relative to the *new* text cursor; its absolute
+            # reading-axis anchor remains the one chosen in the first pass.
+            for absolute,seed in reserved_objects['seeds'][item['id']]:
+                columns.append({**seed,'slot_offset':absolute-slot})
+                stats['computed_columns']+=1
+            return
         composite=item['id'] in children
         fragments=measure_composition(item) if composite else measure(item)
         art_id=None if composite else item.get('artwork_id')
@@ -975,7 +991,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                             slot_left=px,slot_right=px+pw,top=y,bottom=y+h,
                             clearance=clearance,flip=facing,image_top=wanted_y))
                         for px,y,pw,h in preceding if px<x+iw+clearance and px+pw>x-clearance)
-                    if clashes_word:continue
+                    if clashes_word and not priority:continue
                     if any(silhouettes_collide(
                             {'x':px,'y':py,'width':pw,'height':ph,'mask':mask,
                              'flip':flip,'artwork_id':aid},
@@ -985,7 +1001,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                             clearance)
                             for aid,mask,pw,ph,px,flip,py in obstacles):
                         continue
-                    return candidate,x,new
+                    return candidate,x,new,clashes_word
                 return None
 
             placement_plan=choose_anchor()
@@ -1003,7 +1019,9 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                 placement_plan=choose_anchor()
             if placement_plan is None:
                 raise DocumentError('Object has no collision-free anchor')
-            anchor,x,new_obstacle=placement_plan
+            anchor,x,new_obstacle,clashes_word=placement_plan
+            if priority and clashes_word:
+                needs_protected_reflow=True
             if composite:
                 placement=None  # full member geometry is retained in this small linked column
             elif compact:
@@ -1036,6 +1054,8 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                 seed['table_fragment_index']=fragment_index
             elif item['type']=='table':seed['table_fragment_index']=0
             columns.append(seed)
+            if priority:
+                reserved.setdefault(item['id'],[]).append((anchor,seed))
             stats['computed_columns']+=1
             obstacles.append(new_obstacle)
             origin_cache.clear()
@@ -1050,6 +1070,18 @@ def _layout(doc: dict, glyph_metrics: dict | None,
         else:
             place_object(item)
     finish_lane()
+    if priority and needs_protected_reflow:
+        # Multi-fragment tables currently use page-continuation mechanics;
+        # do not freeze their overlapping local slot counters. Keep their
+        # established layout until continuation anchors are unified.
+        if any(len(seeds)>1 for seeds in reserved.values()):
+            return _layout(doc,metrics,None,compact,register_projection=register_projection,
+                           protect_objects=False)
+        result, final_stats = _layout(doc,metrics,None,compact,
+            register_projection=register_projection,protect_objects=False,
+            reserved_objects={'seeds':reserved,'masks':nested_masks,'obstacles':obstacles})
+        final_stats['mode']='protected_object_reflow'
+        return result, final_stats
     pages = _pack_pages(doc,columns,width,page_width,page_height,capacity,compact,nested_masks)
     result = {'document_id':doc['id'],'revision':doc['revision'],
               'font_size_pt':doc['font_size_pt'],'direction':doc['direction'],
