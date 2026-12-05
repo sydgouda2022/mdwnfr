@@ -1658,10 +1658,26 @@ $('local-link-save').onclick=()=>{
 $('local-link-remove').onclick=()=>{
  const local=currentLocalRegister();if(local&&localSelectedId)void editLocal({op:'set_document',relations:local.relations.filter(r=>r.source_id!==localSelectedId)});
 };
-$('local-create-register').onclick=()=>{
+function localUsableHeight(local){
+ return local.height_mm-2*Math.min(80,local.height_mm/local.style_profile.grid_rows);
+}
+function localArtworkWidth(local,aspect,preferred){
+ const available=localUsableHeight(local);
+ const limit=Math.min(300,available*aspect);
+ if(!Number.isFinite(limit)||limit<6)throw Error('Artwork cannot fit inside this register at the minimum width');
+ // Initial size is a conservative engineering default, not a historical rule.
+ return Math.max(6,Math.floor(Math.min(limit,preferred,available*aspect*.5)*10)/10);
+}
+$('local-create-register').onclick=async()=>{
  const local=currentLocalRegister();if(!local)return;
- const height=Number($('local-new-height').value);
- void editLocal({op:'insert_register',height_mm:height,width_mm:height,direction:local.direction,border:false,index:local.items.length});
+ const available=localUsableHeight(local);
+ if(available<20){status('This register is too short for a child register',true);return;}
+ const height=Math.min(30,Math.max(20,Math.floor(available/2*10)/10));
+ const index=local.items.length;
+ if(await editLocal({op:'insert_register',height_mm:height,width_mm:height,direction:local.direction,border:false,index})){
+  const child=currentLocalRegister()?.items[index];
+  if(child?.type==='register'){selectLocalItem(child.id);closePanels();}
+ }
 };
 $('local-load-art').onclick=async()=>{
  try{
@@ -1674,11 +1690,19 @@ $('local-load-art').onclick=async()=>{
 $('local-add-art').onclick=async()=>{
  const art=artworkById.get($('local-art-choice').value),local=currentLocalRegister();
  if(!art||!local)return;
- const path=localPath.join('/'),identity=doc.id;
+ const path=localPath.join('/'),identity=doc.id,revision=doc.revision;
  try{
   const embedded=await prepareCatalogueArtwork(art);
-  if(doc?.id!==identity||localPath.join('/')!==path||!currentLocalRegister())return;
-  await editLocal({op:'insert_clipart',artwork_id:art.id,embedded,width_mm:Number($('local-new-art-width').value)});
+  const scope=currentLocalRegister();
+  if(doc?.id!==identity||doc.revision!==revision||localPath.join('/')!==path||!scope){
+   status('Register changed; choose the artwork again',true);return;
+  }
+  const width=localArtworkWidth(scope,art.default_width_mm/art.default_height_mm,Math.min(20,art.default_width_mm));
+  const index=scope.items.length;
+  if(await editLocal({op:'insert_clipart',artwork_id:art.id,embedded,width_mm:width,index})){
+   const child=currentLocalRegister()?.items[index];
+   if(child?.type==='clipart'){selectLocalItem(child.id);closePanels();}
+  }
  }catch(e){status('Artwork: '+e.message,true);}
 };
 $('local-image-choose').onclick=()=>$('local-image-file').click();
@@ -1686,14 +1710,19 @@ $('local-image-file').addEventListener('change',async event=>{
  const file=event.target.files?.[0];event.target.value='';
  if(!file||!currentLocalRegister()||$('local-image-choose').disabled)return;
  const path=JSON.stringify(localPath),identity=doc.id,revision=doc.revision;
- const width=Number($('local-new-art-width').value);
  $('local-image-choose').disabled=true;
  try{
   const image=await prepareImportedImage(file);
   if(doc?.id!==identity||doc.revision!==revision||JSON.stringify(localPath)!==path||!currentLocalRegister()){
    status('Register changed; choose the image again',true);return;
   }
-  if(await editLocal({op:'insert_image',...image,width_mm:width}))status('Image added to register');
+  const scope=currentLocalRegister(),index=scope.items.length;
+  const width=localArtworkWidth(scope,image.pixel_width/image.pixel_height,12);
+  if(await editLocal({op:'insert_image',...image,width_mm:width,index})){
+   const child=currentLocalRegister()?.items[index];
+   if(child?.type==='image'){selectLocalItem(child.id);closePanels();}
+   status('Image added to register');
+  }
  }catch(error){status('Image: '+error.message,true);}
  finally{$('local-image-choose').disabled=false;}
 });

@@ -72,7 +72,7 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
    const ctx=canvas.getContext('2d');ctx.fillStyle='#4686aa';ctx.fillRect(0,0,32,32);
    return canvas.toDataURL('image/png').split(',')[1];
   });
-  await page.locator('#local-new-art-width').fill('12');
+  assert.equal(await page.locator('#local-new-art-width').count(),0);
   await page.locator('#local-image-file').setInputFiles({name:'diagram.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
   const localChoice=page.locator('#local-object option').filter({hasText:'diagram.png'});
   await localChoice.waitFor({state:'attached',timeout:90000});
@@ -81,6 +81,7 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await image.locator('img').waitFor({state:'visible',timeout:90000});
   assert.match(await image.locator('img').getAttribute('src'),/^data:image\/png;base64,/);
   const beforeWidth=await image.evaluate(node=>parseFloat(node.style.width));
+  await openGeometry();
   await page.locator('#local-object').selectOption(imageId);
   assert.equal(await page.locator('#stage-role,#stage-save-adjust,#local-link-resolve').count(),0);
   assert.equal(await page.locator('#local-art-width').count(),0);
@@ -142,6 +143,7 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await waitLocalAnchor(.2+dx/owner.width,.2+dy/owner.height);
   await openGeometry();await page.locator('#undo').click();await waitLocalAnchor(.2,.2);
   await page.locator('#redo').click();await waitLocalAnchor(.2+dx/owner.width,.2+dy/owner.height);
+  await openGeometry();
   await page.locator('#local-object').selectOption(imageId);
   await page.locator('#wordcount').click();
   const resize=page.locator('#linked-resize-handle');
@@ -176,11 +178,12 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
    await openGeometry();
    await page.locator('#register-edit-content').click();
   }
-  await page.locator('#local-new-height').fill('30');
+  assert.equal(await page.locator('#local-new-height').count(),0);
   await page.locator('#local-create-register').click();
   const nested=page.locator('.register-object[data-child-id]');
   await nested.waitFor({state:'visible',timeout:90000});
   const nestedId=await nested.getAttribute('data-child-id');
+  await openGeometry();
   await page.locator('#local-object').selectOption(nestedId);
   await page.locator('#wordcount').click();
   const nr=page.locator('#linked-resize-handle');
