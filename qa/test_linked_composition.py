@@ -387,3 +387,21 @@ class LinkedCompositionTests(unittest.TestCase):
             session.edit({'op':'adjust_document'})
         self.assertEqual(session.document,before)
         self.assertEqual(session.undo,[])
+
+
+    def test_active_and_pending_links_share_scope_without_dangling_preflight(self):
+        from mdwnfr.session import DocumentSession
+        doc,art,active,new=self.fixture()
+        new=word(['𓈖'])
+        doc['items']=[art,active,new]
+        doc['relations']=[relation(active,art)]
+        session=DocumentSession()
+        session.open(doc)
+        pending={**relation(new,art,x=.5,y=.2),'pending':True}
+        session.edit({'op':'set_document','relations':[doc['relations'][0],pending]})
+        self.assertEqual(session.document['relations'][1],pending)
+        self.assertNotIn('linked_to',placements(layout_document(session.document))[new['id']])
+        session.history('undo')
+        self.assertEqual(session.document['relations'],doc['relations'])
+        session.history('redo')
+        self.assertEqual(session.document['relations'][1],pending)

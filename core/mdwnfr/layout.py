@@ -1162,7 +1162,10 @@ def validate_linked_geometry(before: dict | None, after: dict, *,
         previous=[obj for obj in prior.get('items',[]) if obj['id'] in endpoints]
         if (relations != prior.get('relations') or relevant != previous
                 or any(after.get(k)!=prior.get(k) for k in LAYOUT_PARAMETERS)):
-            candidate={**after,'items':relevant}
+            # Pending links are deliberately outside this reduced geometry
+            # scope. The complete document was structurally validated before
+            # preflight; retaining deferred edges here creates dangling IDs.
+            candidate={**after,'items':relevant,'relations':relations}
             _layout(candidate,None,None,register_projection=register_projection)
     # Changed register streams own separate geometry; inspect only altered
     # branches. A relationship nested two or more levels is equally protected.

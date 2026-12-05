@@ -3329,6 +3329,7 @@ function updateSemanticLinkActions(){
 function cancelSemanticLinkPick(){
  pendingLinkPick=null;
  $('pages').classList.remove('choosing-link-target');
+ for(const node of $('pages').querySelectorAll('.visual-link-target'))node.classList.remove('visual-link-target');
  scheduleLinkHandle();
 }
 function beginVisualLinkPick(sources,path=[]){
@@ -3340,6 +3341,10 @@ function beginVisualLinkPick(sources,path=[]){
  hideEditMenu();closePanels();
  pendingLinkPick={id:doc.id,revision:doc.revision,path:path.slice(),sources:sources.map(w=>w.id),text};
  $('pages').classList.add('choosing-link-target');
+ for(const item of scope.items){
+  if(!['clipart','image','register'].includes(item.type)||sources.some(source=>source.id===item.id))continue;
+  linkNode(path,item.id)?.classList.add('visual-link-target');
+ }
  scheduleLinkHandle();
  status('Tap an image, artwork or register to link the selection; Escape cancels');
 }
@@ -3388,6 +3393,27 @@ document.addEventListener('click',async e=>{
   const item=id&&scope.items.find(w=>w.id===id);
   if(item&&['clipart','image','register'].includes(item.type)){target=item;break;}
   node=node.parentElement;
+ }
+ // Register descendants are intentionally pointer-transparent in normal
+ // editing. Resolve a local target against the exact current scope and
+ // canonical painted rectangles when the outer register receives the tap.
+ if(!target&&mode.path.length){
+  const outer=linkNode([],mode.path[0]);
+  const parent=linkNode(mode.path.slice(0,-1),mode.path.at(-1));
+  const contains=(node)=>{
+   const b=node?.getBoundingClientRect();
+   return b&&e.clientX>=b.left&&e.clientX<=b.right&&e.clientY>=b.top&&e.clientY<=b.bottom;
+  };
+  if(outer?.contains(e.target)&&contains(parent)){
+   const hits=[...parent.querySelectorAll('[data-register-path]')].filter(n=>
+    n.dataset.registerPath===key&&contains(n));
+   for(const n of hits.reverse()){
+    const item=scope.items.find(w=>w.id===n.dataset.childId);
+    if(item&&['clipart','image','register'].includes(item.type)&&!mode.sources.includes(item.id)){
+     target=item;break;
+    }
+   }
+  }
  }
  if(!target||mode.sources.includes(target.id)){
   status('Choose another image, artwork or register in this scope',true);return;
