@@ -459,7 +459,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
         stats.update(mode='papyrus_text_prefix',reused_prefix_columns=len(columns),start_index=start_index)
     nested_masks = {}
     obstacles = []
-    relations = doc.get('relations') or []
+    relations = [r for r in doc.get('relations') or [] if not r.get('pending')]
     objects = {obj['id']:obj for obj in doc['items']}
     linked_sources = {r['source_id'] for r in relations}
     children = {}
@@ -1032,7 +1032,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
               'font_size_pt':doc['font_size_pt'],'direction':doc['direction'],
               'column_width_mm':width,'surface':surface,
               'margins_mm':margins,'pages':pages,'warnings':warnings,
-              'relations':deepcopy(doc.get('relations') or [])}
+              'relations':deepcopy(relations)}
     return result,stats
 
 
@@ -1096,7 +1096,7 @@ def validate_linked_geometry(before: dict | None, after: dict, *,
     An ordinary text edit outside the relationship graph does not recompose
     the linked groups here; unrelated text remains the layout worker's job.
     """
-    relations=after.get('relations') or []
+    relations=[r for r in after.get('relations') or [] if not r.get('pending')]
     prior=before or {}
     endpoints={r[k] for r in relations for k in ('source_id','target_id')}
     endpoints.update(obj['id'] for obj in after['items'] if stage_active(obj))
@@ -1128,7 +1128,8 @@ def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: boo
     legal axis displacement. This bounded search is not a global optimizer.
     Failure is atomic; the caller commits only after canonical validation.
     """
-    relations=doc.get('relations') or []
+    all_relations=doc.get('relations') or []
+    relations=[r for r in all_relations if not r.get('pending')]
     parents={r['source_id']:r for r in relations}
     children={}
     for relation in relations:
@@ -1213,12 +1214,46 @@ def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: boo
             raise DocumentError('No legal automatic linked-text adjustment; move or resize the composition manually')
     if not changed:
         raise DocumentError('No linked text overlaps in the selected composition')
-    revised=[{**r,'anchor':changed[r['source_id']]} if r['source_id'] in changed else r for r in relations]
-    repaired={**scoped,'relations':[r for r in revised if r['source_id'] in ids]}
+    revised=[{**r,'anchor':changed[r['source_id']]} if r['source_id'] in changed else r for r in all_relations]
+    repaired={**scoped,'relations':[r for r in revised if r['source_id'] in ids and not r.get('pending')]}
     verified=_layout(repaired,None,None,register_projection=register_projection)[0]
     if any(p.get('linked_text_conflict') for page in verified['pages'] for c in page['columns'] for p in c['placements']):
         raise DocumentError('Automatic adjustment did not resolve every linked-text overlap')
     return revised
+
+
+def adjust_pending_links(doc: dict, *, register_projection: bool = False) -> list:
+    """Activate deferred text links atomically, then resolve word overlaps.
+
+    This is the first constraint-solving step, not the final historical
+    composition solver. A neutral anchor is an initial placement candidate;
+    the existing bounded resolver handles overlaps. Never change object sizes.
+    """
+    relations=doc.get('relations') or []
+    pending=[r for r in relations if r.get('pending')]
+    if not pending:
+        raise DocumentError('No text links awaiting adjustment')
+    if len(pending)>64:
+        raise DocumentError('Adjust at most 64 newly linked words per scope')
+    revised=[{k:v for k,v in r.items() if k!='pending'} if r.get('pending') else deepcopy(r) for r in relations]
+    candidate={**doc,'relations':revised}
+    parents={r['source_id']:r['target_id'] for r in revised}
+    roots=set()
+    for r in pending:
+        root=r['target_id']
+        while root in parents:
+            root=parents[root]
+        roots.add(root)
+    for root in sorted(roots):
+        snapshot=_layout(candidate,None,None,register_projection=register_projection)[0]
+        if any(p['id']==root and p.get('linked_text_conflict')
+               for page in snapshot['pages'] for col in page['columns'] for p in col['placements']):
+            candidate['relations']=resolve_linked_text(candidate,root,register_projection=register_projection)
+    verified=_layout(candidate,None,None,register_projection=register_projection)[0]
+    if any(p['id'] in roots and p.get('linked_text_conflict')
+           for page in verified['pages'] for col in page['columns'] for p in col['placements']):
+        raise DocumentError('Linked text cannot be adjusted within the current constraints')
+    return candidate['relations']
 
 
 def layout_document(doc: dict, glyph_metrics: dict | None = None) -> dict:

@@ -383,7 +383,9 @@ def validate_relations(items: list[dict], relations: list) -> None:
     edges = {}
     seen = set()
     for relation in relations:
-        if not isinstance(relation, dict) or set(relation) != {"source_id", "target_id", "kind", "anchor"}:
+        required = {"source_id", "target_id", "kind", "anchor"}
+        if (not isinstance(relation, dict) or set(relation) not in (required, required | {"pending"})
+                or ("pending" in relation and relation["pending"] is not True)):
             raise DocumentError("Invalid semantic relationship record")
         source, target = relation["source_id"], relation["target_id"]
         if not isinstance(source, str) or not isinstance(target, str) or source == target or source not in by_id or target not in by_id:
@@ -394,6 +396,8 @@ def validate_relations(items: list[dict], relations: list) -> None:
             raise DocumentError("Linked members use relative anchors; set independent alignment to Free first")
         if kind not in ("label", "speech", "describes", "attached", "contained"):
             raise DocumentError("Invalid relationship kind")
+        if relation.get("pending") and kind not in ("label", "speech", "describes"):
+            raise DocumentError("Only text relationships can await adjustment")
         if kind in ("label", "speech", "describes"):
             if by_id[source]["type"] != "word" or by_id[target]["type"] not in ("clipart", "image", "register"):
                 raise DocumentError("Linked text requires a word and an artistic target")
@@ -593,7 +597,7 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
         allowed={'insert_word','replace_signs','set_word_style','set_styles','delete','move',
                  'insert_register','replace_register','wrap_register','insert_existing','splice',
                  'insert_clipart','insert_image','set_clipart','set_image','set_nested_position',
-                 'set_stage','adjust_scene','set_document','resolve_linked_text'}
+                 'set_stage','adjust_scene','set_document','resolve_linked_text','adjust_pending_links'}
         if command.get('op') not in allowed or 'base_revision' in command:
             raise DocumentError('Unsupported local register command')
         if command['op']=='set_document' and set(command)-{'op','relations','direction','style_profile','font_size_pt'}:
@@ -938,6 +942,9 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
     elif op == "resolve_linked_text":
         from .layout import resolve_linked_text
         result['relations']=resolve_linked_text(document,action.get('id'),register_projection=register_projection)
+    elif op == "adjust_pending_links":
+        from .layout import adjust_pending_links
+        result['relations']=adjust_pending_links(document,register_projection=register_projection)
     elif op == "set_document":
         allowed = ("name", "direction", "font_size_pt", "surface", "papyrus_height_mm", "margins_mm", "style_profile", "relations")
         for key in allowed:

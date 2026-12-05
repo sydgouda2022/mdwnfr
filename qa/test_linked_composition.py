@@ -180,3 +180,32 @@ class LinkedCompositionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Linked composition exceeds'):
             transaction(doc,{'op':'replace_register','id':block['id'],'object':bad})
         self.assertEqual(block['relations'],[])
+
+    def test_deferred_text_range_links_do_not_move_until_adjust(self):
+        from mdwnfr.session import DocumentSession
+        doc,art,label,_=self.fixture()
+        second=word(["𓈖"])
+        doc["items"]=[label,second,art]
+        doc["relations"]=[]
+        before=layout_document(doc)
+        links=[{**relation(w,art,x=.5,y=0), "pending":True} for w in (label,second)]
+        session=DocumentSession()
+        session.open(doc)
+        session.edit({"op":"set_document","relations":links})
+        linked=deepcopy(session.document)
+        self.assertEqual(linked["relations"],links)
+        self.assertEqual(layout_document(linked)["pages"],before["pages"])
+        self.assertEqual(layout_document(linked)["relations"],[])
+        session.edit({"op":"adjust_pending_links"})
+        adjusted=deepcopy(session.document)
+        self.assertEqual(adjusted["items"],doc["items"])
+        self.assertTrue(all(not r.get("pending") for r in adjusted["relations"]))
+        pos=placements(layout_document(adjusted))
+        self.assertTrue(all(pos[w["id"]]["linked_to"]==art["id"] for w in (label,second)))
+        self.assertFalse(any(p.get("linked_text_conflict") for p in pos.values()))
+        self.assertEqual(layout_document(adjusted),LayoutDocumentSession().open(adjusted)["layout"])
+        session.history("undo")
+        self.assertEqual(session.document["relations"],links)
+        self.assertEqual(layout_document(session.document)["pages"],before["pages"])
+        session.history("redo")
+        self.assertEqual(session.document["relations"],adjusted["relations"])
