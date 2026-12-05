@@ -24,6 +24,44 @@ PT_TO_MM = 25.4 / 72.0
 LAYOUT_PARAMETERS = ('id', 'direction', 'surface', 'font_size_pt', 'papyrus_height_mm', 'margins_mm', 'style_profile', 'relations')
 
 
+def _artwork_dimensions(item: dict, available_height: float, available_width: float) -> tuple[float,float]:
+    """One physical size policy for layout and canonical edit preflight."""
+    asset=asset_for(item) if item['type']=='clipart' else None
+    iw=float(item['width_mm'])
+    ih=iw*(asset['default_height_mm']/asset['default_width_mm']
+           if asset else item['pixel_height']/item['pixel_width'])
+    scale=min(1.,available_width/iw,available_height/ih)
+    if scale<1-1e-8:
+        if item.get('fixed_size'):
+            raise DocumentError('Fixed-size artwork exceeds its writing frame; resize the artwork or enlarge the frame')
+        if stage_active(item):
+            raise DocumentError('Calibrated or aligned artwork exceeds its local writing frame')
+    return iw*scale,ih*scale
+
+
+def _artwork_frame(doc: dict, register_projection: bool) -> tuple[float,float]:
+    margins=validated_margins(doc)
+    if doc['surface']=='papyrus':
+        height=doc['papyrus_height_mm']
+        limit=doc.get('_register_width_limit_mm') if register_projection else None
+        maximum=float('inf') if limit is None else limit-margins['left']-margins['right']
+    else:
+        page_width,height=SURFACES[doc['surface']]
+        nominal=column_width_mm(doc['font_size_pt'])*writing_scale(doc)
+        capacity,width=fixed_page_column_grid(page_width-margins['left']-margins['right'],nominal)
+        maximum=capacity*width
+    return height-margins['top']-margins['bottom'],maximum
+
+
+def fit_initial_artwork(item: dict, doc: dict, *, register_projection: bool = False) -> dict:
+    """Fit only at explicit insertion; freeze the resulting authored size."""
+    height,width=_artwork_frame(doc,register_projection)
+    fitted,_=_artwork_dimensions(item,height,width)
+    if fitted<6-1e-8:
+        raise DocumentError('Artwork cannot fit at its minimum permitted size')
+    return {**item,'width_mm':max(6.,fitted),'fixed_size':True}
+
+
 def linked_text_conflict(ink: list[dict], cell: float) -> tuple[str, str] | None:
     """First positive intersection of glyph rectangles belonging to distinct linked words.
 
@@ -778,16 +816,10 @@ def _layout(doc: dict, glyph_metrics: dict | None,
     def measure(item):
         kind = item['type']
         if kind in ('clipart','image'):
-            asset = asset_for(item) if kind=='clipart' else None
-            iw = float(item['width_mm'])
-            ih = iw*(asset['default_height_mm']/asset['default_width_mm']
-                     if asset else item['pixel_height']/item['pixel_width'])
-            maximum = capacity*width if capacity is not None else iw
-            scale = min(1.0,maximum/iw,usable_height/ih)
-            if stage_active(item) and scale<1-1e-8:
-                raise DocumentError('Calibrated or aligned artwork exceeds its local writing frame')
-            iw *= scale
-            ih *= scale
+            limit=doc.get('_register_width_limit_mm') if register_projection and item.get('fixed_size') else None
+            maximum=(capacity*width if capacity is not None else
+                     limit-margins['left']-margins['right'] if limit is not None else float('inf'))
+            iw,ih=_artwork_dimensions(item,usable_height,maximum)
             return [(iw,ih,{'mask':asset_mask(item)},None)]
         if kind=='register':
             geometry=typeset_register(item,metrics)
@@ -1155,6 +1187,11 @@ def validate_linked_geometry(before: dict | None, after: dict, *,
     """
     relations=[r for r in after.get('relations') or [] if not r.get('pending')]
     prior=before or {}
+    fixed_art=[obj for obj in after['items'] if obj['type'] in ('clipart','image') and obj.get('fixed_size')]
+    if fixed_art:
+        height,width=_artwork_frame(after,register_projection)
+        for obj in fixed_art:
+            _artwork_dimensions(obj,height,width)
     endpoints={r[k] for r in relations for k in ('source_id','target_id')}
     endpoints.update(obj['id'] for obj in after['items'] if stage_active(obj))
     if endpoints:

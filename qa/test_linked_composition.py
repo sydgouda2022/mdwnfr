@@ -483,3 +483,55 @@ class LinkedCompositionTests(unittest.TestCase):
                 session.history('redo')
                 self.assertEqual(session.document['items'],fixed['items'])
                 self.assertIsNone(session.edit({'op':'adjust_document'})['change'])
+
+
+    def test_fixed_artwork_insertion_and_frame_shrink_are_atomic(self):
+        from mdwnfr.session import DocumentSession
+        for direction in ('rtl','ltr'):
+            with self.subTest(direction=direction):
+                doc=handle({'method':'new'})['document']
+                doc['direction']=direction
+                session=DocumentSession()
+                session.open(doc)
+                session.edit({'op':'insert_clipart','artwork_id':'amun-ra','width_mm':200,'fixed_size':True})
+                art=session.document['items'][0]
+                self.assertTrue(art['fixed_size'])
+                self.assertLess(art['width_mm'],200)
+                before=deepcopy(session.document)
+                p=placements(layout_document(before))[art['id']]
+                self.assertAlmostEqual(p['width_mm'],art['width_mm'])
+                with self.assertRaisesRegex(ValueError,'Fixed-size artwork'):
+                    session.edit({'op':'set_document','papyrus_height_mm':80})
+                self.assertEqual(session.document,before)
+                with self.assertRaisesRegex(ValueError,'Fixed-size artwork'):
+                    session.edit({'op':'set_clipart','id':art['id'],'width_mm':300})
+                self.assertEqual(session.document,before)
+                session.history('undo')
+                self.assertEqual(session.document['items'],[])
+                session.history('redo')
+                self.assertEqual(session.document['items'],before['items'])
+                self.assertEqual(layout_document(session.document),LayoutDocumentSession().open(session.document)['layout'])
+
+    def test_fixed_artwork_survives_adjust_without_scaling(self):
+        doc=handle({'method':'new'})['document']
+        block=register(120,100,fixed_width=True)
+        doc['items']=[block]
+        doc=transaction(doc,{'op':'edit_register','id':block['id'],'path':[block['id']],
+                             'command':{'op':'insert_clipart','artwork_id':'amun-ra',
+                                        'width_mm':25,'fixed_size':True}})
+        block=doc['items'][0]
+        art=block['items'][0]
+        label=word(['𓅓'])
+        block['items'].append(label)
+        block['relations']=[{**relation(label,art,x=.5,y=.1),'pending':True}]
+        fixed=transaction(doc,{'op':'adjust_document'})
+        self.assertEqual(fixed['items'][0]['items'][0],art)
+        page=placements(layout_document(fixed))[block['id']]['register']
+        self.assertAlmostEqual(placements({'pages':[page]})[art['id']]['width_mm'],art['width_mm'])
+        with self.assertRaisesRegex(ValueError,'Fixed-size artwork'):
+            transaction(fixed,{'op':'replace_register','id':block['id'],
+                               'object':{**fixed['items'][0],'height_mm':40}})
+        # Existing unmarked objects keep their earlier fit-to-frame geometry.
+        legacy=clipart('amun-ra',200)
+        legacy_doc={**doc,'items':[legacy],'relations':[]}
+        self.assertLess(placements(layout_document(legacy_doc))[legacy['id']]['width_mm'],200)

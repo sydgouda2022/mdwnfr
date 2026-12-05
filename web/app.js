@@ -1012,7 +1012,7 @@ async function chooseInsertArtwork(art){
   const embedded=await prepareCatalogueArtwork(art);
   if(insertDraft!==draft)return;
   const created=await insertPrototype({op:'insert_clipart',
-    artwork_id:art.id,embedded},draft.index);
+    artwork_id:art.id,embedded,fixed_size:true},draft.index);
   if(insertDraft!==draft)return;
   draft.object=created;
   $('insert-artwork-name').textContent=art.name;
@@ -1416,7 +1416,7 @@ $('insert-image-file').addEventListener('change',async e=>{
  try{
   $('insert-preview-status').textContent='Preparing embedded image…';
   const image=await prepareImportedImage(file);
-  const created=await insertPrototype({op:'insert_image',...image},d.index);
+  const created=await insertPrototype({op:'insert_image',...image,fixed_size:true},d.index);
   if(insertDraft!==d)return;
   d.object=created;
   $('insert-image-name').textContent=file.name;
@@ -1699,7 +1699,7 @@ $('local-add-art').onclick=async()=>{
   }
   const width=localArtworkWidth(scope,art.default_width_mm/art.default_height_mm,Math.min(20,art.default_width_mm));
   const index=scope.items.length;
-  if(await editLocal({op:'insert_clipart',artwork_id:art.id,embedded,width_mm:width,index})){
+  if(await editLocal({op:'insert_clipart',artwork_id:art.id,embedded,width_mm:width,index,fixed_size:true})){
    const child=currentLocalRegister()?.items[index];
    if(child?.type==='clipart'){selectLocalItem(child.id);closePanels();}
   }
@@ -1718,7 +1718,7 @@ $('local-image-file').addEventListener('change',async event=>{
   }
   const scope=currentLocalRegister(),index=scope.items.length;
   const width=localArtworkWidth(scope,image.pixel_width/image.pixel_height,12);
-  if(await editLocal({op:'insert_image',...image,width_mm:width,index})){
+  if(await editLocal({op:'insert_image',...image,width_mm:width,index,fixed_size:true})){
    const child=currentLocalRegister()?.items[index];
    if(child?.type==='image'){selectLocalItem(child.id);closePanels();}
    status('Image added to register');
