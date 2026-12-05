@@ -3453,18 +3453,30 @@ function updateSelection(){
  updateObjectQuickActions();
 }
 function openWord(id){const target=objectById(id);if(!target||target.type!=='word')return;
- selectionAnchorId=id;selectionFocusId=id;selectedId=id;editingId=id;buffer=target.signs.slice();renderComposer();updateSelection();if(activePanel!=='keyboard')switchPanel('keyboard');}
+ selectionAnchorId=id;selectionFocusId=id;selectedId=id;editingId=id;buffer=target.signs.slice();drawKeys();renderComposer();updateSelection();if(activePanel!=='keyboard')switchPanel('keyboard');}
 // Glyphs change VISUAL facing only; logical input and codes never change.
+function keyboardWritingDirection(){
+ // Edit an existing caption in its projected local direction; a new word
+ // uses the current register or document direction. Logical signs never flip.
+ const local=currentLocalRegister();
+ const id=local&&localWordEdit?localSelectedId:editingId;
+ if(id){
+  const host=linkNode(local?localPath:[],id);
+  const direction=host?.querySelector('.hieroglyph-direction-layer')?.dataset.writingDirection;
+  if(direction==='rtl'||direction==='ltr')return direction;
+ }
+ return local?.direction||doc?.direction||'ltr';
+}
 function facingSignNode(sign,kind=''){
  const span=document.createElement('span');span.textContent=sign;
  span.className=kind?kind+' facing-sign':'facing-sign';
  span.setAttribute('dir','ltr');
- if(mirrorSign(doc?.direction||'ltr',sign))span.classList.add('mirrored-sign');
+ if(mirrorSign(keyboardWritingDirection(),sign))span.classList.add('mirrored-sign');
  return span;
 }
 function facingSequenceNode(signs){
  const sequence=document.createElement('span');sequence.className='facing-sequence';
- sequence.dataset.writingDirection=doc?.direction||'ltr';
+ sequence.dataset.writingDirection=keyboardWritingDirection();
  for(const glyph of signs)sequence.append(facingSignNode(glyph));
  return sequence;
 }
