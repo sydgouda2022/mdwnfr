@@ -129,6 +129,35 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await openGeometry();await page.locator('#undo').click();
   await page.waitForFunction(({artId,initialWidth})=>Math.abs(parseFloat(document.querySelector('[data-id="'+artId+'"]')?.style.width)-initialWidth)<.01,{artId,initialWidth},{timeout:90000});
   await expectAnchor(.45,.5);
+  // Force a second linked word onto the exact same anchor. The command
+  // must remove the derived conflict and preserve both persistent words.
+  await art.press('Space');
+  await openGeometry();await page.locator('#link-target').click();
+  await page.evaluate(()=>{
+   const paper=document.querySelector('#pages .paper'),r=paper.getBoundingClientRect();
+   paper.dispatchEvent(new MouseEvent('click',{clientX:r.right-2,clientY:r.top+2,bubbles:true}));
+   const data=new DataTransfer();data.setData('text/plain','𓅓𓏏');
+   document.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+  });
+  await page.waitForFunction(id=>[...document.querySelectorAll('#pages .word')].some(n=>n.dataset.id!==id),wordId,{timeout:90000});
+  const secondId=await page.evaluate(id=>[...document.querySelectorAll('#pages .word')].find(n=>n.dataset.id!==id).dataset.id,wordId);
+  const secondWord=page.locator('#pages .word[data-id="'+secondId+'"]');
+  await secondWord.press('Space');await openGeometry();
+  await page.locator('#link-x').fill('45');await page.locator('#link-y').fill('50');
+  // Use the existing word's precise stored anchor rather than rounded
+  // percentages, as the earlier pointer test permits fractional pixels.
+  const [actualX,actualY]=await anchor();
+  await page.locator('#link-x').fill(String(actualX*100));
+  await page.locator('#link-y').fill(String(actualY*100));
+  await page.locator('#link-apply').click();
+  await page.locator('#pages .word[data-linked-text-conflict]').first().waitFor({state:'visible',timeout:90000});
+  await secondWord.press('Space');await openGeometry();
+  await page.locator('#link-resolve').click();
+  await page.waitForFunction(()=>document.querySelectorAll('#pages .word').length===2&&!document.querySelector('#pages [data-linked-text-conflict]'),null,{timeout:90000});
+  await openGeometry();await page.locator('#undo').click();
+  await page.locator('#pages .word[data-linked-text-conflict]').first().waitFor({state:'visible',timeout:90000});
+  await page.locator('#redo').click();
+  await page.waitForFunction(()=>document.querySelectorAll('#pages .word').length===2&&!document.querySelector('#pages [data-linked-text-conflict]'),null,{timeout:90000});
   assert.deepEqual(errors,[]);
   console.log('PASS '+name+' semantic link, stage adjustment and visual anchor placement');
   await context.close();

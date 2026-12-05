@@ -89,6 +89,44 @@ class LinkedCompositionTests(unittest.TestCase):
             inner=placements(layout_document(nested))[block['id']]['register']
             self.assertTrue(placements({'pages':[inner]})[label['id']]['linked_text_conflict'])
 
+    def test_resolve_linked_text_is_atomic_and_undoable(self):
+        from mdwnfr.session import DocumentSession
+        for direction in ('rtl','ltr'):
+            doc,art,label,other=self.fixture(direction)
+            second=word(label['signs'])
+            third=word(label['signs'])
+            doc['items']=[art,label,second,third,other]
+            doc['relations']=[relation(label,art),relation(second,art),relation(third,art),
+                              relation(other,art,'contained',.2,.1)]
+            before=deepcopy(doc)
+            s=DocumentSession()
+            s.open(doc)
+            receipt=s.edit({'op':'resolve_linked_text','id':second['id']})
+            self.assertEqual(receipt['change']['kind'],'properties')
+            changed=deepcopy(s.document)
+            self.assertEqual(changed['items'],before['items'])
+            self.assertEqual(changed['relations'][0],before['relations'][0])
+            self.assertEqual(changed['relations'][-1],before['relations'][-1])
+            self.assertFalse(any(p.get('linked_text_conflict') for p in placements(layout_document(changed)).values()))
+            self.assertEqual(doc,before)
+            self.assertEqual(layout_document(changed),LayoutDocumentSession().open(changed)['layout'])
+            with self.assertRaisesRegex(ValueError,'No linked text overlaps'):
+                s.edit({'op':'resolve_linked_text','id':art['id']})
+            self.assertEqual(s.document,changed)
+            s.history('undo')
+            self.assertEqual(s.document['relations'],before['relations'])
+            s.history('redo')
+            self.assertEqual(s.document['relations'],changed['relations'])
+            block=register(180,80,items=doc['items'])
+            block['relations']=doc['relations']
+            nested={**doc,'items':[block],'relations':[]}
+            fixed=transaction(nested,{'op':'edit_register','id':block['id'],'path':[block['id']],
+                                      'command':{'op':'resolve_linked_text','id':art['id']}})
+            inner=placements(layout_document(fixed))[block['id']]['register']
+            self.assertFalse(any(p.get('linked_text_conflict') for p in placements({'pages':[inner]}).values()))
+            self.assertEqual(fixed['items'][0]['items'],block['items'])
+            self.assertEqual(fixed['relations'],[])
+
     def test_linked_word_color_refreshes_cached_compact_layout(self):
         doc,art,label,_=self.fixture()
         mirror=LayoutDocumentSession()

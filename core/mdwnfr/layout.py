@@ -1120,6 +1120,107 @@ def validate_linked_geometry(before: dict | None, after: dict, *,
                                      register_document(obj),register_projection=True)
 
 
+def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: bool = False) -> list:
+    """Repair one selected relationship tree; return only revised relations.
+
+    The same compositor measures every word and graphical owner. Preserve
+    earlier words and move only later conflicting words, trying the nearest
+    legal axis displacement. This bounded search is not a global optimizer.
+    Failure is atomic; the caller commits only after canonical validation.
+    """
+    relations=doc.get('relations') or []
+    parents={r['source_id']:r for r in relations}
+    children={}
+    for relation in relations:
+        children.setdefault(relation['target_id'],[]).append(relation['source_id'])
+    root=selected_id
+    while root in parents:
+        root=parents[root]['target_id']
+    if root not in children:
+        raise DocumentError('Select a linked composition first')
+    ids={root}
+    pending=[root]
+    while pending:
+        for child in children.get(pending.pop(),()):
+            ids.add(child)
+            pending.append(child)
+        if len(ids)>256:
+            raise DocumentError('Composition exceeds the automatic adjustment limit')
+    scoped={**doc,'items':[i for i in doc['items'] if i['id'] in ids],
+            'relations':[r for r in relations if r['source_id'] in ids]}
+    initial=_layout(scoped,None,None,register_projection=register_projection)[0]
+    pos={p['id']:p for page in initial['pages'] for col in page['columns'] for p in col['placements']}
+    width=initial['column_width_mm']
+    gap=gap_for_column(width)
+    rtl=doc['direction']=='rtl'
+    labels=[i for i in scoped['items'] if i['type']=='word']
+    if len(labels)>64 or sum(len(i['signs']) for i in labels)>1024:
+        raise DocumentError('Too much linked text for a single automatic adjustment')
+    def rects(ident):
+        p=pos[ident]
+        return [(p['x']+(p['width_mm']-g['x']-g['width'] if rtl else g['x']),
+                 p['y']+g['y'],g['width'],g['height']) for g in p['quadrat']['signs']]
+    def bounds(rectangles):
+        return (min(x for x,y,w,h in rectangles),min(y for x,y,w,h in rectangles),
+                max(x+w for x,y,w,h in rectangles),max(y+h for x,y,w,h in rectangles))
+    def collides(a,b):
+        return any(min(x+w,X+W)-max(x,X)>1e-8 and min(y+h,Y+H)-max(y,Y)>1e-8
+                   for x,y,w,h in a for X,Y,W,H in b)
+    def intersects(a,b):
+        return min(a[2],b[2])-max(a[0],b[0])>1e-8 and min(a[3],b[3])-max(a[1],b[1])>1e-8
+    accepted=[]
+    changed={}
+    for label in labels:
+        ident=label['id']
+        ink=rects(ident)
+        envelope=bounds(ink)
+        if not any(intersects(envelope,box) and collides(ink,other) for other,box in accepted):
+            accepted.append((ink,envelope))
+            continue
+        relation=parents[ident]
+        owner=pos[relation['target_id']]
+        anchor=relation['anchor']
+        # Candidate exits from all previously placed word envelopes, ranked
+        # by physical movement. Prefer the existing axis on equal distance.
+        candidates=set()
+        for _,box in accepted:
+            candidates.update(((box[0]-envelope[2]-gap,0.),
+                               (box[2]-envelope[0]+gap,0.),
+                               (0.,box[1]-envelope[3]-gap),
+                               (0.,box[3]-envelope[1]+gap)))
+        for dx,dy in sorted(candidates,key=lambda d:(abs(d[0])+abs(d[1]),bool(d[0]),d[0],d[1])):
+            ax=round(anchor['x']+dx/owner['width_mm'],8)
+            ay=round(anchor['y']+dy/owner['height'],8)
+            if not -2<=ax<=3 or not -2<=ay<=3:
+                continue
+            dx=(ax-anchor['x'])*owner['width_mm']
+            dy=(ay-anchor['y'])*owner['height']
+            shifted=[(x+dx,y+dy,w,h) for x,y,w,h in ink]
+            box=bounds(shifted)
+            if any(intersects(box,prior_box) and collides(shifted,other) for other,prior_box in accepted):
+                continue
+            # The group must still fit its writing height, including art.
+            top=min([p['y'] for p in pos.values() if p['type']!='word']+[box[1]]+[b[1] for _,b in accepted])
+            bottom=max([p['y']+p['height'] for p in pos.values() if p['type']!='word']+[box[3]]+[b[3] for _,b in accepted])
+            margins=validated_margins(doc)
+            height=doc['papyrus_height_mm'] if doc['surface']=='papyrus' else SURFACES[doc['surface']][1]
+            if bottom-top>height-margins['top']-margins['bottom']:
+                continue
+            changed[ident]={'x':ax,'y':ay}
+            accepted.append((shifted,box))
+            break
+        else:
+            raise DocumentError('No legal automatic linked-text adjustment; move or resize the composition manually')
+    if not changed:
+        raise DocumentError('No linked text overlaps in the selected composition')
+    revised=[{**r,'anchor':changed[r['source_id']]} if r['source_id'] in changed else r for r in relations]
+    repaired={**scoped,'relations':[r for r in revised if r['source_id'] in ids]}
+    verified=_layout(repaired,None,None,register_projection=register_projection)[0]
+    if any(p.get('linked_text_conflict') for page in verified['pages'] for c in page['columns'] for p in c['placements']):
+        raise DocumentError('Automatic adjustment did not resolve every linked-text overlap')
+    return revised
+
+
 def layout_document(doc: dict, glyph_metrics: dict | None = None) -> dict:
     """Full deterministic layout, also used as the parity oracle for tests."""
     return _layout(doc, glyph_metrics, None)[0]
