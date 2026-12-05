@@ -48,6 +48,7 @@ let linkTarget=null; // {documentId,objectId}; UI choice, not persisted geometry
 let selectedTableCell=null; // {tableId,row,column}; coordinates are UI-only
 let localPath=[],localSelectedId=null,localWordEdit=false,localDocumentId=null,localFieldsKey=null;
 let linkPlacement=null;
+let linkDrag=null,linkHandleFrame=0;
 // Selection endpoints are stable object IDs, never viewport coordinates.
 let selectionAnchorId=null,selectionFocusId=null;
 let internalClipboard=null;
@@ -1568,6 +1569,7 @@ function localObjectName(item){
  return item.asset_snapshot?.name||item.name||item.artwork_id||item.type;
 }
 function refreshLocalEditor(){
+ scheduleLinkHandle();
  const local=currentLocalRegister();
  $('local-register-editor').hidden=!local;
  for(const id of ['register-create','register-wrap'])$(id).disabled=Boolean(local);
@@ -1723,12 +1725,98 @@ $('local-image-file').addEventListener('change',async event=>{
  }catch(error){status('Image: '+error.message,true);}
  finally{$('local-image-choose').disabled=false;}
 });
+// Only canonical scope-local relations are edited. The same command serves
+// typed percentages, tap placement, and continuous pointer movement.
+function linkScope(mode){
+ if(!doc||doc.id!==mode.documentId||doc.revision!==mode.revision)return null;
+ if(mode.path.length&&JSON.stringify(localPath)!==JSON.stringify(mode.path))return null;
+ const scope=mode.path.length?currentLocalRegister():doc;
+ if(!scope||!scope.relations?.some(r=>r.source_id===mode.source&&r.target_id===mode.target))return null;
+ return scope;
+}
+function linkNode(path,id){
+ const nodes=$('pages').querySelectorAll(path.length?'[data-register-path]':'[data-id]');
+ const key=JSON.stringify(path);
+ return [...nodes].find(n=>path.length?n.dataset.registerPath===key&&n.dataset.childId===id:n.dataset.id===id);
+}
+async function commitLinkAnchor(mode,x,y){
+ const scope=linkScope(mode);
+ if(!scope){status('Document or register changed; select the linked item again',true);return false;}
+ if(!Number.isFinite(x)||!Number.isFinite(y)||x< -2||x>3||y< -2||y>3){
+  status('The requested anchor is outside the allowed range',true);return false;
+ }
+ const old=scope.relations.find(r=>r.source_id===mode.source);
+ if(Math.abs(x-old.anchor.x)<1e-7&&Math.abs(y-old.anchor.y)<1e-7)return false;
+ const command={op:'set_document',relations:scope.relations.map(r=>r.source_id===mode.source?{...r,anchor:{x,y}}:r)};
+ const action=mode.path.length?{op:'edit_register',id:mode.path[0],path:mode.path,command}:command;
+ const done=await apply(action,()=>Boolean(linkScope(mode)));
+ if(done)status('Linked position saved');
+ scheduleLinkHandle();return done;
+}
+function selectedLinkMode(){
+ if(!doc||editorScreen.hidden||activePanel||insertDraft||linkPlacement||!$('edit-menu').hidden||
+    layoutCache?.document_id!==doc.id||layoutCache?.revision!==doc.revision)return null;
+ const local=currentLocalRegister(),path=local?localPath.slice():[];
+ const source=local?localSelectedId:selectedId;
+ const relation=(local||doc).relations?.find(r=>r.source_id===source);
+ if(!relation)return null;
+ return {documentId:doc.id,revision:doc.revision,path,source,target:relation.target_id};
+}
+function scheduleLinkHandle(){
+ if(linkHandleFrame)return;
+ linkHandleFrame=requestAnimationFrame(()=>{
+  linkHandleFrame=0;
+  if(linkDrag)return;
+  const handle=$('linked-move-handle'),mode=selectedLinkMode();
+  const source=mode&&linkNode(mode.path,mode.source),target=mode&&linkNode(mode.path,mode.target);
+  handle.hidden=true;
+  if(!source||!target)return;
+  const b=source.getBoundingClientRect(),v=$('canvas-area').getBoundingClientRect();
+  if(!b.width||!b.height||b.right<v.left||b.left>v.right||b.bottom<v.top||b.top>v.bottom||v.width<56||v.height<56)return;
+  const left=b.right+50<=v.right?b.right+5:b.left-49;
+  handle.style.left=Math.max(v.left+3,Math.min(v.right-47,left))+'px';
+  handle.style.top=Math.max(v.top+3,Math.min(v.bottom-47,b.top+(b.height-44)/2))+'px';
+  handle.hidden=false;
+ });
+}
+$('canvas-area').addEventListener('scroll',scheduleLinkHandle,{passive:true});
+window.addEventListener('resize',scheduleLinkHandle);
+$('linked-move-handle').addEventListener('pointerdown',event=>{
+ if(event.button!==0||!event.isPrimary||linkDrag)return;
+ const mode=selectedLinkMode(),scope=mode&&linkScope(mode);
+ const source=mode&&linkNode(mode.path,mode.source),target=mode&&linkNode(mode.path,mode.target);
+ if(!scope||!source||!target)return;
+ const owner=target.getBoundingClientRect(),anchor=scope.relations.find(r=>r.source_id===mode.source).anchor;
+ if(!owner.width||!owner.height)return;
+ // A ghost outlines the source and all same-scope descendants; no preview
+ // changes the document or claims to solve collisions before Python validates.
+ const ids=new Set([mode.source]);
+ for(let i=0;i<scope.relations.length;i++)
+  for(const r of scope.relations)if(ids.has(r.target_id))ids.add(r.source_id);
+ const boxes=[...ids].map(id=>linkNode(mode.path,id)?.getBoundingClientRect()).filter(Boolean);
+ const bounds={left:Math.min(...boxes.map(b=>b.left)),top:Math.min(...boxes.map(b=>b.top)),
+  right:Math.max(...boxes.map(b=>b.right)),bottom:Math.max(...boxes.map(b=>b.bottom))};
+ const handle=$('linked-move-handle'),preview=$('linked-move-preview');
+ linkDrag=mode;
+ const reset=()=>{preview.hidden=true;preview.style.transform='';handle.style.transform='';linkDrag=null;scheduleLinkHandle();};
+ const update=({dx,dy})=>{
+  preview.style.left=bounds.left+'px';preview.style.top=bounds.top+'px';
+  preview.style.width=(bounds.right-bounds.left)+'px';preview.style.height=(bounds.bottom-bounds.top)+'px';
+  preview.style.transform='translate('+dx+'px,'+dy+'px)';
+  handle.style.transform='translate('+dx+'px,'+dy+'px)';preview.hidden=false;
+ };
+ if(!trackObjectPointer(event,{node:handle,escapeCancels:true,onMove:update,onCancel:reset,
+  onFinish:({moved,dx,dy})=>{
+   reset();
+   if(moved)void commitLinkAnchor(mode,anchor.x+dx/owner.width,anchor.y+dy/owner.height);
+  }}))reset();
+});
 function beginLinkPlacement(path,source){
  const scope=path.length?currentLocalRegister():doc;
  const relation=scope?.relations?.find(r=>r.source_id===source);
  if(!relation)return;
  linkPlacement={documentId:doc.id,revision:doc.revision,path:path.slice(),source,target:relation.target_id};
- closePanels();
+ closePanels();scheduleLinkHandle();
  status('Tap the desired upper-left position of the linked item; Escape cancels');
 }
 $('local-link-place').onclick=()=>beginLinkPlacement(localPath,localSelectedId);
@@ -1755,11 +1843,10 @@ $('pages').addEventListener('click',event=>{
  if(!box.width||!box.height)return;
  const x=(event.clientX-box.left)/box.width,y=(event.clientY-box.top)/box.height;
  if(x< -2||x>3||y< -2||y>3){status('The requested anchor is outside the allowed range',true);return;}
- const command={op:'set_document',relations:scope.relations.map(r=>r.source_id===mode.source?{...r,anchor:{x,y}}:r)};
- void (mode.path.length?editLocal(command):apply(command));
+ void commitLinkAnchor(mode,x,y);
 },true);
 document.addEventListener('keydown',event=>{
- if(event.key==='Escape'&&linkPlacement){linkPlacement=null;status('Link placement canceled');}
+ if(event.key==='Escape'&&linkPlacement){linkPlacement=null;scheduleLinkHandle();status('Link placement canceled');}
 },true);
 function registerOptions(){
  return {height_mm:Number($('register-height').value),width_mm:Number($('register-width').value),
@@ -1999,7 +2086,7 @@ function finishExistingObjectPreview(draft,action){
  });
  else closeInsertSheet();
 }
-function trackObjectPointer(e,{node,onMove,onFinish,onCancel,threshold=5,autoScroll=false}){
+function trackObjectPointer(e,{node,onMove,onFinish,onCancel,threshold=5,autoScroll=false,escapeCancels=false}){
  if(e.button!==0||!e.isPrimary)return false;
  const pointer=e.pointerId,startX=e.clientX,startY=e.clientY;
  let lastX=startX,lastY=startY,moved=false,ended=false;
@@ -2044,6 +2131,7 @@ function trackObjectPointer(e,{node,onMove,onFinish,onCancel,threshold=5,autoScr
   window.removeEventListener('pointermove',move,true);
   window.removeEventListener('pointerup',finish,true);
   window.removeEventListener('pointercancel',cancel,true);
+  window.removeEventListener('keydown',escape,true);
   if(scrollFrame!==null)cancelAnimationFrame(scrollFrame);
   scrollFrame=null;
   try{if(source?.hasPointerCapture?.(pointer))source.releasePointerCapture(pointer);}catch(_){}
@@ -2070,9 +2158,15 @@ function trackObjectPointer(e,{node,onMove,onFinish,onCancel,threshold=5,autoScr
   onCancel?.();
   suppressWordClick=false;suppressPaperClick=false;
  };
+ const escape=ev=>{
+  if(ev.key!=='Escape'||!release())return;
+  ev.preventDefault();ev.stopImmediatePropagation();onCancel?.();
+  suppressWordClick=false;suppressPaperClick=false;
+ };
  window.addEventListener('pointermove',move,true);
  window.addEventListener('pointerup',finish,true);
  window.addEventListener('pointercancel',cancel,true);
+ if(escapeCancels)window.addEventListener('keydown',escape,true);
  return true;
 }
 const OBJECT_EDGES=['bottom-right']; // one unambiguous finger-sized resize target
@@ -2630,9 +2724,9 @@ async function flushAutosave(){
  }
  if(autosaveWanted)return flushAutosave();
 }
-function apply(action){
+function apply(action,guard=null){
  const task=txQueue.then(async()=>{
-  if(!doc)return false;
+  if(!doc||guard&&!guard())return false;
   try{
    const answer=await rpc('session_edit',{action:{...action,base_revision:doc.revision}});
    receiveSessionResult(answer);
@@ -2895,6 +2989,7 @@ function selectAll(){
  updateSelection();renderComposer();
 }
 function drawSelectionHandles(){
+ scheduleLinkHandle();
  const indices=selectedRange();
  // Handles are for an EXTENDED whole-word selection, never a single
  // quadrat. At Fit Page zoom a 44px handle can completely cover a glyph and
@@ -3178,6 +3273,7 @@ function selectedWholeWords(){
  return items.length&&items.every(item=>item.type==='word')?items:[];
 }
 function updateObjectQuickActions(){
+ scheduleLinkHandle();
  const available=!!doc&&!editorScreen.hidden&&!insertDraft&&!activePanel&&!currentLocalRegister()&&
   $('edit-menu').hidden;
  const selected=available?selectedEmbeddedObject():null;
