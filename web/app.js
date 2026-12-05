@@ -1573,7 +1573,8 @@ function refreshLocalEditor(){
   $('local-link-kind').value=link?.kind||(item?.type==='word'?'label':'attached');
   $('local-link-x').value=(link?.anchor.x??.5)*100;$('local-link-y').value=(link?.anchor.y??0)*100;
   $('local-link-save').disabled=!item||!['word','clipart','image','register'].includes(item.type);
-  $('local-link-remove').disabled=!link;$('local-link-place').disabled=!link;
+  $('local-link-pick').disabled=!item||!['word','clipart','image','register'].includes(item.type)||Boolean(link);
+  $('local-link-remove').disabled=!link;$('local-link-place').disabled=!link||Boolean(link?.pending);
  }
  for(const node of $('pages').querySelectorAll('[data-register-path]'))
   node.classList.toggle('local-selected',node.dataset.registerPath===JSON.stringify(localPath)&&node.dataset.childId===localSelectedId);
@@ -1967,6 +1968,7 @@ function updateLinkControls(){
  const existing=item&&(doc?.relations||[]).find(r=>r.source_id===item.id);
  $('link-target-name').textContent=target?(target.type==='clipart'?(target.asset_snapshot?.name||artworkById.get(target.artwork_id)?.name||target.artwork_id):target.name||target.type)+' · '+(logicalIndexById.get(target.id)+1):'No target selected';
  $('link-target').disabled=!item||!['clipart','image','register'].includes(item.type);
+ $('graphic-link-pick').disabled=!item||!['clipart','image','register'].includes(item.type)||Boolean(existing)||Boolean(currentLocalRegister());
  $('link-apply').disabled=!target||!item||target.id===item.id||!['word','clipart','image','register'].includes(item.type);
  $('link-remove').disabled=!existing;
  $('link-load').disabled=!existing;
@@ -3300,16 +3302,28 @@ function cancelSemanticLinkPick(){
  $('pages').classList.remove('choosing-link-target');
  scheduleLinkHandle();
 }
-function beginSemanticLinkPick(){
- const words=currentLocalRegister()?[]:selectedWholeWords();
- if(!doc||!words.length||words.length>64||
-    (doc.relations||[]).some(r=>words.some(w=>w.id===r.source_id)))return;
+function beginVisualLinkPick(sources,path=[]){
+ const scope=path.length?currentLocalRegister():doc;
+ if(!doc||!scope||!sources.length||sources.length>64||
+    (scope.relations||[]).some(r=>sources.some(w=>w.id===r.source_id)))return;
+ const text=sources.every(w=>w.type==='word');
+ if(!text&&(sources.length!==1||!['clipart','image','register'].includes(sources[0].type)))return;
  hideEditMenu();closePanels();
- pendingLinkPick={id:doc.id,revision:doc.revision,words:words.map(w=>w.id)};
+ pendingLinkPick={id:doc.id,revision:doc.revision,path:path.slice(),sources:sources.map(w=>w.id),text};
  $('pages').classList.add('choosing-link-target');
  scheduleLinkHandle();
- status('Tap an image or artwork to link the selected text; Escape cancels');
+ status('Tap an image, artwork or register to link the selection; Escape cancels');
 }
+function beginSemanticLinkPick(){
+ if(!currentLocalRegister())beginVisualLinkPick(selectedWholeWords());
+}
+$('local-link-pick').onclick=()=>{
+ const scope=currentLocalRegister(),item=scope?.items.find(w=>w.id===localSelectedId);
+ if(item)beginVisualLinkPick([item],localPath);
+};
+$('graphic-link-pick').onclick=()=>{
+ if(!currentLocalRegister())beginVisualLinkPick(selectedItems());
+};
 async function unlinkSelectedText(){
  const ids=new Set(selectedWholeWords().map(w=>w.id));
  if(!doc||currentLocalRegister()||!ids.size)return;
@@ -3334,17 +3348,38 @@ document.addEventListener('click',async e=>{
  const mode=pendingLinkPick;
  if(!mode||!e.target.closest('#pages'))return;
  e.preventDefault();e.stopImmediatePropagation();
- const node=e.target.closest('.clipart-object[data-id]');
- const target=node&&objectById(node.dataset.id);
- if(!target||!['clipart','image'].includes(target.type)){
-  status('Choose an image or artwork as the link target',true);return;
+ const valid=()=>doc?.id===mode.id&&doc.revision===mode.revision&&
+  (mode.path.length?Boolean(currentLocalRegister())&&JSON.stringify(localPath)===JSON.stringify(mode.path):!currentLocalRegister());
+ if(!valid()){cancelSemanticLinkPick();return;}
+ const scope=mode.path.length?currentLocalRegister():doc;
+ const key=JSON.stringify(mode.path);
+ let node=e.target,target=null;
+ while(node&&node!==$('pages')){
+  const id=mode.path.length?(node.dataset?.registerPath===key?node.dataset.childId:null):node.dataset?.id;
+  const item=id&&scope.items.find(w=>w.id===id);
+  if(item&&['clipart','image','register'].includes(item.type)){target=item;break;}
+  node=node.parentElement;
+ }
+ if(!target||mode.sources.includes(target.id)){
+  status('Choose another image, artwork or register in this scope',true);return;
+ }
+ let links;
+ if(mode.text){
+  links=mode.sources.map(source_id=>({source_id,target_id:target.id,kind:'label',anchor:{x:.5,y:0},pending:true}));
+ }else{
+  const source=linkNode(mode.path,mode.sources[0]);
+  const owner=linkNode(mode.path,target.id);
+  const a=source?.getBoundingClientRect(),b=owner?.getBoundingClientRect();
+  if(!a||!b?.width||!b.height){status('Bring both elements into view',true);return;}
+  const x=(a.left-b.left)/b.width,y=(a.top-b.top)/b.height;
+  if(x< -2||x>3||y< -2||y>3){status('Move the source closer to the target before linking',true);return;}
+  links=[{source_id:mode.sources[0],target_id:target.id,kind:'attached',anchor:{x,y}}];
  }
  cancelSemanticLinkPick();
- if(!doc||doc.id!==mode.id||doc.revision!==mode.revision)return;
- const links=mode.words.map(source_id=>({source_id,target_id:target.id,kind:'label',anchor:{x:.5,y:0},pending:true}));
- const relations=[...(doc.relations||[]),...links];
- if(await apply({op:'set_document',relations},()=>doc?.id===mode.id&&doc.revision===mode.revision))
-  status('Text linked; choose Adjust to apply the composition');
+ const command={op:'set_document',relations:[...(scope.relations||[]),...links]};
+ const action=mode.path.length?{op:'edit_register',id:mode.path[0],path:mode.path,command}:command;
+ if(await apply(action,valid))
+  status(mode.text?'Text linked; choose Adjust to apply the composition':'Composition link saved');
 },true);
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'&&pendingLinkPick){cancelSemanticLinkPick();e.preventDefault();e.stopImmediatePropagation();status('Link canceled');}

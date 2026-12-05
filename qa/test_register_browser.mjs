@@ -108,6 +108,19 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   // the same on-canvas grip without switching to root document geometry.
   await openGeometry();
   await page.locator('#local-object').selectOption(ids[0]);
+  const beforeLink=await child.evaluate(n=>({x:n.style.left,y:n.style.top}));
+  await page.locator('#local-link-pick').click();
+  await image.locator('img').click();
+  await page.waitForFunction(()=>!document.querySelector('#pages').classList.contains('choosing-link-target'));
+  await openGeometry();
+  await page.waitForFunction(()=>document.querySelector('#local-link-remove').disabled===false,null,{timeout:90000});
+  assert.deepEqual(await child.evaluate(n=>({x:n.style.left,y:n.style.top})),beforeLink);
+  assert.equal(await page.locator('#local-link-place').isDisabled(),true);
+  await page.locator('#adjust-document').click();
+  await openGeometry();
+  await page.waitForFunction(()=>document.querySelector('#local-link-place').disabled===false,null,{timeout:90000});
+  // Existing active-anchor edit remains supported during the transition.
+  await page.locator('#local-object').selectOption(ids[0]);
   await page.locator('#local-link-target').selectOption(imageId);
   await page.locator('#local-link-x').fill('20');
   await page.locator('#local-link-y').fill('20');
