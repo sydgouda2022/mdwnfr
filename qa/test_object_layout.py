@@ -121,11 +121,14 @@ class ObjectSequenceLayout(unittest.TestCase):
 
     def test_default_table_uses_real_writing_space_with_editable_cell_heights(self):
         from mdwnfr.tables import table
-        for surface in ('A4','A3','A2'):
+        from mdwnfr.geometry import default_style_profile
+        for surface in ('A4','A3','A2','papyrus'):
             for direction in ('ltr','rtl'):
                 with self.subTest(surface=surface,direction=direction):
                     doc=new_document('Readable blank table',direction=direction,
                                      surface=surface,font_size_pt=10)
+                    if surface=='papyrus':
+                        doc['style_profile']=default_style_profile()
                     obj=table(2,2)
                     doc['items']=[obj]
                     layout=layout_document(doc)

@@ -22,6 +22,8 @@ def summarize_layout(snapshot: dict) -> dict:
                             column.get('table_fragment_index',0)>0))
         word_count = sum(len(column["placements"]) for column in page["columns"]
                          if column.get('kind','words') == 'words')
+        word_count += sum(p['type']=='word' for column in page['columns']
+                          if column.get('kind')=='composition' for p in column['placements'])
         summary = {"index": page["index"], "width": page["width"],
                    "height": page["height"], "column_count": len(page["columns"]),
                    "word_count": word_count, "object_count": count-word_count,
@@ -50,7 +52,7 @@ def summarize_layout(snapshot: dict) -> dict:
             "warnings": snapshot["warnings"], "pages": pages}
 
 
-PROPERTY_KEYS = frozenset(('name', 'direction', 'surface', 'font_size_pt', 'papyrus_height_mm', 'margins_mm'))
+PROPERTY_KEYS = frozenset(('name', 'direction', 'surface', 'font_size_pt', 'papyrus_height_mm', 'margins_mm', 'style_profile', 'relations'))
 
 
 class LayoutRevisionConflict(DocumentError):
@@ -190,6 +192,13 @@ class LayoutDocumentSession:
             raise DocumentError('Invalid bounded column window')
         stop = min(count, start + limit)
         cols = page['columns'][start:stop]
+        if cols:
+            lo=min(c['x'] for c in cols)
+            hi=max(c['x']+c['width'] for c in cols)
+            selected={c['index'] for c in cols}
+            cols=sorted([*cols,*(c for c in page['columns'] if c.get('kind')=='composition'
+                and c['index'] not in selected and c['composition_x']<hi
+                and c['composition_x']+c['composition_width']>lo)],key=lambda c:c['index'])
         # Divider boundaries belong to the *completed* layout; never infer
         # them from the requested subset or reflow missing columns.
         if cols:

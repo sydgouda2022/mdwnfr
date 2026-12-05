@@ -9,16 +9,19 @@ from __future__ import annotations
 from copy import deepcopy
 from functools import lru_cache
 from math import ceil
-from .document import SURFACES, assert_document, DocumentError, artwork_catalog, validated_margins, symbol_ids_for_word
-from .quadrat import compose, expand_internal, expand_to_ink_bottom, _shape_ratio, gap_for_column
-from .silhouette import free_sectors, free_word_starts, solid_object_mask, cartouche_object_mask, silhouettes_collide
+import json
+from .document import SURFACES, assert_document, DocumentError, artwork_catalog, validated_margins, symbol_ids_for_word, register_document, asset_for, asset_mask
+from .quadrat import compose, expand_internal, expand_to_ink_bottom, _shape_ratio, gap_for_column, regrouping_cost
+from .silhouette import free_sectors, free_word_starts, solid_object_mask, cartouche_object_mask, silhouettes_collide, union_object_mask
 from .tables import typeset_table, paginate_table, TableError
 from .cartouches import typeset_cartouche, CartoucheError
 from .typography import divider_stroke_mm
+from .geometry import writing_scale, document_grid
+from .stage import stage_active, aligned_top
 
 MARGIN_MM = 18.0
 PT_TO_MM = 25.4 / 72.0
-LAYOUT_PARAMETERS = ('id', 'direction', 'surface', 'font_size_pt', 'papyrus_height_mm', 'margins_mm')
+LAYOUT_PARAMETERS = ('id', 'direction', 'surface', 'font_size_pt', 'papyrus_height_mm', 'margins_mm', 'style_profile', 'relations')
 
 
 def object_clearance_mm(column_width: float) -> float:
@@ -128,7 +131,7 @@ def _art_x(column_x: float, column_width: float, image_width: float,
     if lead > 0:
         return round(column_x + (column_width - image_width - lead
                        if direction == 'rtl' else lead), 5)
-    return round(column_x + (column_width-image_width)*owner.get('x_align',0.0 if owner.get('type') in ('table','cartouche') else 0.5), 5)
+    return round(column_x + (column_width-image_width)*owner.get('x_align',0.0 if owner.get('type') in ('table','cartouche','register') else 0.5), 5)
 
 
 def _physical_auto_flip(owner: dict, physical_x: float, page_w: float,
@@ -140,7 +143,7 @@ def _physical_auto_flip(owner: dict, physical_x: float, page_w: float,
     """
     if owner['flip']!='auto':return owner['flip']
     if owner['type']=='image':natural='left'
-    else:natural=artwork_catalog()[owner['artwork_id']]['native_facing']
+    else:natural=asset_for(owner)['native_facing']
     if natural=='neutral':return 'normal'
     if papyrus:inward='left' if direction=='rtl' else 'right'
     else:
@@ -160,11 +163,32 @@ def _logical_auto_flip(owner:dict, logical_x:float, image_w:float,
 @lru_cache(maxsize=32768)
 def _cached_quadrat(spelling: tuple[str, ...], width: float,
                     ratios: tuple[float, ...],
-                    gap: float | None = None):
+                    gap: float | None = None, regroup: tuple[int,int] | None = None):
     # Using normalized outline ratios and the shared gap in the key prevents
     # stale geometry after either font metrics or column spacing changes.
     return compose(list(spelling), width, dict(zip(spelling, ratios)),
-                   gap=gap)
+                   gap=gap,regroup=regroup)
+
+
+@lru_cache(maxsize=2048)
+def _adaptive_candidates(spelling, width, ratios):
+    """Bounded local alternatives using only the canonical row constructors."""
+    natural=_cached_quadrat(spelling,width,ratios)
+    if len(spelling)<2:return ()
+    # Inspect the beginning/end and nearby natural group boundaries. A long
+    # word must not turn one line break into an unbounded combinatorial search.
+    starts=sorted({j for row in natural.rows for j in (row[0],row[-1])})
+    if len(starts)>10:starts=starts[:5]+starts[-5:]
+    seen={natural};options=[]
+    for i in starts:
+        for mode in range(6):
+            try:shape=_cached_quadrat(spelling,width,ratios,regroup=(i,mode))
+            except ValueError:continue
+            if shape in seen:continue
+            seen.add(shape)
+            cost=regrouping_cost(natural,shape)
+            if cost:options.append((cost,(i,mode),shape))
+    return tuple(sorted(options,key=lambda v:(v[0],abs(v[2].height-natural.height),v[1])))
 
 
 def _pack_pages(doc: dict, columns: list[dict], width: float, page_width: float,
@@ -198,7 +222,8 @@ def _pack_pages(doc: dict, columns: list[dict], width: float, page_width: float,
         page_chunks = [[]]
     pages: list[dict] = []
     clipart_by_id={o['id']:o for o in doc['items'] if o['type'] in ('clipart','image')}
-    nested_by_id={o['id']:o for o in doc['items'] if o['type'] in ('table','cartouche')}
+    nested_by_id={o['id']:o for o in doc['items'] if o['type'] in ('table','cartouche','register')}
+    owners={o['id']:o for o in doc['items']}
     nested_masks=nested_masks or {}
     for chunk in page_chunks:
         occupied = sum(seed.get('span', 1) for seed in chunk)
@@ -222,9 +247,15 @@ def _pack_pages(doc: dict, columns: list[dict], width: float, page_width: float,
             x = (page_w-margins['right']-(effective_slot+used_slots)*width if doc['direction'] == 'rtl'
                  else margins['left']+effective_slot*width)
             placements = seed['placements'] if compact else []
-            if not compact:
+            composite=seed.get('kind')=='composition'
+            if composite:
+                root=seed['composition_root_id']
+                gx=_art_x(x,col_width,seed['composition_width'],owners[root],doc['direction'],seed.get('float_offset'))
+                placements=[{**member,'x':round(gx+member['x'],5),
+                             'y':round(seed['text_top']+member['y'],5)} for member in seed['placements']]
+            elif not compact:
                 for placement in seed['placements']:
-                    if placement['type'] in ('table','cartouche'):
+                    if placement['type'] in ('table','cartouche','register'):
                         owner=nested_by_id[placement['id']]
                         ox=_art_x(x,col_width,placement['width_mm'],owner,
                                   doc['direction'],seed.get('float_offset'))
@@ -242,9 +273,12 @@ def _pack_pages(doc: dict, columns: list[dict], width: float, page_width: float,
                                'text_top':seed['text_top'], 'text_bottom':seed['text_bottom'],
                                **({'text_runs':seed['text_runs']} if 'text_runs' in seed else {}),
                                'kind':seed.get('kind','words'), 'span':span,
+                               **({'composition_root_id':root,'composition_x':gx,
+                                   'composition_width':seed['composition_width']} if composite else {}),
                                **({'ink_bottom_aligned':True} if seed.get('ink_bottom_aligned') else {}),
                                **({'terminal_gap_removed':True} if seed.get('terminal_gap_removed') else {}),
                                **({'sector_terminal_ids':seed['sector_terminal_ids']} if 'sector_terminal_ids' in seed else {}),
+                               **({'adaptive_variants':seed['adaptive_variants']} if 'adaptive_variants' in seed else {}),
                                **({'symbol_gap_justify':True} if seed.get('symbol_gap_justify') else {}),
                                **({'table_fragment_index':seed['table_fragment_index']} if 'table_fragment_index' in seed else {}),
                                'x':round(x,5), 'width':col_width,'index':ci,
@@ -258,17 +292,22 @@ def _pack_pages(doc: dict, columns: list[dict], width: float, page_width: float,
         # and resume in unobstructed sectors after the shared column gap.
         artworks=[]
         for col in positioned:
-            if col['kind']=='clipart' and col['placements']:
+            if col['kind']=='composition':
+                root=col['composition_root_id']
+                artworks.append({'id':root,'mask':nested_masks[root],
+                    'x':col['composition_x'],'y':col['text_top'],'width_mm':col['composition_width'],
+                    'height':col['text_bottom']-col['text_top'],'flip':'normal'})
+            elif col['kind']=='clipart' and col['placements']:
                 art=col['placements'][0]
-                if isinstance(art,dict): artworks.append({**art, 'flip':art['resolved_flip'], 'mask':clipart_by_id[art['id']].get('mask')})
+                if isinstance(art,dict): artworks.append({**art, 'flip':art['resolved_flip'], 'mask':asset_mask(clipart_by_id[art['id']])})
                 else:
                     ident, ay, ah, aw=art
                     obj=clipart_by_id[ident]
-                    artworks.append({'id':ident,'artwork_id':obj.get('artwork_id'), 'mask':obj.get('mask'),
+                    artworks.append({'id':ident,'artwork_id':obj.get('artwork_id'), 'mask':asset_mask(obj),
                       'flip':_physical_auto_flip(obj,_art_x(col['x'],col['width'],aw,obj,doc['direction'],col.get('float_offset')),page_w,doc['direction'],page_capacity is None),'y':ay,'height':ah,
                       'width_mm':aw,'x':_art_x(col['x'],col['width'],aw,obj,doc['direction'],
                                                col.get('float_offset'))})
-            elif col['kind'] in ('table','cartouche') and col['placements']:
+            elif col['kind'] in ('table','cartouche','register') and col['placements']:
                 pos=col['placements'][0]
                 if isinstance(pos,dict):
                     artworks.append({'id':pos['id'],'mask':nested_masks.get(pos['id']),
@@ -292,7 +331,7 @@ def _pack_pages(doc: dict, columns: list[dict], width: float, page_width: float,
                 continue
             index = round((col['x']-margins['left'])/width)
             word_slots.setdefault(index, []).extend(col.get('text_runs', ()))
-        divider_thickness = divider_stroke_mm(doc['font_size_pt'])
+        divider_thickness = divider_stroke_mm(doc['font_size_pt']) * writing_scale(doc)
         clearance = gap
         for index in sorted(word_slots):
             if index+1 not in word_slots:
@@ -342,7 +381,8 @@ def _quadrat_object_payload(item: dict, quad) -> dict:
 
 def _layout(doc: dict, glyph_metrics: dict | None,
             previous: tuple[dict, dict, dict | None] | None,
-            compact: bool = False) -> tuple[dict, dict]:
+            compact: bool = False, *, register_projection: bool = False,
+            text_prefix: list[dict] | None = None, start_index: int = 0) -> tuple[dict, dict]:
     """Object-sequence compositor.
 
     Persistent document objects know nothing about pages or columns. A single
@@ -351,12 +391,12 @@ def _layout(doc: dict, glyph_metrics: dict | None,
     same silhouette set. Column and page membership are derived projections,
     never properties of document objects.
     """
-    assert_document(doc)
+    assert_document(doc, register_projection=register_projection)
     metrics = glyph_metrics or {}
     surface = doc['surface']
     papyrus = surface == 'papyrus'
     margins = validated_margins(doc)
-    width = column_width_mm(doc['font_size_pt'])
+    width = column_width_mm(doc['font_size_pt']) * writing_scale(doc)
     if papyrus:
         page_width, page_height, capacity = 0.0, float(doc['papyrus_height_mm']), None
     else:
@@ -388,9 +428,17 @@ def _layout(doc: dict, glyph_metrics: dict | None,
             return result, stats
 
     # One object stream, one spatial cursor, one obstacle registry.
-    columns = []
+    columns = deepcopy(text_prefix) if text_prefix else []
+    if columns:
+        stats.update(mode='papyrus_text_prefix',reused_prefix_columns=len(columns),start_index=start_index)
     nested_masks = {}
     obstacles = []
+    relations = doc.get('relations') or []
+    objects = {obj['id']:obj for obj in doc['items']}
+    linked_sources = {r['source_id'] for r in relations}
+    children = {}
+    for relation in relations:
+        children.setdefault(relation['target_id'], []).append(relation)
     # Completed word ink is indexed by reading slot. Artwork anchor trials
     # consult only slots touching its horizontal footprint, without changing
     # any silhouette/collision checks or persisted geometry.
@@ -398,8 +446,10 @@ def _layout(doc: dict, glyph_metrics: dict | None,
     # Legal ink origins depend on the current obstacle set, slot and spelling,
     # not the advancing word cursor. Reuse them across repeated words.
     origin_cache = {}
-    slot = 0
+    slot = len(columns)  # restart only at certified complete text-only lanes
     pending = []             # (object, quadrat, y) in one reading-order lane
+    adaptive=papyrus and doc.get('style_profile') is not None
+    variants={}              # chosen row plans for this lane only
     lane_start = top
     lane_cursor = top
     overlay = None            # [base_slot, object_span, current_slot_index]
@@ -494,7 +544,9 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                         len(final_quadrat.rows[-1]))
             target = (max(0.0, bound - final_ink) / eligible
                       if overflow and eligible > 0 else 0.0)
-            share = target
+            # Profile-backed papyri use normal rhythm, not arbitrary page-fill
+            # stretching. Only a small optical correction is allowed.
+            share = min(target,gap*.25) if adaptive else target
             if share > 0 and not sector_safe(project_sector(entries, share), bound):
                 # Artwork collision can be nonuniform by height. Find the
                 # first legal limit without making the whole column rigid.
@@ -551,10 +603,12 @@ def _layout(doc: dict, glyph_metrics: dict | None,
             'text_runs': [(round(a, 5), round(b, 5)) for a, b in runs],
             'terminal_gap_removed': True,
             'sector_terminal_ids': sector_terminal_ids,
+            **({'adaptive_variants':{item['id']:variants[item['id']] for item,_,_,_ in projected if item['id'] in variants}} if variants else {}),
             **({'symbol_gap_justify': True} if expanded else {}),
             **({'ink_bottom_aligned': True} if aligned else {})})
         stats['computed_columns'] += 1
         pending = []
+        variants.clear()
         lane_cursor = top
         slot += 1
 
@@ -569,7 +623,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
     def word_origins(shape,item):
         """Legal ink origins reused until the obstacle field changes."""
         bold=bool(item.get('bold',False))
-        key=(slot,tuple(item['signs']),bold)
+        key=(slot,shape,bold)
         cached=origin_cache.get(key)
         if cached is not None:
             return cached
@@ -586,24 +640,78 @@ def _layout(doc: dict, glyph_metrics: dict | None,
         origin_cache[key]=allowed
         return allowed
 
+    def alternatives(item):
+        signs=tuple(item['signs'])
+        ratios=tuple(_shape_ratio(sign,metrics) for sign in signs)
+        return _adaptive_candidates(signs,width,ratios)
+
+    def first_origin(shape,item,start):
+        return next((max(a,start) for a,b in word_origins(shape,item)
+                     if max(a,start)<=b+1e-7),None)
+
+    def legal_at(shape,item,origin):
+        return any(a-1e-6<=origin<=b+1e-6 for a,b in word_origins(shape,item))
+
     def insert_word(item):
         nonlocal lane_cursor,slot
         shape=quadrat_for(item)
-        if shape.height>usable_height+1e-8:
+        if shape.height>usable_height+1e-8 and not adaptive:
             raise DocumentError('Quadrat exceeds writing height; reduce font size')
+        if adaptive and shape.height>usable_height+1e-8 and not any(
+                candidate.height<=usable_height+1e-8 for _,_,candidate in alternatives(item)):
+            raise DocumentError('No legal whole-word grouping fits the writing height; reduce font size')
         while True:
             if capacity is not None and slot>=capacity:
                 clear_page()
-            permitted=word_origins(shape,item)
-            # The final trailing row gap has no painted ink. It is removed
-            # when the lane finishes, so only the visible signs must fit.
-            chosen=next((max(a,lane_cursor) for a,b in permitted
-                         if max(a,lane_cursor)<=b+1e-7),None)
+            # Natural grouping wins unless a nearby boundary would force a
+            # jump. Try one changed word, not a global reshuffle of the lane.
+            chosen=first_origin(shape,item,lane_cursor)
+            chosen_shape=shape
+            plan=None
+            if adaptive and (chosen is None or chosen>lane_cursor+gap+1e-6):
+                choices=[]
+                for cost,code,candidate in alternatives(item):
+                    if candidate.height>=shape.height-1e-8:continue
+                    origin=first_origin(candidate,item,lane_cursor)
+                    if origin is not None and (chosen is None or origin<chosen-gap+1e-6):
+                        choices.append((cost,origin,abs(candidate.height-shape.height),0,code,candidate,None))
+                if pending and pending[-1][0]['id'] not in variants:
+                    previous,old,old_y=pending[-1]
+                    # Only the immediately preceding word in this same lane
+                    # may be regrouped; preserve its origin and all prior words.
+                    for cost,code,candidate in alternatives(previous):
+                        if candidate.height>=old.height-1e-8 or not legal_at(candidate,previous,old_y):continue
+                        start=round(old_y+candidate.height,5)
+                        origin=first_origin(shape,item,start)
+                        if origin is None or origin>start+1e-5:continue
+                        if chosen is None or origin<chosen-gap+1e-6:
+                            choices.append((cost,origin,abs(candidate.height-old.height),1,code,shape,candidate))
+                if choices:
+                    _,chosen,_,kind,code,chosen_shape,previous_shape=min(choices,key=lambda v:v[:5])
+                    if kind==0:plan=code
+                    else:
+                        previous,_,old_y=pending[-1]
+                        pending[-1]=(previous,previous_shape,old_y)
+                        variants[previous['id']]=list(code)
             if chosen is not None:
-                pending.append((item,shape,round(chosen,5)))
-                lane_cursor=round(chosen+shape.height,5)
+                if plan is not None:variants[item['id']]=list(plan)
+                pending.append((item,chosen_shape,round(chosen,5)))
+                lane_cursor=round(chosen+chosen_shape.height,5)
                 return
             if pending:
+                # If the incoming whole word cannot fit, prefer a legitimate
+                # expansion of the last word over arbitrary whitespace. Keep
+                # its origin and never cross the actual obstacle boundary.
+                if adaptive:
+                    previous,old,old_y=pending[-1]
+                    if previous['id'] not in variants:
+                        choices=[(cost,candidate.height-old.height,code,candidate)
+                                 for cost,code,candidate in alternatives(previous)
+                                 if candidate.height>old.height+gap-1e-8 and legal_at(candidate,previous,old_y)]
+                        if choices:
+                            _,_,code,candidate=min(choices,key=lambda v:v[:3])
+                            pending[-1]=(previous,candidate,old_y)
+                            variants[previous['id']]=list(code)
                 advance_lane(overflow=True)
             else:
                 # A genuinely unavailable complete column: scan the next one.
@@ -617,15 +725,23 @@ def _layout(doc: dict, glyph_metrics: dict | None,
     def measure(item):
         kind = item['type']
         if kind in ('clipart','image'):
-            asset = artwork_catalog()[item['artwork_id']] if kind=='clipart' else None
+            asset = asset_for(item) if kind=='clipart' else None
             iw = float(item['width_mm'])
             ih = iw*(asset['default_height_mm']/asset['default_width_mm']
                      if asset else item['pixel_height']/item['pixel_width'])
             maximum = capacity*width if capacity is not None else iw
             scale = min(1.0,maximum/iw,usable_height/ih)
+            if stage_active(item) and scale<1-1e-8:
+                raise DocumentError('Calibrated or aligned artwork exceeds its local writing frame')
             iw *= scale
             ih *= scale
-            return [(iw,ih,{'mask':item.get('mask')},None)]
+            return [(iw,ih,{'mask':asset_mask(item)},None)]
+        if kind=='register':
+            geometry=typeset_register(item,metrics)
+            iw,ih=geometry['width'],geometry['height']
+            if ih>usable_height+1e-8:
+                raise DocumentError('Register exceeds its parent writing height')
+            return [(iw,ih,{'mask':solid_object_mask()},geometry)]
         if kind=='cartouche':
             try:
                 geometry = typeset_cartouche(item,width,
@@ -639,13 +755,14 @@ def _layout(doc: dict, glyph_metrics: dict | None,
             return [(iw,ih,{'mask':mask},geometry)]
         if kind=='table':
             ncols = len(item['rows'][0])
-            # A table must occupy a usable portion of the writing frame,
-            # not a miniature block of 1.6 glyph widths per cell. Preserve
-            # Explicit user widths are retained; only automatic sizing changes.
+            # A table must occupy a usable portion of the writing frame.
+            # Continuous papyrus has no fixed horizontal capacity, but its
+            # default table must still provide the established ten-lane
+            # readable minimum. Explicit user widths remain unchanged.
             if item.get('width_mm') is None:
                 minimum = ncols * max(width*3.5, 14.0)
                 target = (min(capacity*width*.40, 14*width)
-                          if capacity is not None else minimum)
+                          if capacity is not None else 10*width)
                 desired = max(minimum, target)
             else:
                 desired = item['width_mm']
@@ -663,6 +780,69 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                      {'mask':solid_object_mask()},frag) for frag in fragments]
         raise DocumentError('Unsupported object: '+kind)
 
+    def measure_composition(root):
+        """Place a relationship tree in physical local coordinates.
+
+        The root is the independent stream anchor. Each source's upper-left
+        point is relative to its direct owner's actual measured bounds.
+        All members are editable canonical objects, not a rasterized group.
+        """
+        members, ink = [], []
+        pending_members = [(root,0.0,0.0,None)]
+        cursor = 0
+        while cursor < len(pending_members):
+            item,x,y,parent = pending_members[cursor]
+            cursor += 1
+            kind = item['type']
+            if kind == 'word':
+                quad=quadrat_for(item)
+                iw,ih=quad.width,quad.height
+                # A caption follows the local writing direction; individual
+                # glyphs are reserved rather than the full caption rectangle.
+                placement={'type':'word','id':item['id'],'signs':item['signs'],
+                    'color':item.get('color','#192433'),'bold':item.get('bold',False),
+                    'quadrat':_quadrat_object_payload(item,quad)}
+                for glyph in quad.signs:
+                    gx=iw-glyph.x-glyph.width if doc['direction']=='rtl' else glyph.x
+                    ink.append({'x':x+gx,'y':y+glyph.y,'width':glyph.width,'height':glyph.height})
+            else:
+                fragments=measure(item)
+                if len(fragments)!=1:
+                    raise DocumentError('A composition member cannot be fragmented')
+                iw,ih,profile,geometry=fragments[0]
+                placement={'id':item['id'],'type':kind}
+                part={'x':x,'y':y,'width':iw,'height':ih,'mask':profile.get('mask')}
+                if kind in ('clipart','image'):
+                    # Resolve relative facing once, using the scope's direction.
+                    # Never reflect the anchor positions along with image pixels.
+                    face=_physical_auto_flip(item,0,0,doc['direction'],True)
+                    placement.update(artwork_id=item.get('artwork_id'),flip=item['flip'],resolved_flip=face)
+                    part.update(artwork_id=item.get('artwork_id'),flip=face)
+                else:
+                    placement[kind]=geometry
+                ink.append(part)
+            placement.update(x=x,y=y,width_mm=iw,height=ih,composition_root_id=root['id'])
+            if parent is not None:
+                placement['linked_to']=parent
+            members.append(placement)
+            for relation in children.get(item['id'],()):
+                anchor=relation['anchor']
+                pending_members.append((objects[relation['source_id']],x+anchor['x']*iw,
+                                        y+anchor['y']*ih,item['id']))
+        left=min(p['x'] for p in members)
+        upper=min(p['y'] for p in members)
+        iw=max(p['x']+p['width_mm'] for p in members)-left
+        ih=max(p['y']+p['height'] for p in members)-upper
+        if ih>usable_height+1e-8:
+            raise DocumentError('Linked composition exceeds its local writing height; adjust member dimensions or anchors')
+        for part in ink:
+            part['x']-=left
+            part['y']-=upper
+        for placement in members:
+            placement['x']-=left
+            placement['y']-=upper
+        return [(iw,ih,{'mask':union_object_mask(iw,ih,ink)},members)]
+
     def place_object(item):
         """Place one obstacle without consuming a single reading column.
 
@@ -671,7 +851,9 @@ def _layout(doc: dict, glyph_metrics: dict | None,
         subsequent quadrat origins. Already placed glyphs constrain the anchor.
         """
         nonlocal slot,lane_cursor,lane_start
-        fragments=measure(item)
+        composite=item['id'] in children
+        fragments=measure_composition(item) if composite else measure(item)
+        art_id=None if composite else item.get('artwork_id')
         for fragment_index,(iw,ih,profile,geometry) in enumerate(fragments):
             page_break=bool(fragment_index)
             if fragment_index:
@@ -686,6 +868,14 @@ def _layout(doc: dict, glyph_metrics: dict | None,
 
             wanted_y=top+(usable_height-ih)*(item.get('y_align',.5)
                                                if len(fragments)==1 else 0.)
+            stage=item.get('stage')
+            if stage and stage['alignment']!='free':
+                if not papyrus:
+                    raise DocumentError('Stage alignment requires a papyrus scope')
+                root_geometry=geometry[0] if composite else {'y':0.0,'height':ih}
+                wanted_y=aligned_top(stage,anchor_offset=root_geometry['y'],
+                    anchor_height=root_geometry['height'],group_height=ih,top=top,bottom=bottom,
+                    unit=document_grid(doc).unit_mm)
             requested=float(item.get('x_offset_mm',0.)) if len(fragments)==1 else 0.
             if requested>0 and capacity is not None:
                 requested=min(requested,max(0.,capacity*width-iw))
@@ -704,7 +894,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                              for _,quadr,_y in pending for glyph in quadr.signs]
                 for candidate in scan:
                     free_band=span*width-iw
-                    align=item.get('x_align',0. if item['type'] in ('table','cartouche') else .5)
+                    align=item.get('x_align',0. if item['type'] in ('table','cartouche','register') else .5)
                     delta=(-abs(requested) if requested<0
                            else min(requested,max(0.,free_band)) if requested>0
                            else free_band*((1-align) if doc['direction']=='rtl' else align))
@@ -717,14 +907,14 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                     preceding.extend(pending_ink)
                     facing=(_logical_auto_flip(item,x,iw,page_width,margins,
                                                doc['direction'],papyrus)
-                            if item['type'] in ('clipart','image') else
+                            if not composite and item['type'] in ('clipart','image') else
                             ('mirror' if doc['direction']=='rtl' else 'normal'))
-                    if doc['direction']=='rtl' and item['type'] in ('clipart','image'):
+                    if not composite and doc['direction']=='rtl' and item['type'] in ('clipart','image'):
                         facing='normal' if facing=='mirror' else 'mirror'
-                    new=(item.get('artwork_id'),profile.get('mask'),
+                    new=(art_id,profile.get('mask'),
                          iw,ih,x,facing,wanted_y)
                     clashes_word=any(not any(a<=y+1e-6 and b>=y+h-1e-6
-                        for a,b in free_sectors(item.get('artwork_id'),
+                        for a,b in free_sectors(art_id,
                             mask=profile.get('mask'),
                             image_width=iw,image_height=ih,x_offset=x,
                             slot_left=px,slot_right=px+pw,top=y,bottom=y+h,
@@ -736,7 +926,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                              'flip':flip,'artwork_id':aid},
                             {'x':x,'y':wanted_y,'width':iw,'height':ih,
                              'mask':profile.get('mask'),'flip':facing,
-                             'artwork_id':item.get('artwork_id')},
+                             'artwork_id':art_id},
                             clearance)
                             for aid,mask,pw,ph,px,flip,py in obstacles):
                         continue
@@ -759,7 +949,9 @@ def _layout(doc: dict, glyph_metrics: dict | None,
             if placement_plan is None:
                 raise DocumentError('Object has no collision-free anchor')
             anchor,x,new_obstacle=placement_plan
-            if compact:
+            if composite:
+                placement=None  # full member geometry is retained in this small linked column
+            elif compact:
                 placement=(item['id'],round(wanted_y,5),round(ih,5),round(iw,5))
             else:
                 placement={'id':item['id'],'type':item['type'],
@@ -772,7 +964,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                         resolved_flip=_physical_auto_flip(item,px,page_width,
                                                            doc['direction'],papyrus))
                 else:placement[item['type']]=geometry
-            if item['type'] in ('table','cartouche'):
+            if composite or item['type'] in ('table','cartouche','register'):
                 nested_masks[item['id']]=profile['mask']
             # span=0 is intentional: an obstacle is painted on top of the
             # available-space map, never inserted as N empty text columns.
@@ -781,6 +973,9 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                   'slot_offset':anchor-slot,'slot_width':span,
                   'kind':'clipart' if item['type'] in ('clipart','image') else item['type'],
                   'float_offset':requested}
+            if composite:
+                seed.update(kind='composition',placements=geometry,
+                            composition_root_id=item['id'],composition_width=iw)
             if page_break:seed['break_before']=True
             if fragment_index:
                 seed['table_fragment_index']=fragment_index
@@ -792,7 +987,9 @@ def _layout(doc: dict, glyph_metrics: dict | None,
             # Keep pending quadrats, current slot and their natural y cursor.
             # Their column can continue once the object occupies its contour.
 
-    for item in doc['items']:
+    for item in doc['items'][start_index:]:
+        if item['id'] in linked_sources:
+            continue
         if item['type']=='word':
             insert_word(item)
         else:
@@ -802,8 +999,93 @@ def _layout(doc: dict, glyph_metrics: dict | None,
     result = {'document_id':doc['id'],'revision':doc['revision'],
               'font_size_pt':doc['font_size_pt'],'direction':doc['direction'],
               'column_width_mm':width,'surface':surface,
-              'margins_mm':margins,'pages':pages,'warnings':warnings}
+              'margins_mm':margins,'pages':pages,'warnings':warnings,
+              'relations':deepcopy(doc.get('relations') or [])}
     return result,stats
+
+
+def typeset_register(item: dict, glyph_metrics: dict | None = None) -> dict:
+    """Cache independent local geometry, never a parent's physical position.
+
+    Small immutable content keys prevent an unchanged register from being
+    typeset again when surrounding text grows. Large fields bypass the cache
+    rather than retaining unbounded copies of their source and projection.
+    """
+    if len(item['items'])>512:
+        return _typeset_register(item,glyph_metrics)
+    # The parent placement fields have no effect on the local document.
+    local={k:v for k,v in item.items() if k not in ('x_align','y_align','x_offset_mm')}
+    key=json.dumps(local,sort_keys=True,separators=(',',':'),ensure_ascii=False)
+    if len(key)>65536:
+        return _typeset_register(item,glyph_metrics)
+    metrics_key=json.dumps(glyph_metrics or {},sort_keys=True,separators=(',',':'))
+    if len(metrics_key)>262144:
+        return _typeset_register(item,glyph_metrics)
+    return deepcopy(_register_geometry_cached(key,metrics_key))
+
+
+@lru_cache(maxsize=16)
+def _register_geometry_cached(content,metrics):
+    return _typeset_register(json.loads(content),json.loads(metrics))
+
+
+def _typeset_register(item: dict, glyph_metrics: dict | None = None) -> dict:
+    """Reuse the sole compositor inside a local grid, not a second text engine.
+
+    A register has fixed local height and expandable width; a supplied width
+    is a minimum. Its children use local coordinates. Root text treats this
+    independent field as a protected rectangle.
+    """
+    child=register_document(item)
+    layout,_=_layout(child,glyph_metrics,None,register_projection=True)
+    page=layout['pages'][0]
+    requested=max(page['width'],item['width_mm'])
+    delta=requested-page['width'] if item['direction']=='rtl' else 0
+    if delta:
+        for column in page['columns']:
+            column['x']+=delta
+            if 'composition_x' in column: column['composition_x']+=delta
+            for placement in column['placements']:
+                placement['x']+=delta
+        for line in page['dividers']:
+            line['x']+=delta
+    page['width']=requested
+    page['direction']=item['direction']
+    page['border']=item['border']
+    page['relations']=layout['relations']
+    return page
+
+
+def validate_linked_geometry(before: dict | None, after: dict, *,
+                             register_projection: bool = False) -> None:
+    """Reject an unplaceable changed relationship scope before committing it.
+
+    Reuse the authoritative compositor on the affected linked members only.
+    An ordinary text edit outside the relationship graph does not recompose
+    the linked groups here; unrelated text remains the layout worker's job.
+    """
+    relations=after.get('relations') or []
+    prior=before or {}
+    endpoints={r[k] for r in relations for k in ('source_id','target_id')}
+    endpoints.update(obj['id'] for obj in after['items'] if stage_active(obj))
+    if endpoints:
+        relevant=[obj for obj in after['items'] if obj['id'] in endpoints]
+        previous=[obj for obj in prior.get('items',[]) if obj['id'] in endpoints]
+        if (relations != prior.get('relations') or relevant != previous
+                or any(after.get(k)!=prior.get(k) for k in LAYOUT_PARAMETERS)):
+            candidate={**after,'items':relevant}
+            _layout(candidate,None,None,register_projection=register_projection)
+    # Changed register streams own separate geometry; inspect only altered
+    # branches. A relationship nested two or more levels is equally protected.
+    previous_registers={obj['id']:obj for obj in prior.get('items',[])
+                        if obj['type']=='register'}
+    for obj in after['items']:
+        if obj['type']!='register':
+            continue
+        old=previous_registers.get(obj['id'])
+        if obj!=old:
+            validate_linked_geometry(register_document(old) if old is not None else None,
+                                     register_document(obj),register_projection=True)
 
 
 def layout_document(doc: dict, glyph_metrics: dict | None = None) -> dict:
@@ -822,7 +1104,7 @@ def _recompose_after_complete_pages(doc: dict, old_doc: dict,
     early breaks around floating artwork and never speculates about an
     incomplete lane or a still-pending silhouette.
     """
-    if (doc['surface'] == 'papyrus'
+    if (doc['surface'] == 'papyrus' or doc.get('relations')
             or doc['id'] != old_doc.get('id')
             or old_layout.get('document_id') != doc['id']
             or old_layout.get('revision') != old_doc.get('revision')
@@ -907,6 +1189,46 @@ def _recompose_after_complete_pages(doc: dict, old_doc: dict,
     return tail, stats
 
 
+def _recompose_papyrus_text_prefix(doc, old_doc, old_layout, metrics, old_metrics, compact):
+    """Reuse complete, unchanged text lanes before the changed boundary.
+
+    This restart is legal only for an obstacle-free continuous stream, with
+    unchanged geometry and font metrics. A completed lane depends on the next
+    word (including adaptive regrouping), so the next word must be inside the
+    unchanged prefix as well. Re-run the sole compositor from that word.
+    Decoration and physical x coordinates are regenerated by _pack_pages.
+    """
+    if (doc['surface']!='papyrus' or old_layout.get('surface')!='papyrus'
+            or old_layout.get('document_id')!=doc['id']
+            or old_layout.get('revision')!=old_doc.get('revision')
+            or metrics!=old_metrics or doc.get('relations') or old_doc.get('relations')
+            or any(doc.get(k)!=old_doc.get(k) for k in LAYOUT_PARAMETERS)
+            or any(i['type']!='word' for i in doc['items'])
+            or any(i['type']!='word' for i in old_doc['items'])
+            or len(old_layout['pages'])!=1):
+        return None
+    items,prior=doc['items'],old_doc['items']
+    first_change=next((i for i,(a,b) in enumerate(zip(items,prior)) if a!=b),min(len(items),len(prior)))
+    if first_change<2 or (first_change==len(items)==len(prior)):
+        return None
+    seeds=[];start=0
+    for col in old_layout['pages'][0]['columns']:
+        placements=col['placements']
+        if col['kind']!='words' or col.get('span')!=1 or not placements:
+            return None
+        end=start+len(placements)
+        # Strict inequality deliberately retains the next word as lookahead.
+        # Never reuse the last lane, which might be incomplete.
+        if end>=first_change or end>=len(prior):break
+        if any(isinstance(p,dict)==compact for p in placements):return None
+        ids=[p[0] if compact else p['id'] for p in placements]
+        if ids!=[obj['id'] for obj in prior[start:end]]:return None
+        seeds.append({k:v for k,v in col.items() if k not in ('x','index','width')})
+        start=end
+    if not seeds:return None
+    return _layout(doc,metrics,None,compact=compact,text_prefix=seeds,start_index=start)
+
+
 def _reuse_style_only_layout(doc: dict, old_doc: dict, old_layout: dict,
                              metrics: dict, old_metrics: dict,
                              compact: bool):
@@ -918,7 +1240,7 @@ def _reuse_style_only_layout(doc: dict, old_doc: dict, old_layout: dict,
     word placements, which can be refreshed without typesetting again.
     Bold is deliberately excluded because it expands obstacle clearance.
     """
-    if (doc['id'] != old_doc.get('id')
+    if (doc.get('relations') or doc['id'] != old_doc.get('id')
             or old_layout.get('document_id') != doc['id']
             or old_layout.get('revision') != old_doc.get('revision')
             or metrics != old_metrics
@@ -983,6 +1305,11 @@ def incremental_layout_document(doc: dict, previous_document: dict | None = None
             glyph_metrics or {}, previous_metrics or {}, compact)
         if styled is not None:
             return styled
+        reused = _recompose_papyrus_text_prefix(
+            doc, previous_document, previous_layout,
+            glyph_metrics or {}, previous_metrics or {}, compact)
+        if reused is not None:
+            return reused
         reused = _recompose_after_complete_pages(
             doc, previous_document, previous_layout,
             glyph_metrics or {}, previous_metrics or {}, compact)
@@ -1031,10 +1358,18 @@ def expand_compact_page(page: dict, document_by_id: dict[str, dict],
     margins_mm = margins_mm or {'top': MARGIN_MM, 'bottom': MARGIN_MM}
     detailed_columns = []
     for column in page['columns']:
+        if column['kind']=='composition':
+            detailed_columns.append(deepcopy(column))
+            continue
         column_width = column['width'] if width is None else width
         placements = []
         for entry_index,(ident,y,height,extra) in enumerate(column['placements']):
             obj = document_by_id[ident]
+            if obj['type']=='register':
+                geo=typeset_register(obj,glyph_metrics)
+                placements.append({'id':ident,'type':'register','x':_art_x(column['x'],column['width'],extra,obj,direction,column.get('float_offset')),
+                    'y':y,'height':height,'width_mm':extra,'register':geo})
+                continue
             if obj['type']=='cartouche':
                 geo=typeset_cartouche(obj, width if width is not None else column['width']/max(1,column['span']),
                     column['width'],page['height']-margins_mm['top']-margins_mm['bottom'],
@@ -1066,7 +1401,8 @@ def expand_compact_page(page: dict, document_by_id: dict[str, dict],
             signs = obj['signs']
             spelling = tuple(signs)
             ratios = tuple(_shape_ratio(sign, glyph_metrics) for sign in spelling)
-            source=_cached_quadrat(spelling,column_width,ratios)
+            plan=column.get('adaptive_variants',{}).get(ident)
+            source=_cached_quadrat(spelling,column_width,ratios,regroup=tuple(plan) if plan is not None else None)
             last_ink=(ident in column.get('sector_terminal_ids',())
                       or (column.get('terminal_gap_removed')
                           and entry_index==len(column['placements'])-1))

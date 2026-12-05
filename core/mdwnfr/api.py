@@ -2,8 +2,10 @@
 from __future__ import annotations
 import json
 from copy import deepcopy
-from .document import new_document, transaction, assert_document, fresh_id
-from .layout import LayoutSession
+from .document import new_document, transaction, assert_document, fresh_id, portable_document
+from .geometry import default_style_profile, document_grid
+from .layout import LayoutSession, layout_document, validate_linked_geometry
+from .printing import print_plan
 from .session import DocumentSession
 from .layout_sync import LayoutDocumentSession
 
@@ -18,7 +20,7 @@ def _discard_legacy_overlays(document: dict) -> None:
         for item in items:
             if item.get("type")=="word":
                 item.pop("overlays",None)
-            elif item.get("type")=="cartouche":
+            elif item.get("type") in ("cartouche","register"):
                 clean(item.get("items",[]))
     clean(document.get("items",[]))
 
@@ -33,7 +35,17 @@ def handle(request: dict) -> dict:
     if name=="session_history":
         return _document_session.history(request["direction"])
     if name=="new":
-        return {"document":new_document(request.get("name","Untitled"))}
+        document = new_document(request.get("name","Untitled"), surface="papyrus")
+        document["style_profile"] = default_style_profile()
+        document["relations"] = []
+        return {"document":document}
+    if name=="papyrus_grid":
+        document=request["document"]
+        assert_document(document)
+        grid=document_grid(document)
+        return {"grid":{"height_mm":grid.height_mm,"rows":grid.rows,"unit_mm":grid.unit_mm}}
+    if name=="portable_document":
+        return {"document":portable_document(request["document"],request.get("resources",{}))}
     if name=="import_document":
         # Strict current-schema import: reuse the canonical document validator.
         incoming=request["document"]
@@ -44,6 +56,7 @@ def handle(request: dict) -> dict:
         restored["revision"]=0
         restored["name"]=(incoming["name"][:109]+" (imported)")[:120]
         assert_document(restored)
+        validate_linked_geometry(None,restored)
         return {"document":restored}
     if name=="transact":
         _discard_legacy_overlays(request["document"])
@@ -62,6 +75,11 @@ def handle(request: dict) -> dict:
     if name=="layout_page":
         return _layout_document_session.page(request["document_id"],
                                              request["revision"], request["index"])
+    if name=="print_layout":
+        document=request["document"]
+        assert_document(document)
+        return {"print":print_plan(layout_document(document),request.get("paper","A4"),
+                                   request.get("orientation","landscape"))}
     if name=="layout":
         _discard_legacy_overlays(request["document"])
         layout, stats = _layout_session.calculate(request["document"], request.get("metrics"))

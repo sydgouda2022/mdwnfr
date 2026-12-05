@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import {chromium,webkit} from 'playwright';
+for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit',webkit,1024,768]]){
+ const browser=await engine.launch({headless:true});
+ try{
+  const context=await browser.newContext({viewport:{width,height},hasTouch:true,serviceWorkers:'block'});
+  const page=await context.newPage();
+  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  page.setDefaultTimeout(45000);
+  async function openGeometry(){
+   const panel=page.locator('#format-panel');
+   if(!await panel.isVisible())await page.locator('#format-toggle').click();
+   await panel.waitFor({state:'visible'});
+   const details=panel.locator('details.technical-controls');
+   if(!await details.evaluate(node=>node.open))await details.locator('summary').click();
+  }
+  await page.goto('http://127.0.0.1:8123/',{waitUntil:'domcontentloaded'});
+  await page.waitForFunction(()=>document.getElementById('create-document')?.disabled===false,null,{timeout:180000});
+  await page.locator('#create-document').click();
+  await page.locator('#editor-screen').waitFor({state:'visible'});
+  await page.locator('#format-toggle').click();
+  await page.locator('#insert-clipart').click();
+  await page.locator('#artwork-grid .artwork-choice').first().click();
+  await page.waitForFunction(()=>!document.getElementById('insert-sheet-confirm')?.disabled,null,{timeout:90000});
+  await page.locator('#insert-sheet-confirm').click();
+  await page.locator('#insert-dialog-backdrop').waitFor({state:'hidden'});
+  await page.locator('.paper .clipart-object').waitFor({state:'visible',timeout:90000});
+  const artId=await page.locator('.paper .clipart-object').first().getAttribute('data-id');
+  await page.evaluate(()=>document.dispatchEvent(new KeyboardEvent('keydown',{code:'End',key:'End',bubbles:true})));
+  // Insert text at the normal caret; a selected art must not be replaced.
+  await page.evaluate(()=>{
+   const paper=document.querySelector('#pages .paper'),r=paper.getBoundingClientRect();
+   paper.dispatchEvent(new MouseEvent('click',{clientX:r.right-2,clientY:r.top+2,bubbles:true}));
+   const data=new DataTransfer();data.setData('text/plain','𓅓𓏏');
+   document.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+  });
+  await page.locator('.paper .word').waitFor({state:'visible',timeout:90000});
+  const wordId=await page.locator('.paper .word').first().getAttribute('data-id');
+  const art=page.locator('.paper .clipart-object[data-id="'+artId+'"]');
+  const word=page.locator('.paper .word[data-id="'+wordId+'"]');
+  await art.press('Space');
+  await art.locator('xpath=self::*[contains(concat(" ",normalize-space(@class)," ")," selected ")]').waitFor({state:'visible'});
+  await openGeometry();
+  await page.locator('#link-target').click();
+  await word.press('Space');
+  await word.locator('xpath=self::*[contains(concat(" ",normalize-space(@class)," ")," selected ")]').waitFor({state:'visible'});
+  await openGeometry();
+  await page.locator('#link-x').fill('50');
+  await page.locator('#link-y').fill('20');
+  await page.locator('#link-apply').click();
+  const anchor=()=>page.evaluate(({artId,wordId})=>{
+   const a=document.querySelector('#pages [data-id="'+artId+'"]'),b=document.querySelector('#pages [data-id="'+wordId+'"]');
+   if(!a||!b)return null;
+   return [(parseFloat(b.style.left)-parseFloat(a.style.left))/parseFloat(a.style.width),
+           (parseFloat(b.style.top)-parseFloat(a.style.top))/parseFloat(a.style.height)];
+  },{artId,wordId});
+  await page.waitForFunction(({artId,wordId})=>{
+   const a=document.querySelector('#pages [data-id="'+artId+'"]'),b=document.querySelector('#pages [data-id="'+wordId+'"]');
+   return a&&b&&Math.abs((parseFloat(b.style.left)-parseFloat(a.style.left))/parseFloat(a.style.width)-.5)<.001;
+  },{artId,wordId},{timeout:90000});
+  const [x,y]=await anchor();
+  assert(Math.abs(x-.5)<.001);assert(Math.abs(y-.2)<.001);
+  await art.press('Space');
+  await art.locator('xpath=self::*[contains(concat(" ",normalize-space(@class)," ")," selected ")]').waitFor({state:'visible'});
+  await openGeometry();
+  await page.locator('#stage-role').selectOption('figure');
+  await page.locator('#stage-body').fill('80');
+  await page.locator('#stage-importance').fill('1');
+  await page.locator('#stage-scale').fill('66.6666666667');
+  await page.locator('#stage-reference').fill('6');
+  const originalWidth=await art.evaluate(node=>parseFloat(node.style.width));
+  await page.locator('#stage-save-adjust').click();
+  await page.waitForFunction(({artId,originalWidth})=>{
+   const a=document.querySelector('#pages [data-id="'+artId+'"]');
+   return a&&Math.abs(parseFloat(a.style.width)-originalWidth)>1;
+  },{artId,originalWidth},{timeout:90000});
+  const [adjustedX,adjustedY]=await anchor();
+  assert(Math.abs(adjustedX-.5)<.001);assert(Math.abs(adjustedY-.2)<.001);
+  await word.press('Space');
+  await word.locator('xpath=self::*[contains(concat(" ",normalize-space(@class)," ")," selected ")]').waitFor({state:'visible'});
+  await openGeometry();
+  await page.locator('#link-place').click();
+  // Dispatch a pointer-position click through the same page capture route.
+  await art.evaluate(node=>{
+   const r=node.getBoundingClientRect();
+   node.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,clientX:r.left+.3*r.width,clientY:r.top+.4*r.height}));
+  });
+  await page.waitForFunction(({artId,wordId})=>{
+   const a=document.querySelector('#pages [data-id="'+artId+'"]'),b=document.querySelector('#pages [data-id="'+wordId+'"]');
+   return a&&b&&Math.abs((parseFloat(b.style.left)-parseFloat(a.style.left))/parseFloat(a.style.width)-.3)<.01;
+  },{artId,wordId},{timeout:90000});
+  const [placedX,placedY]=await anchor();
+  assert(Math.abs(placedX-.3)<.01);assert(Math.abs(placedY-.4)<.01);
+  assert.deepEqual(errors,[]);
+  console.log('PASS '+name+' semantic link, stage adjustment and visual anchor placement');
+  await context.close();
+ }finally{await browser.close();}
+}

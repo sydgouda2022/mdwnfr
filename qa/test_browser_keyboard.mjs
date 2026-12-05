@@ -13,10 +13,11 @@ page.on('pageerror',e=>errors.push(e.message));
 page.setDefaultTimeout(30000);
 try{
   await page.goto(url,{waitUntil:'domcontentloaded',timeout:30000});
-  assert.equal(await page.locator('.library-toolbar > button').count(),0);
+  assert.equal(await page.locator('.library-toolbar > button').count(),1);
+  assert.equal(await page.locator('.library-toolbar > #library-import').count(),1);
    assert.equal(await page.locator('#create-document').getAttribute('aria-label'),'New document');
    assert.equal((await page.locator('#create-document').textContent()).trim(),'');
-   assert.equal(await page.locator('.library-wordmark').textContent(),'𓌃𓄤𓂋𓆑');
+   assert.equal(await page.locator('.library-wordmark').textContent(),'𓏞');
    const fab=await page.locator('#create-document').boundingBox();
    assert.ok(fab&&fab.x>280&&fab.y>690,'The + button must float bottom-right');
    assert.equal(await page.locator('#library-import-file').count(),1,
@@ -155,8 +156,8 @@ try{
   const more=page.locator('#doc-list .document-more').first();
    assert.equal(await more.getAttribute('aria-expanded'),'false');
    await more.click();
-   assert.deepEqual(await page.locator('#doc-list .document-menu:not([hidden]) button').allTextContents(),['Rename','Export file','Move to Trash']);
-   await page.locator('.library-toolbar h2').click();
+   assert.deepEqual(await page.locator('#doc-list .document-menu:not([hidden]) button').allTextContents(),['Pin','Rename','Export file','Move to Trash']);
+   await page.locator('#library-menu-shade').click({position:{x:3,y:3}});
    assert.equal(await page.locator('#doc-list .document-menu:not([hidden])').count(),0);
    assert.equal(await page.locator('#doc-list .document-preview').count(),1);
    await page.reload({waitUntil:'domcontentloaded',timeout:30000});

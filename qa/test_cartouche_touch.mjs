@@ -41,8 +41,12 @@ for(const [label,browserType,width,height] of [
   assert.equal(await page.locator('#insert-dialog-backdrop').isVisible(),false);
   assert.equal(await page.locator('.range-handle').count(),0,
    'Word selection handles may not block cartouche text entry');
+  await page.locator('#word-suggestions-toggle').click();
+  assert.equal(await page.locator('#word-suggestions-toggle').getAttribute('aria-pressed'),'false');
   await page.locator('#keys .key').first().click();
-  await page.locator('#suggestions .user-choice').first().click();
+  assert.equal(await page.locator('#suggestions button').count(),1);
+  assert.equal(await page.locator('#suggestions .user-choice').textContent(),await page.locator('#composer').textContent());
+  await page.locator('#suggestions .user-choice').click();
   await page.waitForFunction(()=>document.querySelector('.cartouche-word')!==null,
    null,{timeout:90000});
   assert.equal(await page.locator('.cartouche-word').count(),1,

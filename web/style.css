@@ -641,3 +641,41 @@ button:disabled{opacity:.42;cursor:not-allowed}
  .library-view-controls button[aria-pressed=true],#trash-restore-selected{background:#394457;color:#aecbfa}
  .document-menu .delete-action,.document-menu .delete-action .library-icon,#trash-empty,#trash-error{color:#f28b82}
 }
+
+/* Print is a separate immutable physical projection, never the viewport. */
+.print-settings{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:7px;padding:9px 11px;color:#21496b;font-size:12px}
+.print-settings select{max-width:100%;width:100%;min-height:38px}
+#print-projection{display:none}
+@media print{
+ body.printing-projection .app{display:none!important}
+ body.printing-projection #print-projection{display:block!important}
+ #print-projection .print-sheet{position:relative;overflow:hidden;break-after:page;page-break-after:always;margin:0;padding:0;background:white}
+ #print-projection .print-sheet:last-child{break-after:auto;page-break-after:auto}
+ #print-projection .print-content{position:absolute;overflow:hidden}
+ #print-projection .paper{border:0;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+}
+
+/* A register owns local geometry, with no second scaling transform. */
+.register-object{position:absolute;cursor:pointer;box-sizing:border-box;outline:1px dashed #9e927844}
+.register-object.register-bordered{outline:1px solid #9e9278}
+.register-object.selected{outline:2px solid #3188c4}
+.register-content{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.register-content *{pointer-events:none!important}
+.register-content .register-paper{border:0;background:transparent;transform:none!important}
+.register-word{position:absolute;pointer-events:none}
+.register-controls{display:grid;grid-template-columns:1fr;gap:5px;margin:8px 0;padding:7px;border:1px solid #cbd5df;border-radius:8px}
+.register-controls button{min-height:44px;border:1px solid #cbd5df;background:white;border-radius:7px;color:#21496b}
+@media print{.register-object:not(.register-bordered){outline:none}.register-object.register-bordered{outline:1px solid #9e9278}}
+
+#link-target-name{font-size:12px;overflow-wrap:anywhere;color:#526a80}.register-controls select{max-width:100%;width:100%;min-height:44px}.register-controls input[type=number]{min-height:44px;width:100%;max-width:100%}
+
+/* Local selection is a visual editing aid, not printed artwork. */
+.register-content .local-selected{outline:2px solid #3188c4;outline-offset:-1px;background:#3188c415}
+@media print{.register-content .local-selected{outline:none!important;background:transparent!important}}
+
+/* The single prediction preference is available even before the first sign. */
+.keyboard-panel .composer-entry{display:flex;align-items:center;gap:6px;flex:0 0 auto;min-width:0}
+.keyboard-panel .composer-entry .composer{flex:1 1 0;min-width:0}
+.suggestions-toggle{flex:0 0 auto;min-height:44px;min-width:76px;padding:3px 7px;border:1px solid #cbd9e3;border-radius:8px;background:#edf2f6;color:#254e75;font-size:11px;line-height:1.15;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.suggestions-toggle[aria-pressed="true"]{background:#e4f2ec;border-color:#8ab8a4;color:#235b48}
+#word-suggestions-state{font-weight:700}

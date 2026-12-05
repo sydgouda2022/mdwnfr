@@ -67,6 +67,10 @@ class DocumentSession:
             props={key:after[key]
                    for key in ('name','direction','surface','font_size_pt','papyrus_height_mm')
                    if before[key] != after[key]}
+            if before.get('relations') != after.get('relations'):
+                props['relations'] = after.get('relations')
+            if before.get('style_profile') != after.get('style_profile'):
+                props['style_profile'] = after.get('style_profile')
             if validated_margins(before) != validated_margins(after):
                 props['margins_mm'] = validated_margins(after)
             return {'kind':'properties','properties':props}
@@ -78,7 +82,7 @@ class DocumentSession:
                   'set_table_cell','table_insert_row','table_delete_row',
                   'table_insert_column','table_delete_column','set_table_width','replace_table',
                   'set_cartouche_orientation','set_cartouche_words','replace_cartouche',
-                  'set_nested_position'):
+                  'set_nested_position','replace_register','append_register_word','edit_register'):
             index = next(i for i,item in enumerate(after['items']) if item['id']==action['id'])
             return {'kind':'update','updates':[{'index':index,'object':after['items'][index]}]}
         if op in ('relocate_clipart','relocate_image','relocate_nested'):
@@ -90,11 +94,18 @@ class DocumentSession:
             prior = next(i for i,item in enumerate(before['items']) if item['id']==action['id'])
             dest = next(i for i,item in enumerate(after['items']) if item['id']==action['id'])
             return {'kind':'move','from_index':prior,'to_index':dest,'object_id':action['id']}
-        if op in ('splice','insert_word','insert_existing','insert_clipart','insert_image','insert_table','insert_cartouche','delete'):
+        if op in ('set_stage','adjust_scene'):
+            index=action['index'] if op=='adjust_scene' else next(i for i,item in enumerate(before['items']) if item['id']==action['id'])
+            count=action['count'] if op=='adjust_scene' else 1
+            return {'kind':'splice','index':index,'delete_count':count,'objects':after['items'][index:index+count]}
+        if op == 'wrap_register':
+            index=action['index']
+            return {'kind':'splice','index':index,'delete_count':action['count'],'objects':[after['items'][index]]}
+        if op in ('splice','insert_word','insert_existing','insert_clipart','insert_image','insert_table','insert_cartouche','insert_register','delete'):
             if op == 'splice':
                 index,count = action['index'],action['delete_count']
                 added = len(action.get('objects',[]))
-            elif op in ('insert_word','insert_existing','insert_clipart','insert_image','insert_table','insert_cartouche'):
+            elif op in ('insert_word','insert_existing','insert_clipart','insert_image','insert_table','insert_cartouche','insert_register'):
                 index,count,added = action.get('index',len(before['items'])),0,1
             else:
                 index=next(i for i,item in enumerate(before['items']) if item['id']==action['id'])

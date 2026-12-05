@@ -68,19 +68,38 @@ jobs:
       - name: Exercise Unicode keyboard, font metrics, touch and recovery in both engines
         run: |
           set -euo pipefail
-          node qa/test_document_backup.mjs
-          node qa/test_object_gestures.mjs
-          node qa/test_bird_visual_browser.mjs
-          node qa/test_cross_page_drop.mjs
-          node qa/test_insert_on_page.mjs
-          node qa/test_cartouche_touch.mjs
-          node qa/test_table_touch_writing.mjs
-          node qa/test_word_quick_actions.mjs
-          node qa/test_browser_keyboard.mjs
-          node qa/test_keyboard_end_to_end.mjs
-          node qa/test_font_bounds_browser.mjs
-          node qa/test_touch_editing.mjs
-          node qa/test_release_update.mjs
+          # Run every independent acceptance script even if one fails.
+          # Preserve a nonzero exit code for any failure; report all blockers.
+          failed=()
+          for script in \
+            qa/test_document_backup.mjs \
+            qa/test_object_gestures.mjs \
+            qa/test_bird_visual_browser.mjs \
+            qa/test_cross_page_drop.mjs \
+            qa/test_insert_on_page.mjs \
+            qa/test_cartouche_touch.mjs \
+            qa/test_table_touch_writing.mjs \
+            qa/test_word_quick_actions.mjs \
+            qa/test_register_browser.mjs \
+            qa/test_linked_browser.mjs \
+            qa/test_browser_keyboard.mjs \
+            qa/test_keyboard_end_to_end.mjs \
+            qa/test_font_bounds_browser.mjs \
+            qa/test_touch_editing.mjs \
+            qa/test_release_update.mjs; do
+            echo "::group::$script"
+            if node "$script"; then
+              echo "PASS $script"
+            else
+              failed+=("$script")
+              echo "::error::Acceptance failed: $script"
+            fi
+            echo "::endgroup::"
+          done
+          if (( ${#failed[@]} )); then
+            printf 'FAILED: %s\n' "${failed[@]}"
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         if: always() && github.event_name == 'pull_request'
         with:

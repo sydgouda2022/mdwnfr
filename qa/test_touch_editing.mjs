@@ -31,7 +31,34 @@ for(const engineName of engines){
     document.dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true}));
    },text);
    const closeFormat=async()=>{if(await page.locator('#format-panel').isVisible())await page.locator('#format-toggle').click();};
-   const hold=async(locator)=>{
+   // A continuous papyrus can be narrower than 110 CSS px, or wider
+   // than the viewport. Find a real visible blank point, not a hard-coded
+   // page-local offset that may lie outside its transformed surface.
+   const blankPoint=async()=>{
+    await page.waitForFunction(()=>{
+     const paper=document.querySelector('#pages > .page-shell > .paper');
+     return paper&&paper.getBoundingClientRect().width>0;
+    },null,{timeout:90000});
+    const point=await page.evaluate(()=>{
+     const paper=document.querySelector('#pages > .page-shell > .paper');
+     const p=paper.getBoundingClientRect(),v=document.getElementById('canvas-area').getBoundingClientRect();
+     const left=Math.max(p.left,v.left,0)+3,right=Math.min(p.right,v.right,innerWidth)-3;
+     const top=Math.max(p.top,v.top,0)+3,bottom=Math.min(p.bottom,v.bottom,innerHeight)-3;
+     const words=[...paper.querySelectorAll('.word')].map(el=>el.getBoundingClientRect());
+     for(let y=bottom-10;y>top;y-=8)for(let x=(left+right)/2;x<right;x+=5){
+      if(document.elementFromPoint(x,y)!==paper)continue;
+      if(words.every(b=>Math.hypot(Math.max(b.left-x,0,x-b.right),Math.max(b.top-y,0,y-b.bottom))>20))return {x,y};
+     }
+     return null;
+    });
+    assert.ok(point,'A real blank point must be available on the visible papyrus');
+    return point;
+   };
+   const clickBlank=async()=>{
+    const point=await blankPoint();await page.mouse.click(point.x,point.y);
+    assert.equal(await page.locator('#selection-summary').textContent(),'No selection');
+   };
+   const hold=async(locator,at=null)=>{
     // Reflow swaps whole page nodes; a word can disappear momentarily
     // between a style transaction and the next layout detail receipt.
     let box=null;
@@ -41,7 +68,7 @@ for(const engineName of engines){
      if(!box)await page.waitForTimeout(100);
     }
     assert.ok(box,'The selected word must become visible after reflow');
-    const point={pointerId:71,pointerType:'touch',isPrimary:true,button:0,buttons:1,clientX:box.x+box.width/2,clientY:box.y+box.height/2};
+    const point={pointerId:71,pointerType:'touch',isPrimary:true,button:0,buttons:1,clientX:at?.x??box.x+box.width/2,clientY:at?.y??box.y+box.height/2};
     await locator.dispatchEvent('pointerdown',point);
     await page.locator('#edit-menu').waitFor({state:'visible'});
     await locator.dispatchEvent('pointerup',{...point,buttons:0});
@@ -66,7 +93,9 @@ for(const engineName of engines){
      return {groups,width:r.width,left:r.left,right:r.right,top:r.top,bottom:r.bottom,bad,viewport:{width:innerWidth,height:innerHeight}};
     });
     assert.deepEqual(layout.groups,['size','colors','history','font','surface','direction','insert']);
-    assert.equal(await page.locator('#format-panel #surface').count(),1,'Writing surface belongs in Format');
+    assert.equal(await page.locator('#format-panel #surface').count(),0,'Paper size must not be an authoring option');
+    assert.equal(await page.locator('#format-panel #papyrus-height').count(),1);
+    assert.equal(await page.locator('#format-panel #grid-rows').inputValue(),'20');
     assert.equal(await page.locator('#pages-panel select,#pages-panel input').count(),0,'Pages contains only navigation');
     assert.ok(layout.width<=260,'The inspector must be slim');
     assert.ok(layout.left>=0&&layout.right<=viewport.width&&layout.top>=0&&layout.bottom<=viewport.height);
@@ -98,7 +127,7 @@ for(const engineName of engines){
     assert.equal(await page.locator('#selection-summary').textContent(),'3 selected');
     await shortcut('C');
     await page.waitForFunction(()=>document.getElementById('state').textContent.includes('Copied inside'));
-    await page.locator('.paper').click({position:{x:110,y:120}});
+    await clickBlank();
     assert.equal(await page.locator('#selection-summary').textContent(),'No selection');
     await shortcut('V',{meta:true});await count(6);
     const ids=await page.locator('.word').evaluateAll(els=>els.map(x=>x.dataset.id));
@@ -116,7 +145,7 @@ for(const engineName of engines){
     await page.keyboard.press('Delete');await count(0);
     await shortcut('Z');await count(6);
     // Native clipboard events work for external Unicode; foreign text is rejected atomically.
-    await page.locator('.paper').click({position:{x:110,y:120}});
+    await clickBlank();
     await pasteText('latin');
     await page.waitForFunction(()=>document.getElementById('state').textContent.includes('Paste only accepts'));
     await count(6);
@@ -124,7 +153,7 @@ for(const engineName of engines){
     // never inherit the cached rich styles of a previously copied word.
     await page.locator('.word').first().click();
     await shortcut('C'); // Browser clipboard is denied; internal copy is styled.
-    await page.locator('.paper').click({position:{x:110,y:120}});
+    await clickBlank();
     await pasteText('𓅓𓏏'); // Exact spelling of the copied blue word.
     await count(7);
     const blueAfterNativePaste=await page.locator('.word').evaluateAll(els=>els.filter(el=>{
@@ -156,7 +185,7 @@ for(const engineName of engines){
     assert.equal(richPaste.red,1,'Private native clipboard format must preserve formatting');
     await shortcut('Z');await count(6);
     // On a blank insertion point the touch menu still offers Paste and Select All.
-    await hold(page.locator('.paper'));
+    await hold(page.locator('.paper'),await blankPoint());
     assert.equal(await page.locator('#cut-selection').isEnabled(),false);
     assert.equal(await page.locator('#copy-selection').isEnabled(),false);
     assert.equal(await page.locator('#paste-selection').isEnabled(),true);
@@ -174,21 +203,24 @@ for(const engineName of engines){
     await page.waitForFunction(()=>document.getElementById('create-document')?.disabled===false,null,{timeout:180000});
     await page.locator('.document-open').first().click();await count(6);
     assert.equal(await page.locator('#font-size').inputValue(),'10');
-    // Multiple real pages must stack as one thumbnail per row on both devices.
+    // Authoring is continuous: a large font expands the papyrus horizontally
+    // instead of introducing artificial paper pages. Fixed-page navigation
+    // remains exercised by the separate cross-page and overview tests.
+    await clickBlank();
     await pasteText(Array(40).fill('𓅓').join(' '));await count(46);
+    const initial=await page.locator('#pages > .page-shell').evaluate(el=>({w:parseFloat(el.style.width),h:parseFloat(el.style.height)}));
     await page.locator('#format-toggle').click();
     await page.locator('#font-size').fill('72');await page.locator('#font-size').press('Tab');
-    await page.waitForFunction(()=>Number(document.getElementById('page-total').textContent.match(/\d+/)?.[0])>=2,
-      null,{timeout:90000});
+    await page.waitForFunction(initial=>{
+     const shells=document.querySelectorAll('#pages > .page-shell');
+     return shells.length===1&&parseFloat(shells[0].style.width)>initial.w+1&&
+      Math.abs(parseFloat(shells[0].style.height)-initial.h)<.1;
+    },initial,{timeout:90000});
+    assert.equal(await page.locator('#wordcount').textContent(),'46 words');
     await page.locator('#pages-toggle').click();
-    const thumbnails=await page.locator('.page-overview-item').evaluateAll(els=>els.map(el=>{
-      const r=el.getBoundingClientRect();return {left:r.left,top:r.top,bottom:r.bottom};
-    }));
-    assert.ok(thumbnails.length>=2);
-    for(let i=1;i<thumbnails.length;i++){
-      assert.ok(Math.abs(thumbnails[i].left-thumbnails[0].left)<1,'Exactly one page per row');
-      assert.ok(thumbnails[i].top>=thumbnails[i-1].bottom,'Page thumbnails cannot share a row');
-    }
+    assert.equal(await page.locator('#page-total').textContent(),'1 page');
+    assert.equal(await page.locator('.page-overview-item').count(),1);
+    assert.equal(await page.locator('#zoom').inputValue(),'fit-height');
     assert.deepEqual(errors,[]);
     console.log('PASS:',engineName,viewport.width+'x'+viewport.height,'touch menu, clipboard, colors, delete/undo, reopen');
     results.push({engine:engineName,viewport,commands:'cut/copy/paste/select-all/delete',persistence:true,targets:'44px minimum'});

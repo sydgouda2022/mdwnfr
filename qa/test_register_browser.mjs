@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import {chromium,webkit} from 'playwright';
+for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit',webkit,1024,768]]){
+ const browser=await engine.launch({headless:true});
+ try{
+  const context=await browser.newContext({viewport:{width,height},hasTouch:true,serviceWorkers:'block'});
+  const page=await context.newPage();
+  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  page.setDefaultTimeout(45000);
+  async function openFormat(){
+   const panel=page.locator('#format-panel');
+   if(!await panel.isVisible())await page.locator('#format-toggle').click();
+   await panel.waitFor({state:'visible'});
+  }
+  async function openGeometry(){
+   await openFormat();
+   const details=page.locator('#format-panel details.technical-controls');
+   if(!await details.evaluate(node=>node.open))await details.locator('summary').click();
+   await details.locator('#register-edit-content').waitFor({state:'visible'});
+  }
+  await page.goto('http://127.0.0.1:8123/',{waitUntil:'domcontentloaded'});
+  await page.waitForFunction(()=>document.getElementById('create-document')?.disabled===false,null,{timeout:180000});
+  await page.locator('#create-document').click();
+  await page.locator('#editor-screen').waitFor({state:'visible'});
+  await page.evaluate(()=>{
+   const data=new DataTransfer();data.setData('text/plain','𓅓𓏏 𓈖');
+   document.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+  });
+  await page.waitForFunction(()=>document.querySelectorAll('.word').length===2,null,{timeout:90000});
+  const ids=await page.locator('.word').evaluateAll(nodes=>nodes.map(n=>n.dataset.id));
+  await page.evaluate(()=>document.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyA',key:'a',ctrlKey:true,bubbles:true,cancelable:true})));
+  await openGeometry();
+  await page.locator('#register-wrap').click();
+  await page.locator('.register-object').waitFor({state:'visible',timeout:90000});
+  assert.equal(await page.locator('.register-word').count(),2);
+  assert.equal(await page.locator('#wordcount').textContent(),'2 words');
+  const restored=await page.locator('.register-word').evaluateAll(nodes=>nodes.map(n=>n.dataset.childId));
+  assert.deepEqual([...restored].sort(),[...ids].sort());
+  await openFormat();
+  await page.locator('#undo').click();
+  await page.waitForFunction(()=>document.querySelectorAll('.word').length===2,null,{timeout:90000});
+  assert.equal(await page.locator('.register-object').count(),0);
+  await page.locator('#redo').click();
+  await page.locator('.register-object').waitFor({state:'visible',timeout:90000});
+  assert.equal(await page.locator('.register-word').count(),2);
+  await page.locator('.register-object').press('Enter');
+  await page.locator('.register-object.selected').waitFor({state:'visible'});
+  await openGeometry();
+  await page.locator('#register-edit-content').click();
+  await page.locator('#local-register-editor').waitFor({state:'visible'});
+  await page.locator('#local-object').selectOption(ids[0]);
+  await page.locator('#local-ink').fill('#ac2533');
+  await page.locator('#local-save-word').click();
+  const child=page.locator('.register-word[data-child-id="'+ids[0]+'"]');
+  await child.locator('svg text[fill="#ac2533"]').first().waitFor({state:'attached',timeout:90000});
+  await openFormat();
+  await page.locator('#undo').click();
+  await page.waitForFunction(id=>document.querySelector('.register-word[data-child-id="'+id+'"] svg text')?.getAttribute('fill')==='#192433',ids[0],{timeout:90000});
+  await page.locator('#redo').click();
+  await child.locator('svg text[fill="#ac2533"]').first().waitFor({state:'attached',timeout:90000});
+  assert.equal(await page.locator('.register-word').count(),2);
+  await openGeometry();
+  if(!await page.locator('#local-register-editor').isVisible()){
+   if(!await page.locator('.register-object.selected').count()){
+    await page.locator('.register-object').press('Enter');
+    await openGeometry();
+   }
+   await page.locator('#register-edit-content').click();
+  }
+  const png=await page.evaluate(()=>{
+   const canvas=document.createElement('canvas');canvas.width=32;canvas.height=32;
+   const ctx=canvas.getContext('2d');ctx.fillStyle='#4686aa';ctx.fillRect(0,0,32,32);
+   return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await page.locator('#local-new-art-width').fill('12');
+  await page.locator('#local-image-file').setInputFiles({name:'diagram.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
+  const localChoice=page.locator('#local-object option').filter({hasText:'diagram.png'});
+  await localChoice.waitFor({state:'attached',timeout:90000});
+  const imageId=await localChoice.getAttribute('value');
+  const image=page.locator('[data-child-id="'+imageId+'"]');
+  await image.locator('img').waitFor({state:'visible',timeout:90000});
+  assert.match(await image.locator('img').getAttribute('src'),/^data:image\/png;base64,/);
+  const beforeWidth=await image.evaluate(node=>parseFloat(node.style.width));
+  await page.locator('#local-object').selectOption(imageId);
+  await page.locator('#stage-role').selectOption('figure');
+  await page.locator('#stage-body').fill('100');
+  await page.locator('#stage-reference').fill('3');
+  await page.locator('#stage-save-adjust').click();
+  await page.waitForFunction(()=>document.querySelector('#stage-summary').textContent.includes('1 calibrated figure'),null,{timeout:90000});
+  await page.waitForFunction(({imageId,beforeWidth})=>{
+   const node=document.querySelector('[data-child-id="'+imageId+'"]');
+   return node&&Math.abs(parseFloat(node.style.width)-beforeWidth)>1;
+  },{imageId,beforeWidth},{timeout:90000});
+  const adjustedWidth=await image.evaluate(node=>parseFloat(node.style.width));
+  await openFormat();
+  await page.locator('#undo').click();
+  await page.waitForFunction(({imageId,beforeWidth})=>Math.abs(parseFloat(document.querySelector('[data-child-id="'+imageId+'"]')?.style.width)-beforeWidth)<.01,{imageId,beforeWidth},{timeout:90000});
+  await page.locator('#redo').click();
+  await page.waitForFunction(({imageId,adjustedWidth})=>Math.abs(parseFloat(document.querySelector('[data-child-id="'+imageId+'"]')?.style.width)-adjustedWidth)<.01,{imageId,adjustedWidth},{timeout:90000});
+  assert.equal(await page.locator('#stage-role').inputValue(),'figure');
+  assert.equal(await page.locator('.register-object').count(),1);
+  assert.equal(await page.locator('.register-word').count(),2);
+  assert.deepEqual(errors,[]);
+  // The active register uses the same direct-mode composer and commit path.
+  await openGeometry();
+  await page.locator('#register-write').click();
+  await page.locator('#keyboard-panel').waitFor({state:'visible'});
+  await page.locator('#word-suggestions-toggle').click();
+  await page.locator('#keys .key').first().click();
+  await page.locator('#keys .key').first().click();
+  const raw=page.locator('#suggestions button');
+  assert.equal(await raw.count(),1);
+  assert.equal(await raw.textContent(),await page.locator('#composer').textContent());
+  await raw.click();
+  await page.waitForFunction(()=>document.querySelectorAll('.register-word').length===3,null,{timeout:90000});
+  assert.equal(await page.locator('#word-suggestions-toggle').getAttribute('aria-pressed'),'false');
+  console.log('PASS '+name+' register wrap, scoped word editing, undo/redo, embedded local image, stage adjustment and direct writing');
+  await context.close();
+ }finally{await browser.close();}
+}

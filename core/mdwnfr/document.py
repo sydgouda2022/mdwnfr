@@ -10,12 +10,15 @@ from uuid import uuid4
 from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import Path
-import json, math, re, base64
+import json, math, re, base64, hashlib
 from .tables import table, validate_table, cell_at, cell, MAX_ROWS, MAX_COLS, TableError
 from .cartouches import validate_cartouche, MAX_CARTOUCHE_WORDS
+from .geometry import DEFAULT_PAPYRUS_HEIGHT_MM, default_style_profile, validate_style_profile
+from .stage import default_stage, validate_stage, adjust_items
 
 SURFACES = {"A4": (297.0, 210.0), "A3": (420.0, 297.0), "A2": (594.0, 420.0)}
-SUPPORTED = {"word", "table", "cartouche", "image", "clipart"}
+SUPPORTED = {"word", "table", "cartouche", "image", "clipart", "register"}
+MAX_REGISTER_DEPTH = 12
 # One clipboard operation may contain 100,000 complete words. The limit bounds
 # accidental/untrusted payloads; it does not fragment a paste into 100k edits.
 MAX_ATOMIC_OBJECTS = 150_000
@@ -65,7 +68,7 @@ def artwork_catalog() -> dict:
 
 
 def clipart(artwork_id: str, width_mm: float | None = None,
-            flip: str = 'auto') -> dict:
+            flip: str = 'auto', embedded: dict | None = None) -> dict:
     asset = artwork_catalog().get(artwork_id)
     if asset is None:
         raise DocumentError('Unknown clip-art identifier')
@@ -74,13 +77,20 @@ def clipart(artwork_id: str, width_mm: float | None = None,
     width = float(asset['default_width_mm'] if width_mm is None else width_mm)
     if not math.isfinite(width) or not 6 <= width <= 300:
         raise DocumentError('Clip-art width must be 6–300 mm')
-    return {'id':fresh_id(), 'type':'clipart', 'artwork_id':artwork_id,
+    item={'id':fresh_id(), 'type':'clipart', 'artwork_id':artwork_id,
             'width_mm':width, 'flip':flip,
-            'x_align':0.5, 'y_align':0.5, 'x_offset_mm':0.0}
+            'x_align':0.5, 'y_align':0.5, 'x_offset_mm':0.0, 'stage':default_stage(asset)}
+    if embedded is not None: item['asset_snapshot']=snapshot_artwork(artwork_id,embedded)
+    return item
 
 
 def validate_clipart(item: dict) -> None:
-    if item.get('artwork_id') not in artwork_catalog():
+    ident=item.get('artwork_id')
+    if not isinstance(ident,str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,120}',ident):
+        raise DocumentError('Invalid artwork identifier')
+    if 'asset_snapshot' in item:
+        validate_asset_snapshot(ident,item['asset_snapshot'])
+    elif ident not in artwork_catalog():
         raise DocumentError('Document references missing clip art')
     width = item.get('width_mm')
     if type(width) not in (int, float) or not math.isfinite(width) or not 6 <= width <= 300:
@@ -101,6 +111,89 @@ def validate_clipart(item: dict) -> None:
 # normalized to PNG by the browser; no OS path, blob URL, or remote resource is
 # retained. Bound the byte count to prevent accidental multi-gigabyte saves.
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
+
+def asset_for(item: dict) -> dict:
+    """Embedded resource geometry takes precedence over mutable catalogue."""
+    return item["asset_snapshot"] if "asset_snapshot" in item else artwork_catalog()[item["artwork_id"]]
+
+
+def asset_mask(item: dict):
+    if item.get("type")=="clipart" and "asset_snapshot" in item:
+        return item["asset_snapshot"]["mask"]
+    return item.get("mask")
+
+
+@lru_cache(maxsize=16)
+def _validate_snapshot_png(data_url, pixel_width, pixel_height, digest, mask):
+    validate_image({"name":"Embedded artwork","data_url":data_url,"pixel_width":pixel_width,
+        "pixel_height":pixel_height,"mask":mask,"width_mm":20,"flip":"normal"})
+    binary=base64.b64decode(data_url.split(",",1)[1],validate=True)
+    if hashlib.sha256(binary).hexdigest()!=digest:
+        raise DocumentError("Embedded artwork checksum mismatch")
+
+
+def validate_asset_snapshot(ident, snapshot):
+    fields={"id","name","default_width_mm","default_height_mm","native_facing",
+            "source_sha256","sha256","data_url","pixel_width","pixel_height","mask"}
+    if not isinstance(snapshot,dict) or set(snapshot)!=fields or snapshot["id"]!=ident:
+        raise DocumentError("Invalid embedded artwork record")
+    if not isinstance(snapshot["name"],str) or not 1<=len(snapshot["name"])<=120:
+        raise DocumentError("Invalid embedded artwork name")
+    for key in ("default_width_mm","default_height_mm"):
+        n=snapshot[key]
+        if type(n) not in (int,float) or not math.isfinite(n) or not 0<n<=2000:
+            raise DocumentError("Invalid embedded artwork dimensions")
+    if snapshot["native_facing"] not in ("left","right","neutral"):
+        raise DocumentError("Invalid embedded artwork direction")
+    for key in ("source_sha256","sha256"):
+        if not isinstance(snapshot[key],str) or not re.fullmatch(r"[a-f0-9]{64}",snapshot[key]):
+            raise DocumentError("Invalid embedded artwork checksum")
+    if (not isinstance(snapshot["data_url"],str) or not isinstance(snapshot["mask"],str)
+            or type(snapshot["pixel_width"]) is not int or type(snapshot["pixel_height"]) is not int):
+        raise DocumentError("Invalid embedded artwork image")
+    _validate_snapshot_png(snapshot["data_url"],snapshot["pixel_width"],
+                           snapshot["pixel_height"],snapshot["sha256"],snapshot["mask"])
+
+
+def snapshot_artwork(ident, embedded):
+    from .silhouette import _profiles
+    asset=artwork_catalog().get(ident)
+    if asset is None or not isinstance(embedded,dict):
+        raise DocumentError("Missing installed artwork for embedding")
+    if set(embedded)!={"data_url","pixel_width","pixel_height","source_sha256","sha256"}:
+        raise DocumentError("Invalid artwork embedding request")
+    if embedded["source_sha256"]!=asset["sha256"]:
+        raise DocumentError("Artwork source changed before embedding")
+    snapshot={k:asset[k] for k in ("id","name","default_width_mm","default_height_mm","native_facing")}
+    snapshot.update(embedded,mask=_profiles()[ident]["mask"])
+    validate_asset_snapshot(ident,snapshot)
+    return snapshot
+
+
+def portable_document(document, resources):
+    """Upgrade unsnapshotted artwork in an isolated export copy, recursively."""
+    assert_document(document)
+    if not isinstance(resources,dict):
+        raise DocumentError("Invalid artwork resources")
+    copy=deepcopy(document)
+    snapshots={}
+    def visit(items):
+        for obj in items:
+            if obj["type"]=="clipart" and "asset_snapshot" not in obj:
+                ident=obj["artwork_id"]
+                if ident not in snapshots:
+                    snapshots[ident]=snapshot_artwork(ident,resources.get(ident))
+                obj["asset_snapshot"]=deepcopy(snapshots[ident])
+            elif obj["type"] in ("register","cartouche"):
+                visit(obj["items"])
+            elif obj["type"]=="table":
+                for row in obj["rows"]:
+                    for cell in row:
+                        if cell.get("mode")=="text":visit(cell["items"])
+    visit(copy["items"])
+    assert_document(copy)
+    return copy
+
 
 def image(data_url: str, pixel_width: int, pixel_height: int,
           width_mm: float = 65.0, name: str = 'Imported image', mask: str | None = None) -> dict:
@@ -186,7 +279,7 @@ def new_document(name: str = "Untitled", direction: str = "rtl",
     return {
         "schema": 1, "id": fresh_id(), "revision": 0, "name": valid_name(name),
         "direction": direction, "surface": surface, "font_size_pt": float(font_size_pt),
-        "papyrus_height_mm": 300.0, "margins_mm": DEFAULT_MARGINS_MM.copy(), "items": []
+        "papyrus_height_mm": DEFAULT_PAPYRUS_HEIGHT_MM, "margins_mm": DEFAULT_MARGINS_MM.copy(), "items": []
     }
 
 
@@ -280,7 +373,98 @@ def validate_word_record(obj: dict) -> None:
         raise DocumentError('Invalid symbol identity')
 
 
-def assert_document(doc: dict) -> None:
+def validate_relations(items: list[dict], relations: list) -> None:
+    """Scope-local stable links. Source depends on target, not vice versa."""
+    if not isinstance(relations, list) or len(relations) > MAX_ATOMIC_OBJECTS:
+        raise DocumentError("Invalid semantic relationships")
+    if not relations:
+        return
+    by_id = {item["id"]: item for item in items}
+    edges = {}
+    seen = set()
+    for relation in relations:
+        if not isinstance(relation, dict) or set(relation) != {"source_id", "target_id", "kind", "anchor"}:
+            raise DocumentError("Invalid semantic relationship record")
+        source, target = relation["source_id"], relation["target_id"]
+        if not isinstance(source, str) or not isinstance(target, str) or source == target or source not in by_id or target not in by_id:
+            raise DocumentError("Relationship endpoints must be distinct objects in the same scope")
+        kind = relation["kind"]
+        source_stage=by_id[source].get("stage")
+        if source_stage and source_stage["alignment"]!="free":
+            raise DocumentError("Linked members use relative anchors; set independent alignment to Free first")
+        if kind not in ("label", "speech", "describes", "attached", "contained"):
+            raise DocumentError("Invalid relationship kind")
+        if kind in ("label", "speech", "describes"):
+            if by_id[source]["type"] != "word" or by_id[target]["type"] not in ("clipart", "image", "register"):
+                raise DocumentError("Linked text requires a word and an artistic target")
+        elif by_id[source]["type"] not in ("clipart", "image", "register") or by_id[target]["type"] not in ("clipart", "image", "register"):
+            raise DocumentError("Composition links require graphical objects")
+        anchor = relation["anchor"]
+        if (not isinstance(anchor, dict) or set(anchor) != {"x", "y"}
+                or any(type(v) not in (int, float) or not math.isfinite(v) or not -2 <= v <= 3
+                       for v in anchor.values())):
+            raise DocumentError("Invalid relative relationship anchor")
+        key = (source, target, kind)
+        if key in seen:
+            raise DocumentError("Duplicate semantic relationship")
+        seen.add(key)
+        # One geometric owner per object: no ambiguous competing transforms.
+        if source in edges:
+            raise DocumentError("An object may have only one geometric owner")
+        edges[source] = target
+    # Linear-time iterative cycle detection, including very long chains.
+    done = set()
+    for start in edges:
+        chain = set()
+        current = start
+        while current in edges and current not in done:
+            if current in chain:
+                raise DocumentError("Cyclic semantic relationship")
+            chain.add(current)
+            current = edges[current]
+        done.update(chain)
+
+
+def register(height_mm: float = 100.0, width_mm: float = 0.0,
+             direction: str = "rtl", items: list | None = None,
+             style_profile: dict | None = None, font_size_pt: float = 10.0,
+             border: bool = False) -> dict:
+    """Independent continuous writing field; width is a minimum, not a page."""
+    obj = {"id":fresh_id(), "type":"register", "height_mm":height_mm,
+           "width_mm":width_mm, "direction":direction, "font_size_pt":font_size_pt,
+           "style_profile":deepcopy(default_style_profile() if style_profile is None else style_profile),
+           "border":border, "items":deepcopy(items if items is not None else []),
+           "relations":[], "x_align":0.0, "y_align":0.0, "x_offset_mm":0.0}
+    validate_register(obj)
+    return obj
+
+
+def validate_register(obj: dict) -> None:
+    for key, low, high in (("height_mm",20,2000), ("width_mm",0,20000), ("font_size_pt",6,72)):
+        value = obj.get(key)
+        if type(value) not in (int,float) or not math.isfinite(value) or not low <= value <= high:
+            raise DocumentError("Invalid register " + key)
+    if obj.get("direction") not in ("rtl","ltr") or type(obj.get("border")) is not bool:
+        raise DocumentError("Invalid register direction or border")
+    validate_style_profile(obj.get("style_profile"))
+    if not isinstance(obj.get("items"),list) or not isinstance(obj.get("relations"),list):
+        raise DocumentError("Invalid register content")
+    validate_nested_position(obj)
+
+
+def register_document(obj: dict) -> dict:
+    """Derive a child document using the same grid and compositor as its parent."""
+    height = obj["height_mm"]
+    margin = min(80.0, height / obj["style_profile"]["grid_rows"])
+    # Root document minimum height remains 80 mm. Child documents may be smaller.
+    return {"schema":1,"id":obj["id"],"revision":0,"name":"Register",
+            "surface":"papyrus","direction":obj["direction"],"font_size_pt":obj["font_size_pt"],
+            "papyrus_height_mm":height,"margins_mm":{k:margin for k in DEFAULT_MARGINS_MM},
+            "style_profile":obj["style_profile"],"items":obj["items"],
+            "relations":obj["relations"]}
+
+
+def assert_document(doc: dict, *, register_projection: bool = False) -> None:
     if not isinstance(doc,dict):raise DocumentError('Invalid document payload')
     if not isinstance(doc.get('id'),str) or not doc['id'] or len(doc['id'])>128:
         raise DocumentError('Invalid document ID')
@@ -292,14 +476,21 @@ def assert_document(doc: dict) -> None:
     if type(size) not in (int,float) or not math.isfinite(size) or not 6<=size<=72:
         raise DocumentError('Invalid font size')
     height=doc.get('papyrus_height_mm')
-    if type(height) not in (int,float) or not math.isfinite(height) or not 80<=height<=2000:
+    if type(height) not in (int,float) or not math.isfinite(height) or not (20 if register_projection else 80)<=height<=2000:
         raise DocumentError('Invalid papyrus height')
     if doc.get("schema") != 1 or doc.get("direction") not in ("rtl", "ltr"):
         raise DocumentError("Invalid document schema")
     valid_name(doc.get("name"))
     validated_margins(doc)
+    if doc.get("style_profile") is not None:
+        try:
+            validate_style_profile(doc["style_profile"])
+        except ValueError as exc:
+            raise DocumentError(str(exc)) from exc
     ids: set[str] = set()
-    def check_stream(items: list) -> None:
+    def check_stream(items: list, depth: int = 0, available_height: float | None = None) -> None:
+        if depth > MAX_REGISTER_DEPTH:
+            raise DocumentError("Register nesting limit exceeded")
         if not isinstance(items, list):
             raise DocumentError("Document stream must be an array")
         for obj in items:
@@ -316,21 +507,33 @@ def assert_document(doc: dict) -> None:
                     ids.add(symbol_id)
             elif obj["type"] == "clipart":
                 validate_clipart(obj)
+                if "stage" in obj: validate_stage(obj["stage"])
             elif obj["type"] == "image":
                 validate_image(obj)
+                if "stage" in obj: validate_stage(obj["stage"])
+            elif obj["type"] == "register":
+                validate_register(obj)
+                if available_height is not None and obj["height_mm"] > available_height + 1e-8:
+                    raise DocumentError("Register exceeds its parent writing height")
+                local_margin=min(80.0,obj["height_mm"]/obj["style_profile"]["grid_rows"])
+                check_stream(obj["items"], depth+1, obj["height_mm"]-2*local_margin)
+                validate_relations(obj["items"], obj["relations"])
             elif obj["type"] == "cartouche":
                 validate_cartouche(obj, validate_cartouche_word)
                 validate_nested_position(obj)
-                check_stream(obj['items'])
+                check_stream(obj['items'], depth+1)
             elif obj["type"] == "table":
-                validate_table(obj, check_stream)
+                validate_table(obj, lambda children: check_stream(children, depth+1))
                 validate_nested_position(obj)
                 for row in obj['rows']:
                     for entry in row:
                         if entry['id'] in ids:
                             raise DocumentError('Duplicate table cell identifier')
                         ids.add(entry['id'])
-    check_stream(doc.get("items"))
+    margins=validated_margins(doc)
+    physical_height=doc["papyrus_height_mm"] if doc["surface"]=="papyrus" else SURFACES[doc["surface"]][1]
+    check_stream(doc.get("items"),available_height=physical_height-margins["top"]-margins["bottom"])
+    validate_relations(doc["items"], [] if doc.get("relations") is None else doc["relations"])
 
 
 def _locate(items: list[dict], obj_id: str) -> int:
@@ -340,26 +543,39 @@ def _locate(items: list[dict], obj_id: str) -> int:
 def _copy_object_with_new_ids(obj: dict) -> dict:
     """Duplicate a clipboard object and any nested content without reusing identities."""
     item = deepcopy(obj)
+    id_map = {}
     def replace_ids(value: Any) -> None:
         if isinstance(value, list):
             for child in value: replace_ids(child)
         elif isinstance(value, dict):
             if value.get("type") in SUPPORTED or value.get('mode') in ('text','formula'):
+                old_id = value.get("id")
                 value["id"] = fresh_id()
+                if isinstance(old_id,str): id_map[old_id] = value["id"]
             if value.get('type')=='word':
                 value['symbol_ids']=[fresh_id() for _ in value['signs']]
             for child in value.values(): replace_ids(child)
     replace_ids(item)
+    def remap_links(value):
+        if isinstance(value,list):
+            for child in value: remap_links(child)
+        elif isinstance(value,dict):
+            if value.get("type") == "register":
+                for relation in value["relations"]:
+                    relation["source_id"] = id_map[relation["source_id"]]
+                    relation["target_id"] = id_map[relation["target_id"]]
+            for child in value.values(): remap_links(child)
+    remap_links(item)
     return item
 
 
-def transaction(document: dict, action: dict) -> dict:
+def transaction(document: dict, action: dict, *, register_projection: bool = False) -> dict:
     """Apply one atomic edit to an isolated copy; never mutate the input.
 
     The caller provides base_revision to prevent stale UI transactions. Items
     retain stable IDs when edited/moved; their numeric indices may change.
     """
-    assert_document(document)
+    assert_document(document, register_projection=register_projection)
     base = action.get("base_revision", document["revision"])
     if base != document["revision"]:
         raise RevisionConflict(f"Expected revision {base}; current {document['revision']}")
@@ -367,7 +583,36 @@ def transaction(document: dict, action: dict) -> dict:
     result = document.copy()
     items = document["items"].copy()
     result["items"] = items
-    if op == "splice":
+    if op == 'edit_register':
+        path=action.get('path')
+        command=action.get('command')
+        if (not isinstance(path,list) or not 1<=len(path)<=MAX_REGISTER_DEPTH
+                or any(not isinstance(i,str) for i in path) or path[0]!=action.get('id')
+                or not isinstance(command,dict)):
+            raise DocumentError('Invalid register edit path')
+        allowed={'insert_word','replace_signs','set_word_style','set_styles','delete','move',
+                 'insert_register','replace_register','wrap_register','insert_existing','splice',
+                 'insert_clipart','insert_image','set_clipart','set_image','set_nested_position',
+                 'set_stage','adjust_scene','set_document'}
+        if command.get('op') not in allowed or 'base_revision' in command:
+            raise DocumentError('Unsupported local register command')
+        if command['op']=='set_document' and set(command)-{'op','relations','direction','style_profile','font_size_pt'}:
+            raise DocumentError('Edit register geometry through its parent')
+        def edit_branch(stream, depth):
+            index=_locate(stream,path[depth])
+            if index<0 or stream[index]['type']!='register':
+                raise DocumentError('Register path no longer exists')
+            node=stream[index].copy()
+            if depth+1<len(path):
+                node['items']=stream[index]['items'].copy()
+                edit_branch(node['items'],depth+1)
+            else:
+                changed=transaction(register_document(node),command,register_projection=True)
+                for key in ('items','relations','direction','font_size_pt','style_profile'):
+                    node[key]=changed[key]
+            stream[index]=node
+        edit_branch(items,0)
+    elif op == "splice":
         # A single atomic replacement of a contiguous logical selection.
         # Clipboard imports get fresh IDs; history replay restores exact IDs.
         index = action.get("index")
@@ -380,6 +625,67 @@ def transaction(document: dict, action: dict) -> dict:
         prepared = [_copy_object_with_new_ids(obj) if action.get("fresh_ids", True)
                     else deepcopy(obj) for obj in replacements]
         items[index:index + delete_count] = prepared
+    elif op == "set_stage":
+        idx=_locate(items,action.get("id",""))
+        if idx<0 or items[idx]["type"] not in ("clipart","image"):
+            raise DocumentError("Select artwork to edit stage properties")
+        updated=items[idx].copy()
+        stage=deepcopy(action.get("stage"))
+        validate_stage(stage)
+        updated["stage"]=stage
+        items[idx]=updated
+        if "reference_units" in action:
+            items[idx:idx+1]=adjust_items(result,idx,1,action["reference_units"])
+    elif op == "adjust_scene":
+        index,count=action.get("index"),action.get("count")
+        if type(index) is not int or type(count) is not int or count<1 or index<0 or index+count>len(items):
+            raise DocumentError("Invalid scene selection")
+        if count==1 and items[index]["type"]=="register":
+            obj=deepcopy(items[index])
+            local=register_document(obj)
+            obj["items"]=adjust_items(local,0,len(local["items"]),action.get("reference_units"))
+            items[index]=obj
+        else:
+            items[index:index+count]=adjust_items(document,index,count,action.get("reference_units"))
+    elif op == "insert_register":
+        index=action.get("index",len(items))
+        if type(index) is not int or not 0<=index<=len(items):
+            raise DocumentError("Invalid register insertion index")
+        items.insert(index,register(action.get("height_mm",100),action.get("width_mm",0),
+                      action.get("direction",document["direction"]),[],
+                      action.get("style_profile",document.get("style_profile")),
+                      action.get("font_size_pt",document["font_size_pt"]),action.get("border",False)))
+    elif op == "append_register_word":
+        idx=_locate(items,action.get("id",""))
+        if idx<0 or items[idx]["type"]!="register":
+            raise DocumentError("Selected register not found")
+        obj=deepcopy(items[idx])
+        obj["items"].append(word(action["signs"],lexicon_ref=action.get("lexicon_ref")))
+        items[idx]=obj
+    elif op == "wrap_register":
+        index, count = action.get("index"), action.get("count")
+        if (type(index) is not int or type(count) is not int or count < 1
+                or index < 0 or index+count > len(items)):
+            raise DocumentError("Invalid register selection")
+        selected = items[index:index+count]
+        chosen = {item["id"] for item in selected}
+        if any(r["source_id"] in chosen or r["target_id"] in chosen
+               for r in document.get("relations") or []):
+            raise DocumentError("Remove or transfer existing scope links before wrapping")
+        obj = register(action.get("height_mm",100),action.get("width_mm",0),
+                       action.get("direction",document["direction"]),selected,
+                       action.get("style_profile",document.get("style_profile")),
+                       action.get("font_size_pt",document["font_size_pt"]),
+                       action.get("border",False))
+        items[index:index+count] = [obj]
+    elif op == "replace_register":
+        idx = _locate(items,action.get("id",""))
+        obj = deepcopy(action.get("object"))
+        if (idx < 0 or items[idx]["type"] != "register" or not isinstance(obj,dict)
+                or obj.get("id") != action.get("id") or obj.get("type") != "register"):
+            raise DocumentError("Invalid register replacement")
+        validate_register(obj)
+        items[idx] = obj
     elif op == "set_styles":
         changes = action.get("styles")
         if not isinstance(changes, list) or not changes:
@@ -547,7 +853,7 @@ def transaction(document: dict, action: dict) -> dict:
         index = action.get('index', len(items))
         if type(index) is not int or not 0 <= index <= len(items):
             raise DocumentError('Invalid insertion index')
-        items.insert(index, clipart(action['artwork_id'], action.get('width_mm'), action.get('flip','auto')))
+        items.insert(index, clipart(action['artwork_id'], action.get('width_mm'), action.get('flip','auto'),action.get('embedded')))
     elif op in ('set_clipart','set_image'):
         idx = _locate(items, action.get('id', ''))
         if idx < 0 or items[idx]['type'] != ('image' if op=='set_image' else 'clipart'):
@@ -555,6 +861,13 @@ def transaction(document: dict, action: dict) -> dict:
         updated = items[idx].copy()
         if 'width_mm' in action:
             updated['width_mm'] = action['width_mm']
+            if updated.get('stage') and action['width_mm']!=items[idx]['width_mm']:
+                updated['stage']={**updated['stage'],'reference_units':None}
+        if 'stage' in action:
+            if action['stage'] is None: updated.pop('stage',None)
+            else:
+                validate_stage(action['stage'])
+                updated['stage']=deepcopy(action['stage'])
         if 'flip' in action:
             updated['flip'] = action['flip']
         for prop in ('x_align','y_align','x_offset_mm'):
@@ -623,10 +936,10 @@ def transaction(document: dict, action: dict) -> dict:
             obj = items.pop(idx)
             items.insert(index, obj)
     elif op == "set_document":
-        allowed = ("name", "direction", "font_size_pt", "surface", "papyrus_height_mm", "margins_mm")
+        allowed = ("name", "direction", "font_size_pt", "surface", "papyrus_height_mm", "margins_mm", "style_profile", "relations")
         for key in allowed:
             if key in action:
-                result[key] = action[key]
+                result[key] = deepcopy(action[key]) if key in ("style_profile","relations") else action[key]
         result["name"] = valid_name(result["name"])
         if result["direction"] not in ("ltr", "rtl"):
             raise DocumentError("Invalid direction")
@@ -634,7 +947,7 @@ def transaction(document: dict, action: dict) -> dict:
             raise DocumentError("Invalid surface")
         if not 6 <= float(result["font_size_pt"]) <= 72:
             raise DocumentError("Font size must be 6–72 pt")
-        if not 80 <= float(result["papyrus_height_mm"]) <= 2000:
+        if not (20 if register_projection else 80) <= float(result["papyrus_height_mm"]) <= 2000:
             raise DocumentError("Papyrus height outside allowed range")
         if result['surface'] == 'papyrus':
             # A papyrus has one margin on every side. Convert the current
@@ -647,5 +960,9 @@ def transaction(document: dict, action: dict) -> dict:
     else:
         raise DocumentError(f"Unknown command: {op}")
     result["revision"] += 1
-    assert_document(result)
+    assert_document(result, register_projection=register_projection)
+    # Geometry preflight is deliberately delegated to the same compositor,
+    # never approximated with a competing document-side layout algorithm.
+    from .layout import validate_linked_geometry
+    validate_linked_geometry(document,result,register_projection=register_projection)
     return result
