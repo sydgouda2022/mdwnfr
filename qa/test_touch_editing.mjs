@@ -113,13 +113,18 @@ for(const engineName of engines){
     await page.waitForFunction(()=>{const t=document.querySelector('.word .glyph-ink-svg text');return t&&getComputedStyle(t).fill==='rgb(31, 75, 168)';});
     await page.locator('#color-back').click();
     assert.equal(await page.locator('#format-main').isVisible(),true);
+    // Rubric is semantic and does not destroy the chosen underlying color.
+    await page.locator('#heading-role').selectOption('rubric');
+    await page.waitForFunction(()=>document.querySelector('.word')?.dataset.heading==='rubric'&&document.querySelector('.word .glyph-ink-svg text')?.getAttribute('fill')==='#ac2533');
+    await page.locator('#heading-role').selectOption('');
+    await page.waitForFunction(()=>!document.querySelector('.word')?.dataset.heading&&document.querySelector('.word .glyph-ink-svg text')?.getAttribute('fill')==='#1f4ba8');
     await closeFormat();
     await shortcut('B');
-    await page.waitForFunction(()=>document.getElementById('bold').getAttribute('aria-pressed')==='true');
-    // Touch menu exposes all five actions and a real Cut can be undone.
+    assert.equal(await page.locator('#bold,#word-action-bold').count(),0);
+    // Touch menu includes semantic linking and a real Cut can be undone.
     await hold(page.locator('.word').first());
     // Shortcut hints vary by platform, so assert semantic labels separately.
-    assert.deepEqual(await page.locator('#edit-menu button').evaluateAll(els=>els.map(x=>x.getAttribute('aria-label'))),['Cut','Copy','Paste','Select all','Delete selection']);
+    assert.deepEqual(await page.locator('#edit-menu button').evaluateAll(els=>els.map(x=>x.getAttribute('aria-label'))),['Cut','Copy','Paste','Select all','Link','Unlink','Delete selection']);
     await page.locator('#cut-selection').click();await count(2);
     assert.equal(await page.locator('#edit-menu').isVisible(),false);
     await shortcut('Z',{meta:true});await count(3);

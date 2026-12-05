@@ -544,6 +544,7 @@ function paintPageContent(slot,p,shell,scope=null,registerPath=[]){
     node.append(img);
     if(!item.composition_root_id)addObjectResizeHandles(node,item,c,p);
    }else{
+    if(item.heading)node.dataset.heading=item.heading;
     drawQuadratInk(node,item.quadrat,item.color,item.bold,item.direction||direction);
    }
    paper.append(node);
@@ -823,6 +824,7 @@ function updateFormatState(){
  if(clip){$('clipart-width').value=clip.width_mm;$('clipart-flip').value=clip.flip;}
 
  const words=editableStyleWords(selection);
+ updateHeadingControl();
  const hasWords=words.length>0;
  $('delete').disabled=!selection.length||Boolean(currentLocalRegister());
  $('color-black').disabled=!hasWords;$('color-red').disabled=!hasWords;
@@ -1535,6 +1537,7 @@ function localObjectName(item){
 function refreshLocalEditor(){
  scheduleLinkHandle();
  const local=currentLocalRegister();
+ updateHeadingControl();
  $('local-register-editor').hidden=!local;
  for(const id of ['insert-register','register-wrap'])$(id).disabled=Boolean(local);
  for(const id of ['register-update','register-unwrap','register-edit-content'])$(id).disabled=Boolean(local)||!selectedRegister();
@@ -3656,6 +3659,29 @@ $('docname').onchange=async e=>{const name=e.target.value.trim();if(!doc)return;
 $('papyrus-height').onchange=async e=>{
  if(!doc||doc.surface!=='papyrus')return;
  if(!await apply({op:'set_document',papyrus_height_mm:Number(e.target.value)})&&doc)setUiFromDoc();
+};
+function headingSelection(){
+ const local=currentLocalRegister();
+ const words=local?local.items.filter(w=>w.id===localSelectedId&&w.type==='word'):selectedWholeWords();
+ return {local,words,profile:(local||doc)?.style_profile};
+}
+function updateHeadingControl(){
+ const {words,profile}=headingSelection(),control=$('heading-role');
+ const supported=profile?.period==='middle-kingdom';
+ const role=words.length&&words.every(w=>(w.heading||'')===(words[0].heading||''))?(words[0].heading||''):'mixed';
+ control.replaceChildren(new Option('Normal text',''));
+ if(supported)control.add(new Option('Rubric — section heading','rubric'));
+ if(role==='mixed')control.add(new Option('Mixed selection','mixed'));
+ control.value=role;
+ control.disabled=!supported||!words.length;
+}
+$('heading-role').onchange=async e=>{
+ const {local,words,profile}=headingSelection(),role=e.target.value;
+ if(!doc||!words.length||profile?.period!=='middle-kingdom'||role==='mixed')return;
+ const id=doc.id,revision=doc.revision,path=local?localPath.slice():[];
+ const command={op:'set_styles',styles:words.map(w=>({id:w.id,heading:role||null}))};
+ if(!await apply(local?{op:'edit_register',id:path[0],path,command}:command,
+     ()=>doc?.id===id&&doc.revision===revision&&JSON.stringify(currentLocalRegister()?localPath:[])===JSON.stringify(path)))updateHeadingControl();
 };
 function styleSelected(patch){
  const selected=selectedItems();
