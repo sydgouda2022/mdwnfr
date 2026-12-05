@@ -475,7 +475,8 @@ def register_document(obj: dict) -> dict:
             "surface":"papyrus","direction":obj["direction"],"font_size_pt":obj["font_size_pt"],
             "papyrus_height_mm":height,"margins_mm":{k:margin for k in DEFAULT_MARGINS_MM},
             "style_profile":obj["style_profile"],"items":obj["items"],
-            "relations":obj["relations"]}
+            "relations":obj["relations"],
+            **({"_register_width_limit_mm":obj["width_mm"]} if obj.get("fixed_width") else {})}
 
 
 def assert_document(doc: dict, *, register_projection: bool = False) -> None:

@@ -405,3 +405,37 @@ class LinkedCompositionTests(unittest.TestCase):
         self.assertEqual(session.document['relations'],doc['relations'])
         session.history('redo')
         self.assertEqual(session.document['relations'][1],pending)
+
+
+    def test_adjust_repositions_collision_free_caption_inside_fixed_register(self):
+        from mdwnfr.session import DocumentSession
+        for direction in ('rtl','ltr'):
+            with self.subTest(direction=direction):
+                doc=handle({'method':'new'})['document']
+                art=clipart('amun-ra',20,flip='normal')
+                label=word(['𓅓'])
+                block=register(100,45,direction=direction,items=[art,label],fixed_width=True)
+                block['relations']=[{**relation(label,art,x=3,y=.1),'pending':True}]
+                doc['items']=[block]
+                baseline=deepcopy(doc)
+                session=DocumentSession()
+                session.open(doc)
+                original=layout_document(doc)
+                session.edit({'op':'adjust_document'})
+                fixed=deepcopy(session.document)
+                result=fixed['items'][0]
+                self.assertEqual(result['items'],block['items'])
+                self.assertEqual(result['width_mm'],45)
+                self.assertEqual(result['height_mm'],100)
+                self.assertNotEqual(result['relations'][0]['anchor'],block['relations'][0]['anchor'])
+                self.assertFalse(result['relations'][0].get('pending',False))
+                page=placements(layout_document(fixed))[block['id']]['register']
+                self.assertEqual(page['width'],45)
+                self.assertTrue(all(0<=p['x'] and p['x']+p['width_mm']<=45+1e-6
+                                    for p in placements({'pages':[page]}).values()))
+                self.assertEqual(layout_document(fixed),LayoutDocumentSession().open(fixed)['layout'])
+                self.assertEqual(doc,baseline)
+                session.history('undo')
+                self.assertEqual(layout_document(session.document)['pages'],original['pages'])
+                session.history('redo')
+                self.assertEqual(session.document['items'],fixed['items'])
