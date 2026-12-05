@@ -1279,6 +1279,42 @@ def adjust_pending_links(doc: dict, *, register_projection: bool = False) -> lis
     return candidate['relations']
 
 
+def adjust_document(doc: dict, *, register_projection: bool = False) -> dict:
+    """One bottom-up constraint pass; no mutation of the input document.
+
+    Each register owns its geometry and relation graph. Activate deferred
+    links, repair active text conflicts and validate each affected scope
+    using the same compositor. Unchanged objects retain their identity.
+    This does not perform stage calibration or alter author-defined sizes.
+    """
+    items=[]
+    for obj in doc['items']:
+        if obj['type']=='register':
+            child=adjust_document(register_document(obj),register_projection=True)
+            if child['items']!=obj['items'] or child['relations']!=obj['relations']:
+                obj={**obj,'items':child['items'],'relations':child['relations']}
+        items.append(obj)
+    candidate={**doc,'items':items}
+    relations=doc.get('relations') or []
+    if any(r.get('pending') for r in relations):
+        candidate['relations']=adjust_pending_links(candidate,register_projection=register_projection)
+    if candidate.get('relations'):
+        snapshot=_layout(candidate,None,None,register_projection=register_projection)[0]
+        roots=sorted({p['id'] for page in snapshot['pages'] for col in page['columns']
+                      for p in col['placements'] if p.get('linked_text_conflict')
+                      and p.get('composition_root_id')==p['id']})
+        for root in roots:
+            candidate['relations']=resolve_linked_text(candidate,root,register_projection=register_projection)
+    # Ordinary text-only scopes already have canonical layout. Do not create
+    # a revision, run aesthetic redesign or resize objects just to Adjust.
+    if candidate['items']!=doc['items'] or candidate.get('relations')!=doc.get('relations'):
+        verified=_layout(candidate,None,None,register_projection=register_projection)[0]
+        if any(p.get('linked_text_conflict') for page in verified['pages']
+               for col in page['columns'] for p in col['placements']):
+            raise DocumentError('Unresolved linked text constraint')
+    return candidate
+
+
 def layout_document(doc: dict, glyph_metrics: dict | None = None) -> dict:
     """Full deterministic layout, also used as the parity oracle for tests."""
     return _layout(doc, glyph_metrics, None)[0]

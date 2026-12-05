@@ -22,7 +22,17 @@ def recorded_transaction(document: dict, action: dict) -> dict:
     before = document['items']
     new = transaction(document, action)
     after = new['items']
-    if op == 'splice':
+    if new is document:
+        return {'document':new,'undo':None,'redo':None}
+    if op == 'adjust_document':
+        changed=[i for i,(a,b) in enumerate(zip(before,after)) if a!=b]
+        def patch(snapshot, stream):
+            return {'op':'restore_adjustment',
+                    'updates':[{'index':i,'object':stream[i]} for i in changed],
+                    **({'relations':snapshot.get('relations')} if document.get('relations')!=new.get('relations') else {})}
+        undo=patch(document,before)
+        redo=patch(new,after)
+    elif op == 'splice':
         index = action['index']
         # Object records are copy-on-write in transaction(). Keep references to
         # untouched immutable versions instead of deep-copying 100,000 records

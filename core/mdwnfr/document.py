@@ -955,6 +955,31 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
     elif op == "adjust_pending_links":
         from .layout import adjust_pending_links
         result['relations']=adjust_pending_links(document,register_projection=register_projection)
+    elif op == "adjust_document":
+        from .layout import adjust_document
+        result=adjust_document(document,register_projection=register_projection)
+        if result==document:
+            return document
+    elif op == "restore_adjustment":
+        # History replays only changed register records and the root relation
+        # list. Stable top-level identities and order are mandatory.
+        updates=action.get('updates')
+        if not isinstance(updates,list):
+            raise DocumentError('Invalid adjustment history patch')
+        seen=set()
+        for update in updates:
+            if not isinstance(update,dict):
+                raise DocumentError('Invalid adjustment history entry')
+            idx=update.get('index')
+            obj=update.get('object')
+            if (type(idx) is not int or not 0<=idx<len(items) or idx in seen
+                    or not isinstance(obj,dict) or obj.get('type')!='register'
+                    or items[idx]['type']!='register' or obj.get('id')!=items[idx]['id']):
+                raise DocumentError('Invalid adjustment register identity')
+            seen.add(idx)
+            items[idx]=deepcopy(obj)
+        if 'relations' in action:
+            result['relations']=deepcopy(action['relations'])
     elif op == "set_document":
         allowed = ("name", "direction", "font_size_pt", "surface", "papyrus_height_mm", "margins_mm", "style_profile", "relations")
         for key in allowed:
