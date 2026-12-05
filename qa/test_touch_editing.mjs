@@ -96,7 +96,7 @@ for(const engineName of engines){
     assert.equal(await page.locator('#format-panel #surface').count(),0,'Paper size must not be an authoring option');
     assert.equal(await page.locator('#format-panel #papyrus-height').count(),1);
     assert.equal(await page.locator('#format-panel #grid-rows').inputValue(),'20');
-    assert.equal(await page.locator('#pages-panel select,#pages-panel input').count(),0,'Pages contains only navigation');
+    assert.equal(await page.locator('#pages-panel,#pages-toggle').count(),0,'Continuous papyrus has no Pages panel');
     assert.ok(layout.width<=260,'The inspector must be slim');
     assert.ok(layout.left>=0&&layout.right<=viewport.width&&layout.top>=0&&layout.bottom<=viewport.height);
     assert.deepEqual(layout.bad,[],'All editing targets must be at least 44 CSS px');
@@ -205,7 +205,7 @@ for(const engineName of engines){
     assert.equal(await page.locator('#font-size').inputValue(),'10');
     // Authoring is continuous: a large font expands the papyrus horizontally
     // instead of introducing artificial paper pages. Fixed-page navigation
-    // remains exercised by the separate cross-page and overview tests.
+    // remains exercised by the separate cross-page print/layout tests.
     await clickBlank();
     await pasteText(Array(40).fill('𓅓').join(' '));await count(46);
     const initial=await page.locator('#pages > .page-shell').evaluate(el=>({w:parseFloat(el.style.width),h:parseFloat(el.style.height)}));
@@ -217,9 +217,8 @@ for(const engineName of engines){
       Math.abs(parseFloat(shells[0].style.height)-initial.h)<.1;
     },initial,{timeout:90000});
     assert.equal(await page.locator('#wordcount').textContent(),'46 words');
-    await page.locator('#pages-toggle').click();
-    assert.equal(await page.locator('#page-total').textContent(),'1 page');
-    assert.equal(await page.locator('.page-overview-item').count(),1);
+    assert.equal(await page.locator('#pages-panel,#pages-toggle,.page-overview-item').count(),0);
+    assert.equal(await page.locator('#pages > .page-shell').count(),1,'A longer papyrus still uses a single continuous writing surface');
     assert.equal(await page.locator('#zoom').inputValue(),'fit-height');
     assert.deepEqual(errors,[]);
     console.log('PASS:',engineName,viewport.width+'x'+viewport.height,'touch menu, clipboard, colors, delete/undo, reopen');

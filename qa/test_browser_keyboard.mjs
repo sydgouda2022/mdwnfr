@@ -30,12 +30,12 @@ try{
   await page.locator('#editor-screen').waitFor({state:'visible',timeout:90000});
   // The approved slim Format panel keeps editing commands in its touch menu.
   const panelAudit=await page.evaluate(()=>{
-    const ids=['pages-panel','format-panel','keyboard-panel'];
-    const old=['edit-panel','insert-panel','edit-toggle','insert-toggle'];
+    const ids=['format-panel','keyboard-panel'];
+    const old=['edit-panel','insert-panel','edit-toggle','insert-toggle','pages-panel','pages-toggle','pages-overview'];
     const actions=['undo','redo','insert-clipart','insert-image','insert-table','insert-cartouche'];
     const format=document.getElementById('format-panel');
     const menu=document.getElementById('edit-menu');
-    return {three:ids.every(x=>document.getElementById(x)),
+    return {two:ids.every(x=>document.getElementById(x)),
       obsolete:old.some(x=>document.getElementById(x)),
       groups:[...format.querySelectorAll('[data-format-group]')].map(el=>el.dataset.formatGroup),
       edit:['select-all','copy-selection','cut-selection','paste-selection','delete'].every(id=>
@@ -46,7 +46,7 @@ try{
           label:el.getAttribute('aria-label'),text:el.textContent.trim()};
       })};
   });
-  assert.ok(panelAudit.three);assert.equal(panelAudit.obsolete,false);
+  assert.ok(panelAudit.two);assert.equal(panelAudit.obsolete,false);
   assert.ok(panelAudit.edit,'All five edit commands belong to the contextual menu');
   assert.deepEqual(panelAudit.groups,['size','colors','history','font','surface','direction','insert']);
   assert.equal(await page.locator('#font-size').inputValue(),'10');
@@ -61,7 +61,8 @@ try{
     'Ctrl+Shift+2 must open Format on non-English keyboard layouts');
   await page.evaluate(()=>document.dispatchEvent(
     new KeyboardEvent('keydown',{code:'Digit3',key:'٣',ctrlKey:true,shiftKey:true,bubbles:true})));
-  assert.equal(await page.locator('#pages-panel').isVisible(),true);
+  assert.equal(await page.locator('#pages-panel,#pages-toggle').count(),0);
+  assert.equal(await page.locator('#format-panel').isVisible(),true,'Removed Pages shortcut does not switch the active panel');
   await page.locator('#keyboard-toggle').click();
   await page.locator('#keyboard-panel').waitFor({state:'visible'});
   const reed=page.locator('#keys button').filter({hasText:'𓇋'}).first();

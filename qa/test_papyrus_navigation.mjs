@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const app=readFileSync(new URL('../web/app.js',import.meta.url),'utf8');
+const html=readFileSync(new URL('../web/index.html',import.meta.url),'utf8');
+const css=readFileSync(new URL('../web/style.css',import.meta.url),'utf8');
+assert.doesNotMatch(html,/id="(?:pages-toggle|pages-panel|pages-overview|page-total)"/);
+assert.doesNotMatch(app,/renderPagesOverview|PAGE_OVERVIEW_LIMIT|pageOverviewVersion|pages-toggle|pages-panel/);
+assert.doesNotMatch(css,/\.pages-panel|\.pages-overview|\.page-overview-item|\.page-miniature|\.page-mini-stroke/);
+assert.match(html,/id="pages" class="pages"/,'The document canvas remains intact');
+assert.match(html,/id="print-paper"/,'Print sheet size remains independent of the editor');
+assert.match(app,/\['Digit1','Digit2','Numpad1','Numpad2'\]/);
+console.log('PASS: continuous papyrus editor has no page-navigation panel and keeps print controls');

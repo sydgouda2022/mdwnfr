@@ -94,7 +94,7 @@ jobs:
           node qa/test_service_worker_cache.mjs
           node qa/test_atomic_service_worker.mjs
           node qa/test_offline_readiness.mjs
-          node qa/test_pages_overview.mjs
+          node qa/test_papyrus_navigation.mjs
       - name: Package exact tested source code
         if: github.event_name != 'pull_request'
         run: |

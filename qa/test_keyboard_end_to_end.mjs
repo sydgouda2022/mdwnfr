@@ -177,7 +177,7 @@ for(const [name,engine] of Object.entries({chromium,webkit})){
     assert.equal(await page.locator('#wordcount').textContent(),'2 words');
     await page.locator('#wordcount').click();
     await page.locator('#keyboard-panel').waitFor({state:'hidden'});
-    for(const kind of ['format','pages']){
+    for(const kind of ['format']){
      await page.locator('#'+kind+'-toggle').click();
      await page.locator('#'+kind+'-panel').waitFor({state:'visible'});
      await page.locator('#'+kind+'-toggle').click();
