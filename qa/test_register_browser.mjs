@@ -120,13 +120,24 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await page.keyboard.press('Shift+F10');
   await page.locator('#link-selection').click();
   await image.scrollIntoViewIfNeeded();
-  const rangeTarget=await image.boundingBox();
-  await page.touchscreen.tap(rangeTarget.x+rangeTarget.width/2,rangeTarget.y+rangeTarget.height/2);
+  const groupRevision=await page.locator('#revision').textContent();
+  await image.tap();
+  await page.waitForFunction(before=>document.querySelector('#revision').textContent!==before,groupRevision,{timeout:90000});
+  await page.waitForFunction(()=>!document.querySelector('#pages').classList.contains('choosing-link-target'));
   await openGeometry();
   await page.waitForFunction(()=>!document.querySelector('#local-link-remove').disabled);
   assert.equal(await page.locator('.register-word.local-selected').count(),2);
+  const kindRevision=await page.locator('#revision').textContent();
   await page.locator('#relation-kind').selectOption('speech');
-  await page.waitForFunction(()=>document.querySelector('#relation-kind').value==='speech');
+  await page.waitForFunction(before=>document.querySelector('#revision').textContent!==before,kindRevision,{timeout:90000});
+  assert.equal(await page.locator('#relation-kind').inputValue(),'speech');
+  // Selecting the current target is a genuine no-op.
+  const beforeRetarget=await page.locator('#revision').textContent();
+  await page.locator('#relation-retarget').click();
+  await image.tap();
+  await page.waitForFunction(()=>!document.querySelector('#pages').classList.contains('choosing-link-target'));
+  assert.equal(await page.locator('#revision').textContent(),beforeRetarget);
+  await openGeometry();
   await page.locator('#relation-unlink').click();
   await page.waitForFunction(()=>document.querySelector('#local-link-remove').disabled);
   // Local clipboard replacement uses the same scoped transaction and
@@ -150,11 +161,23 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await page.locator('#local-object').selectOption(ids[0]);
   const beforeLink=await child.evaluate(n=>({x:n.style.left,y:n.style.top}));
   await page.locator('#local-link-pick').click();
-  // Nested art is pointer-transparent; tap its painted position, as a
-  // real touch user does, rather than forcing a DOM image click.
+  // Wait for the actual canonical receipt, not merely disappearance of
+  // the picking overlay (which could otherwise mean a canceled pick).
   await image.scrollIntoViewIfNeeded();
-  const pickBox=await image.boundingBox();
-  await page.touchscreen.tap(pickBox.x+pickBox.width/2,pickBox.y+pickBox.height/2);
+  const beforeRevision=await page.locator('#revision').textContent();
+  await image.tap();
+  try{
+   await page.waitForFunction(before=>document.querySelector('#revision').textContent!==before,beforeRevision,{timeout:30000});
+  }catch(error){
+   console.log('LOCAL_LINK_DIAGNOSTICS',await page.evaluate(()=>({
+    status:document.querySelector('#state')?.textContent,
+    revision:document.querySelector('#revision')?.textContent,
+    mode:document.querySelector('#pages')?.className,
+    local:document.querySelector('#local-object')?.value,
+    targets:document.querySelectorAll('.visual-link-target').length
+   })));
+   throw error;
+  }
   await page.waitForFunction(()=>!document.querySelector('#pages').classList.contains('choosing-link-target'));
   await openGeometry();
   await page.waitForFunction(()=>document.querySelector('#local-link-remove').disabled===false,null,{timeout:90000});

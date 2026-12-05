@@ -527,7 +527,7 @@ function paintPageContent(slot,p,shell,scope=null,registerPath=[]){
    node.setAttribute('aria-label',isArt?(item.type==='image'?'Image '+(objectById(item.id)?.name||'Imported image'):'Clip art '+(artworkById.get(item.artwork_id)?.name||item.artwork_id)):'Word '+item.signs.join(''));
    if(isArt)node.addEventListener('click',e=>{e.stopPropagation();if(!suppressWordClick)selectWord(item.id,e.shiftKey);});
    if(isArt&&!item.composition_root_id)node.addEventListener('pointerdown',e=>beginObjectDrag(e,item,c,p,node));
-   else node.addEventListener('pointerdown',e=>beginMouseRangeDrag(e,
+   else if(!scope)node.addEventListener('pointerdown',e=>beginMouseRangeDrag(e,
     closestRenderedWordInk(paper,e.clientX,e.clientY)||item.id));
    if(isArt)node.addEventListener('dblclick',e=>{e.stopPropagation();if(!suppressWordClick){if(item.composition_root_id){selectWord(item.id);if(activePanel!=='format')switchPanel('format');}else void beginInsertSheet(item.type,item.id);}});
    node.addEventListener('keydown',e=>{
@@ -585,6 +585,7 @@ function paintPageContent(slot,p,shell,scope=null,registerPath=[]){
   for(const node of paper.querySelectorAll('.art-resize,.art-move'))node.remove();
  }
  shell.append(paper);
+ if(!scope&&pendingLinkPick)refreshVisualLinkTargets();
 }
 function showPageInViewport(index){
  renderPageDetails(index);drawInsertionCaret();drawSelectionHandles();
@@ -2206,6 +2207,7 @@ function refreshSharedRelationControls(){
  $('relation-retarget').disabled=!allLinked||sources.length>64;
  $('relation-new').disabled=!sources.length||linked.length>0||sources.length>64;
  $('relation-unlink').disabled=!linked.length;
+ $('relation-place').disabled=sources.length!==1||linked.length!==1||Boolean(linked[0]?.pending);
  control.replaceChildren(...(text?[['label','Label'],['speech','Speech'],['describes','Description']]:
   [['attached','Attached'],['contained','Contained']]).map(([v,label])=>new Option(label,v)));
  const kinds=new Set(linked.map(r=>r.kind));
@@ -2225,6 +2227,7 @@ async function changeSharedRelationKind(kind){
 $('relation-kind').onchange=e=>void changeSharedRelationKind(e.target.value);
 $('relation-new').onclick=()=>{const {sources,path}=focusedRelationSources();beginVisualLinkPick(sources,path);};
 $('relation-retarget').onclick=()=>{const {sources,path}=focusedRelationSources();beginVisualLinkPick(sources,path,true);};
+$('relation-place').onclick=()=>{const {sources,path}=focusedRelationSources();if(sources.length===1)beginLinkPlacement(path,sources[0].id);};
 $('relation-unlink').onclick=async()=>{
  const {scope,path,sources}=focusedRelationSources(),ids=new Set(sources.map(w=>w.id));
  if(!scope||!ids.size)return;
@@ -3360,7 +3363,7 @@ function drawSelectionHandles(){
   drawLocalRangeHandles(local);return;
  }
  document.querySelectorAll('.local-range-handle').forEach(n=>n.remove());
- const indices=selectedRange();
+ const indices=pendingLinkPick||linkPlacement?null:selectedRange();
  // Handles are for an EXTENDED whole-word selection, never a single
  // quadrat. At Fit Page zoom a 44px handle can completely cover a glyph and
  // block re-selection or double tap. Single selection uses the highlight and
@@ -3673,11 +3676,28 @@ function updateSemanticLinkActions(){
  $('word-action-unlink').hidden=!linked.length;
  $('word-action-link').hidden=Boolean(linked.length);
 }
+function visualLinkScope(mode){
+ if(!mode||doc?.id!==mode.id||doc.revision!==mode.revision)return null;
+ const local=currentLocalRegister();
+ if(mode.path.length)return local&&JSON.stringify(localPath)===JSON.stringify(mode.path)?local:null;
+ return local?null:doc;
+}
+function refreshVisualLinkTargets(){
+ const mode=pendingLinkPick,scope=visualLinkScope(mode);
+ const ids=new Set((scope?.items||[]).filter(item=>
+  ['clipart','image','register'].includes(item.type)&&!mode.sources.includes(item.id)).map(item=>item.id));
+ const key=JSON.stringify(mode?.path||[]);
+ for(const node of $('pages').querySelectorAll('[data-id],[data-register-path]')){
+  const local=Boolean(mode?.path.length);
+  const id=local?(node.dataset.registerPath===key?node.dataset.childId:null):node.dataset.id;
+  node.classList.toggle('visual-link-target',Boolean(scope&&id&&ids.has(id)));
+ }
+}
 function cancelSemanticLinkPick(){
  pendingLinkPick=null;
- $('pages').classList.remove('choosing-link-target');
+ $('pages').classList.remove('choosing-link-target','committing-link-target');
  for(const node of $('pages').querySelectorAll('.visual-link-target'))node.classList.remove('visual-link-target');
- scheduleLinkHandle();
+ drawSelectionHandles();scheduleLinkHandle();
 }
 function beginVisualLinkPick(sources,path=[],retarget=false){
  const scope=path.length?currentLocalRegister():doc;
@@ -3689,11 +3709,7 @@ function beginVisualLinkPick(sources,path=[],retarget=false){
  hideEditMenu();closePanels();
  pendingLinkPick={id:doc.id,revision:doc.revision,path:path.slice(),sources:sources.map(w=>w.id),text,retarget};
  $('pages').classList.add('choosing-link-target');
- for(const item of scope.items){
-  if(!['clipart','image','register'].includes(item.type)||sources.some(source=>source.id===item.id))continue;
-  linkNode(path,item.id)?.classList.add('visual-link-target');
- }
- scheduleLinkHandle();
+ refreshVisualLinkTargets();drawSelectionHandles();scheduleLinkHandle();
  status('Tap an image, artwork or register to link the selection; Escape cancels');
 }
 function beginSemanticLinkPick(){
@@ -3727,6 +3743,7 @@ $('word-action-unlink').onclick=unlinkSelectedText;
 // Consume target taps before art drag/selection handlers can change the range.
 document.addEventListener('pointerdown',e=>{
  if(!pendingLinkPick)return;
+ if(pendingLinkPick.committing){if(e.target.closest('#pages'))e.stopPropagation();return;}
  if(e.target.closest('#pages')){e.stopPropagation();return;}
  cancelSemanticLinkPick();
 },true);
@@ -3734,10 +3751,10 @@ document.addEventListener('click',async e=>{
  const mode=pendingLinkPick;
  if(!mode||!e.target.closest('#pages'))return;
  e.preventDefault();e.stopImmediatePropagation();
- const valid=()=>doc?.id===mode.id&&doc.revision===mode.revision&&
-  (mode.path.length?Boolean(currentLocalRegister())&&JSON.stringify(localPath)===JSON.stringify(mode.path):!currentLocalRegister());
- if(!valid()){cancelSemanticLinkPick();return;}
- const scope=mode.path.length?currentLocalRegister():doc;
+ if(mode.committing)return;
+ const valid=()=>pendingLinkPick===mode&&Boolean(visualLinkScope(mode));
+ const scope=visualLinkScope(mode);
+ if(!scope){cancelSemanticLinkPick();status('Document changed; select Link again',true);return;}
  const key=JSON.stringify(mode.path);
  let node=e.target,target=null;
  while(node&&node!==$('pages')){
@@ -3787,15 +3804,27 @@ document.addEventListener('click',async e=>{
   if(x< -2||x>3||y< -2||y>3){status('Move the source closer to the target before linking',true);return;}
   links=[{source_id:mode.sources[0],target_id:target.id,kind:old.get(mode.sources[0])?.kind||'attached',anchor:{x,y}}];
  }
- cancelSemanticLinkPick();
+ mode.committing=true;
+ $('pages').classList.add('committing-link-target');
  const command={op:'set_document',relations:mode.retarget?
   (scope.relations||[]).map(r=>links.find(link=>link.source_id===r.source_id)||r):[...(scope.relations||[]),...links]};
  const action=mode.path.length?{op:'edit_register',id:mode.path[0],path:mode.path,command}:command;
- if(await apply(action,valid))
-  status(mode.text?'Text linked; choose Adjust to apply the composition':'Composition link saved');
+ const committed=await apply(action,valid);
+ if(pendingLinkPick===mode){
+  if(committed){
+   cancelSemanticLinkPick();updateFormatState();
+   status(mode.text?'Text linked; choose Adjust to apply the composition':'Composition link saved');
+  }else if(visualLinkScope(mode)){
+   mode.committing=false;$('pages').classList.remove('committing-link-target');
+   refreshVisualLinkTargets();
+  }else cancelSemanticLinkPick();
+ }
 },true);
 document.addEventListener('keydown',e=>{
- if(e.key==='Escape'&&pendingLinkPick){cancelSemanticLinkPick();e.preventDefault();e.stopImmediatePropagation();status('Link canceled');}
+ if(e.key==='Escape'&&pendingLinkPick){
+  e.preventDefault();e.stopImmediatePropagation();
+  if(!pendingLinkPick.committing){cancelSemanticLinkPick();status('Link canceled');}
+ }
 },true);
 $('adjust-document').onclick=async()=>{
  if(!doc||insertDraft)return;

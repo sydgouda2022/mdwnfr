@@ -738,3 +738,9 @@ button:disabled{opacity:.42;cursor:not-allowed}
 /* Only words in the exact active register scope accept direct input. */
 .register-content .local-word-hit{pointer-events:auto!important;cursor:text}
 #shared-relation-controls{flex-wrap:wrap}
+
+/* Target picks use the actual rendered object, including inside registers.
+   Normal local editing keeps graphical descendants pointer-transparent. */
+#pages.choosing-link-target .register-content .visual-link-target{pointer-events:auto!important;cursor:crosshair}
+#pages.choosing-link-target .art-move,#pages.choosing-link-target .art-resize,#pages.choosing-link-target .range-handle{display:none!important}
+#pages.committing-link-target .visual-link-target{cursor:progress}
