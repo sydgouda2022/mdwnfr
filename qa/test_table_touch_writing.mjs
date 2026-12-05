@@ -51,8 +51,12 @@ for(const [name,engine,width,height] of [
   const table=before.items.find(o=>o.type==='table');
   assert.ok(table,'Table insertion must persist before the next transaction');
   assert.equal(table.rows[0][0].items.length,0);
+  await page.locator('#word-suggestions-toggle').click();
+  assert.equal(await page.locator('#word-suggestions-toggle').getAttribute('aria-pressed'),'false');
   await page.locator('#keys .key').first().click();
-  await page.locator('#suggestions .user-choice').first().click();
+  assert.equal(await page.locator('#suggestions button').count(),1);
+  assert.equal(await page.locator('#suggestions .user-choice').textContent(),await page.locator('#composer').textContent());
+  await page.locator('#suggestions .user-choice').click();
   let latest;
   for(let i=0;i<100;i++){
    latest=await saved();

@@ -101,7 +101,20 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   assert.equal(await page.locator('.register-object').count(),1);
   assert.equal(await page.locator('.register-word').count(),2);
   assert.deepEqual(errors,[]);
-  console.log('PASS '+name+' register wrap, scoped word editing, undo/redo, embedded local image and stage adjustment');
+  // The active register uses the same direct-mode composer and commit path.
+  await openGeometry();
+  await page.locator('#register-write').click();
+  await page.locator('#keyboard-panel').waitFor({state:'visible'});
+  await page.locator('#word-suggestions-toggle').click();
+  await page.locator('#keys .key').first().click();
+  await page.locator('#keys .key').first().click();
+  const raw=page.locator('#suggestions button');
+  assert.equal(await raw.count(),1);
+  assert.equal(await raw.textContent(),await page.locator('#composer').textContent());
+  await raw.click();
+  await page.waitForFunction(()=>document.querySelectorAll('.register-word').length===3,null,{timeout:90000});
+  assert.equal(await page.locator('#word-suggestions-toggle').getAttribute('aria-pressed'),'false');
+  console.log('PASS '+name+' register wrap, scoped word editing, undo/redo, embedded local image, stage adjustment and direct writing');
   await context.close();
  }finally{await browser.close();}
 }

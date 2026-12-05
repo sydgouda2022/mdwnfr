@@ -118,6 +118,50 @@ for(const [name,engine] of Object.entries({chromium,webkit})){
     stored=documents[0];
     assert.equal(stored.items[0].lexicon_ref,chosen.candidate.lexicon_ref,
       'Reopening must retain the original API lexicon_ref');
+    // Direct transcription is the same commit route, without prediction.
+    await page.locator('#keyboard-toggle').click();
+    const toggle=page.locator('#word-suggestions-toggle');
+    assert.equal(await toggle.getAttribute('aria-pressed'),'true');
+    await page.locator('.tab[data-tab="'+chosen.tab+'"]').click();
+    const key=page.locator('#keys button').filter({hasText:chosen.sign}).first();
+    await key.click();
+    await page.waitForFunction(label=>[...document.querySelectorAll('#suggestions button')].some(b=>b.getAttribute('aria-label')===label),expectedLabel,{timeout:90000});
+    // Toggling must preserve the buffer, including across an outstanding request.
+    await key.click();
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-pressed'),'false');
+    const own=page.locator('#suggestions button');
+    assert.equal(await page.locator('#composer').textContent(),chosen.sign.repeat(2));
+    assert.equal(await own.count(),1);
+    assert.equal(await own.textContent(),chosen.sign.repeat(2));
+    assert.equal(await page.locator('#expand-predictions').isVisible(),false);
+    await page.locator('#backspace').click();
+    assert.equal(await own.textContent(),chosen.sign);
+    await toggle.click();
+    await page.waitForFunction(label=>[...document.querySelectorAll('#suggestions button')].some(b=>b.getAttribute('aria-label')===label),expectedLabel,{timeout:90000});
+    await toggle.click();
+    await key.click();
+    await key.click();
+    assert.equal(await own.count(),1);
+    assert.equal(await own.textContent(),chosen.sign.repeat(3));
+    await own.click();
+    await page.waitForFunction(()=>document.getElementById('wordcount')?.textContent==='2 words'&&document.getElementById('composer')?.textContent==='',null,{timeout:90000});
+    assert.equal(await toggle.getAttribute('aria-pressed'),'false');
+    await page.locator('#library').click();
+    await page.locator('#library-screen').waitFor({state:'visible'});
+    documents=await readStoredDocuments(page);
+    assert.equal(documents[0].items.length,2);
+    const raw=documents[0].items.find(w=>w.lexicon_ref==null);
+    assert.deepEqual(raw?.signs,Array(3).fill(chosen.sign));
+    await page.reload({waitUntil:'domcontentloaded',timeout:30000});
+    await page.waitForFunction(()=>document.querySelector('#create-document')?.disabled===false,null,{timeout:180000});
+    await page.locator('#doc-list .document-open').first().click();
+    await page.locator('#editor-screen').waitFor({state:'visible'});
+    await page.locator('#keyboard-toggle').click();
+    assert.equal(await toggle.getAttribute('aria-pressed'),'false','Direct mode persists across reload');
+    await page.locator('#keys button').first().click();
+    assert.equal(await own.count(),1);
+    assert.equal(await own.textContent(),await page.locator('#composer').textContent());
     assert.deepEqual(errors,[],'No browser runtime errors are allowed');
     console.log('PASS:',name,'independent API prediction → provenance → document → IndexedDB save → reopen');
   }finally{

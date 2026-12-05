@@ -88,6 +88,10 @@ function keyboardSuggest(offset=0,limit=8){
    personal_entries:writingProfile.personal_entries});
  });
 }
+// One device-wide UI preference, independent of document and lexicon data.
+const SUGGESTIONS_PREF='mdwnfr-word-suggestions';
+let wordSuggestionsEnabled=true;
+try{wordSuggestionsEnabled=localStorage.getItem(SUGGESTIONS_PREF)!=='off';}catch{}
 let expanded=false, expandedOffset=0, expandedLoading=false, expandedGeneration=0;
 function docChoices(){return doc?.id?(writingProfile.document_choices[doc.id]||{}):{};}
 function queueProfileChange(change){
@@ -97,6 +101,8 @@ function queueProfileChange(change){
  return profileSaveQueue;
 }
 async function rememberChoice(candidate){
+ // Direct transcription must not wait for or modify dictionary ranking.
+ if(candidate.direct)return;
  const value=candidate.signs.join('');
  if(!doc||!value)return;
  try{await queueProfileChange({op:'choice',spelling:value,document_id:doc.id});}
@@ -3280,6 +3286,12 @@ window.addEventListener('resize',()=>{if(!editorScreen.hidden&&keyboardColumns&&
 function typeSign(sign){if(commitPending)return;buffer.push(sign);renderComposer();}
 let predVersion=0,commitPending=false;
 // Prediction requests are handled by the headless keyboard worker.
+$('word-suggestions-toggle').onclick=()=>{
+ if(commitPending)return;
+ wordSuggestionsEnabled=!wordSuggestionsEnabled;
+ try{localStorage.setItem(SUGGESTIONS_PREF,wordSuggestionsEnabled?'on':'off');}catch{}
+ renderComposer();
+};
 function renderComposer(){
  const table=selectedTable();
  $('composer-title').textContent=table&&selectedTableCell?.tableId===table.id
@@ -3290,18 +3302,24 @@ function renderComposer(){
   : editingId?'Edit selected word':'Compose a word';
  const area=$('composer');area.replaceChildren();
  if(buffer.length)area.append(facingSequenceNode(buffer));
+ const toggle=$('word-suggestions-toggle');
+ toggle.setAttribute('aria-pressed',String(wordSuggestionsEnabled));
+ $('word-suggestions-state').textContent=wordSuggestionsEnabled?'On':'Off';
  $('suggestion-toolbar').hidden=!buffer.length;
  $('suggestions').hidden=!buffer.length;
  $('save-personal-word').disabled=!buffer.length;
- $('expand-predictions').disabled=!buffer.length;
+ $('expand-predictions').hidden=!wordSuggestionsEnabled;
+ $('expand-predictions').disabled=!buffer.length||!wordSuggestionsEnabled;
  $('expand-predictions').textContent='More suggestions';
  expanded=false;expandedOffset=0;expandedLoading=false;expandedGeneration++;
  $('expanded-results').replaceChildren();$('more-predictions').hidden=true;
  $('expanded-predictions').hidden=true;
  $('expand-predictions').setAttribute('aria-expanded','false');
- showSuggestions([{signs:buffer,source:'user'}].filter(x=>x.signs.length));
+ showSuggestions(buffer.length?[{signs:buffer.slice(),source:'user',direct:!wordSuggestionsEnabled}]:[]);
  const current=++predVersion;
- if(!buffer.length)return;
+ // Increment the generation even when disabled so any older worker
+ // response cannot replace the exact spelling or reopen expanded results.
+ if(!buffer.length||!wordSuggestionsEnabled)return;
  keyboardSuggest(0,8).then(answer=>{
   if(current!==predVersion)return;
   showSuggestions(answer.suggestions);
@@ -3332,7 +3350,7 @@ function showSuggestions(candidates){
  for(const c of candidates)wrap.append(suggestionButton(c));
 }
 async function loadExpanded(reset){
- if(!buffer.length||!expanded||expandedLoading)return;
+ if(!wordSuggestionsEnabled||!buffer.length||!expanded||expandedLoading)return;
  const current=predVersion,epoch=expandedGeneration;
  const offset=reset?0:expandedOffset;
  expandedLoading=true;$('more-predictions').disabled=true;
@@ -3350,7 +3368,7 @@ async function loadExpanded(reset){
  }
 }
 $('expand-predictions').onclick=()=>{
- if(!buffer.length)return;
+ if(!wordSuggestionsEnabled||!buffer.length)return;
  expanded=!expanded;expandedGeneration++;expandedLoading=false;
  $('expanded-predictions').hidden=!expanded;
  $('expand-predictions').setAttribute('aria-expanded',String(expanded));
