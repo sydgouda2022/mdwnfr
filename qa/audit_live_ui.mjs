@@ -178,12 +178,12 @@ for(const config of configurations.filter(c=>!process.env.AUDIT_VARIANT||c.name=
   await page.locator('#suggestions .user-choice').first().click();
   await wait(page,()=>document.querySelectorAll('.table-cell-word .glyph-ink-svg text').length>=1,90000);
   const glyphs=await page.locator('.table-cell-word .glyph-ink-svg text').count();
-  await page.locator('#keyboard-close').click();
+  await page.locator('#wordcount').click();
   await page.locator('#keyboard-panel').waitFor({state:'hidden'});
   return{cell_glyphs:glyphs,direct_keyboard_entry:true};
  });
  await check('table-reopen-editor',async()=>{
-  if(await visible('#format-panel'))await page.locator('#format-toggle').click();
+  if(await visible('#format-panel'))await page.locator('#wordcount').click();
   await page.locator('#object-quick-actions').waitFor({state:'visible',timeout:15000});
   await page.locator('#object-action-edit').click();
   await page.locator('#insert-screen-table').waitFor({state:'visible',timeout:30000});
@@ -225,7 +225,7 @@ for(const config of configurations.filter(c=>!process.env.AUDIT_VARIANT||c.name=
   await page.locator('#keys .key').first().click();
   await page.locator('#suggestions .user-choice').first().click();
   await wait(page,()=>document.querySelector('.cartouche-word')!==null,90000);
-  await page.locator('#keyboard-close').click();
+  await page.locator('#wordcount').click();
   await page.locator('#keyboard-panel').waitFor({state:'hidden'});
   await page.locator('#object-quick-actions').waitFor({state:'visible',timeout:15000});
   await page.locator('#object-action-edit').click();

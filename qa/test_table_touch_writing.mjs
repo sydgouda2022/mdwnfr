@@ -53,9 +53,10 @@ for(const [name,engine,width,height] of [
   assert.equal(table.rows[0][0].items.length,0);
   await page.locator('#word-suggestions-toggle').click();
   assert.equal(await page.locator('#word-suggestions-toggle').getAttribute('aria-pressed'),'false');
-  await page.locator('#keys .key').first().click();
+  const firstKey=page.locator('#keys .key').first(),typed=await firstKey.textContent();
+  await firstKey.click();
   assert.equal(await page.locator('#suggestions button').count(),1);
-  assert.equal(await page.locator('#suggestions .user-choice').textContent(),await page.locator('#composer').textContent());
+  assert.equal(await page.locator('#suggestions .user-choice').textContent(),typed);
   await page.locator('#suggestions .user-choice').click();
   let latest;
   for(let i=0;i<100;i++){

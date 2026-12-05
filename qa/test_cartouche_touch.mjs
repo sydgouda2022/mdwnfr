@@ -43,9 +43,10 @@ for(const [label,browserType,width,height] of [
    'Word selection handles may not block cartouche text entry');
   await page.locator('#word-suggestions-toggle').click();
   assert.equal(await page.locator('#word-suggestions-toggle').getAttribute('aria-pressed'),'false');
-  await page.locator('#keys .key').first().click();
+  const firstKey=page.locator('#keys .key').first(),typed=await firstKey.textContent();
+  await firstKey.click();
   assert.equal(await page.locator('#suggestions button').count(),1);
-  assert.equal(await page.locator('#suggestions .user-choice').textContent(),await page.locator('#composer').textContent());
+  assert.equal(await page.locator('#suggestions .user-choice').textContent(),typed);
   await page.locator('#suggestions .user-choice').click();
   await page.waitForFunction(()=>document.querySelector('.cartouche-word')!==null,
    null,{timeout:90000});
@@ -53,7 +54,7 @@ for(const [label,browserType,width,height] of [
    'A hieroglyph typed through the keyboard must appear inside the cartouche');
   // Closing the keyboard reveals contextual actions. The object specification
   // remains available through Edit rather than interrupting text entry.
-  await page.locator('#keyboard-close').click();
+  await page.locator('#wordcount').click();
   await page.locator('#keyboard-panel').waitFor({state:'hidden'});
   await page.locator('#object-quick-actions').waitFor({state:'visible'});
   await page.locator('#object-action-edit').click();

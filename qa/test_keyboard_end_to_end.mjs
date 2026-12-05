@@ -131,10 +131,21 @@ for(const [name,engine] of Object.entries({chromium,webkit})){
     await toggle.click();
     assert.equal(await toggle.getAttribute('aria-pressed'),'false');
     const own=page.locator('#suggestions button');
-    assert.equal(await page.locator('#composer').textContent(),chosen.sign.repeat(2));
+    assert.equal(await page.locator('#composer,#composer-title,#clear,#keyboard-close').count(),0);
     assert.equal(await own.count(),1);
     assert.equal(await own.textContent(),chosen.sign.repeat(2));
-    assert.equal(await page.locator('#expand-predictions').isVisible(),false);
+    assert.equal(await page.locator('#expand-predictions').count(),0);
+    // Outside dismissal must not commit, and the draft survives reopening.
+    await page.locator('#wordcount').click();
+    await page.locator('#keyboard-panel').waitFor({state:'hidden'});
+    assert.equal(await page.locator('#wordcount').textContent(),'1 word');
+    await page.locator('#keyboard-toggle').click();
+    assert.equal(await own.textContent(),chosen.sign.repeat(2));
+    // Opening an already-open panel via its shortcut is idempotent.
+    await page.keyboard.press('Control+Shift+1');
+    assert.equal(await page.locator('#keyboard-panel').isVisible(),true);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#keyboard-panel').isVisible(),true);
     await page.locator('#backspace').click();
     assert.equal(await own.textContent(),chosen.sign);
     await toggle.click();
@@ -145,7 +156,7 @@ for(const [name,engine] of Object.entries({chromium,webkit})){
     assert.equal(await own.count(),1);
     assert.equal(await own.textContent(),chosen.sign.repeat(3));
     await own.click();
-    await page.waitForFunction(()=>document.getElementById('wordcount')?.textContent==='2 words'&&document.getElementById('composer')?.textContent==='',null,{timeout:90000});
+    await page.waitForFunction(()=>document.getElementById('wordcount')?.textContent==='2 words'&&!document.querySelector('#suggestions button'),null,{timeout:90000});
     assert.equal(await toggle.getAttribute('aria-pressed'),'false');
     await page.locator('#library').click();
     await page.locator('#library-screen').waitFor({state:'visible'});
@@ -159,9 +170,21 @@ for(const [name,engine] of Object.entries({chromium,webkit})){
     await page.locator('#editor-screen').waitFor({state:'visible'});
     await page.locator('#keyboard-toggle').click();
     assert.equal(await toggle.getAttribute('aria-pressed'),'false','Direct mode persists across reload');
-    await page.locator('#keys button').first().click();
+    const first=page.locator('#keys button').first(),typed=await first.textContent();
+    await first.click();
     assert.equal(await own.count(),1);
-    assert.equal(await own.textContent(),await page.locator('#composer').textContent());
+    assert.equal(await own.textContent(),typed);
+    assert.equal(await page.locator('#wordcount').textContent(),'2 words');
+    await page.locator('#wordcount').click();
+    await page.locator('#keyboard-panel').waitFor({state:'hidden'});
+    for(const kind of ['format']){
+     await page.locator('#'+kind+'-toggle').click();
+     await page.locator('#'+kind+'-panel').waitFor({state:'visible'});
+     await page.locator('#'+kind+'-toggle').click();
+     assert.equal(await page.locator('#'+kind+'-panel').isVisible(),true);
+     await page.locator('#wordcount').click();
+     await page.locator('#'+kind+'-panel').waitFor({state:'hidden'});
+    }
     assert.deepEqual(errors,[],'No browser runtime errors are allowed');
     console.log('PASS:',name,'independent API prediction → provenance → document → IndexedDB save → reopen');
   }finally{

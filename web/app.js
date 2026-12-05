@@ -93,7 +93,7 @@ function keyboardSuggest(offset=0,limit=8){
 const SUGGESTIONS_PREF='mdwnfr-word-suggestions';
 let wordSuggestionsEnabled=true;
 try{wordSuggestionsEnabled=localStorage.getItem(SUGGESTIONS_PREF)!=='off';}catch{}
-let expanded=false, expandedOffset=0, expandedLoading=false, expandedGeneration=0;
+
 function docChoices(){return doc?.id?(writingProfile.document_choices[doc.id]||{}):{};}
 function queueProfileChange(change){
  profileSaveQueue=profileSaveQueue.catch(()=>{}).then(async()=>{
@@ -150,8 +150,6 @@ function recoverLayoutDetailRevision(documentId,revision,generation,error){
 }
 const VIRTUALIZE_ABOVE_PAGES=10;
 $('canvas-area').addEventListener('scroll',()=>{if(doc?.surface==='papyrus')schedulePapyrusWindow();},{passive:true});
-const PAGE_OVERVIEW_LIMIT=80;
-let pageOverviewVersion=0;
 function clearPageVirtualization(){
  if(pageObserver){pageObserver.disconnect();pageObserver=null;}
  pageSlots=[];itemIndexById.clear();placementById.clear();pageUsageClock=0;
@@ -590,8 +588,8 @@ function libraryPreferencesChanged(){
 const libraryScreen=$('library-screen');
 const editorScreen=$('editor-screen');
 // Exactly one floating inspector is visible at a time; panels never resize the page.
-const PANELS={pages:'pages-panel',format:'format-panel',keyboard:'keyboard-panel',share:'share-panel'};
-const TRIGGERS={pages:'pages-toggle',format:'format-toggle',keyboard:'keyboard-toggle',share:'share-toggle'};
+const PANELS={format:'format-panel',keyboard:'keyboard-panel',share:'share-panel'};
+const TRIGGERS={format:'format-toggle',keyboard:'keyboard-toggle',share:'share-toggle'};
 let activePanel=null;
 let selectedColour='#1f4ba8';
 function setFormatView(view='main'){
@@ -602,16 +600,16 @@ function setFormatView(view='main'){
  $('format-panel').scrollTop=0;
 }
 function switchPanel(name=null){
+ if(activePanel===name)return;
  hideEditMenu();
  setFormatView('main');
- activePanel=activePanel===name?null:name;
+ activePanel=name;
  for(const kind of Object.keys(PANELS)){
   const opened=kind===activePanel;
   $(PANELS[kind]).hidden=!opened;
   $(TRIGGERS[kind]).setAttribute('aria-expanded',String(opened));
   $(TRIGGERS[kind]).classList.toggle('is-active',opened);
  }
- if(activePanel==='pages')renderPagesOverview();
  if(activePanel==='format')updateFormatState();
  if(activePanel==='keyboard')requestAnimationFrame(keepWritingTargetVisible);
  updateObjectQuickActions();
@@ -637,7 +635,6 @@ for(const kind of Object.keys(TRIGGERS)){
  });
 }
 
-$('keyboard-close').addEventListener('click',()=>switchPanel(null));
 
 function textForSharing(items){
  return (items||[]).map(item=>{
@@ -704,18 +701,29 @@ $('share-backup').onclick=async()=>{
  try{await flushAutosave();await downloadEditableBackup(doc);status('Editable file downloaded');closePanels();}
  catch(e){status('Editable export failed: '+e.message,true);}
 };
+// Outside dismissal must not accidentally replace an uncommitted draft.
+let dismissDraftTap=false;
 document.addEventListener('pointerdown',e=>{
+ dismissDraftTap=false;
  if(!e.target.closest('#edit-menu'))hideEditMenu();
  if(!activePanel||editorScreen.hidden)return;
- if(e.target.closest('.panel-trigger')||e.target.closest('#'+PANELS[activePanel]))return;
+ if(e.target.closest('.panel-trigger')||e.target.closest('#'+PANELS[activePanel])||
+    e.target.closest('#dialog-backdrop'))return;
+ dismissDraftTap=activePanel==='keyboard'&&buffer.length>0&&Boolean(e.target.closest('#canvas-area'));
  closePanels();
-});
+ if(dismissDraftTap)e.stopPropagation();
+},true);
+document.addEventListener('click',e=>{
+ if(!dismissDraftTap)return;
+ dismissDraftTap=false;
+ if(e.target.closest('#canvas-area')){e.preventDefault();e.stopImmediatePropagation();}
+},true);
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'){
   if(!$('edit-menu').hidden){hideEditMenu();e.preventDefault();return;}
   if(activePanel==='format'&&$('format-panel').dataset.view==='colors'){
    setFormatView('main');$('color-picker').focus();e.preventDefault();
-  }else if(activePanel)closePanels();
+  }else if(activePanel==='share')closePanels();
  }
 });
 // Physical key codes keep commands usable with Arabic, Coptic, or other
@@ -726,9 +734,9 @@ document.addEventListener('keydown',e=>{
  const code=e.code||'';
  const textFocus=e.target instanceof Element &&
    Boolean(e.target.closest('input,textarea,select,[contenteditable="true"],[role="dialog"],#dialog-backdrop'));
- if(mod&&e.shiftKey&&['Digit1','Digit2','Digit3','Numpad1','Numpad2','Numpad3'].includes(code)){
+ if(mod&&e.shiftKey&&['Digit1','Digit2','Numpad1','Numpad2'].includes(code)){
   e.preventDefault();
-  const panel=code.endsWith('1')?'keyboard':code.endsWith('2')?'format':'pages';
+  const panel=code.endsWith('1')?'keyboard':'format';
   switchPanel(panel);return;
  }
  if(textFocus)return;
@@ -834,52 +842,6 @@ function updateFormatState(){
  $('dir-ltr').classList.toggle('chosen',doc?.direction==='ltr');
  $('dir-rtl').setAttribute('aria-pressed',String(doc?.direction==='rtl'));
  $('dir-ltr').setAttribute('aria-pressed',String(doc?.direction==='ltr'));
-}
-function renderPagesOverview(){
- const container=$('pages-overview');container.replaceChildren();
- const panel=$('pages-panel'),version=++pageOverviewVersion;
- panel.onscroll=null;container.classList.remove('virtual-pages');container.style.height='';
- const total=pageSlots.length;
- $('page-total').textContent=total+' '+(total===1?'page':'pages');
- if(!total){const empty=document.createElement('p');empty.className='coming-soon';empty.textContent='No laid-out pages yet.';container.append(empty);return;}
- // Keep large documents bounded without adding controls to the page list.
- // The scroll position determines which single-column thumbnails exist.
- const pitch=144;
- const virtual=total>PAGE_OVERVIEW_LIMIT;
- container.classList.toggle('virtual-pages',virtual);
- container.style.height=virtual?(total*pitch+3)+'px':'';
- let paintedStart=-1,scheduled=false;
- function paintThumbnails(){
-  scheduled=false;
-  if(version!==pageOverviewVersion)return;
-  const start=virtual?Math.min(total-PAGE_OVERVIEW_LIMIT,
-   Math.max(0,Math.floor((panel.scrollTop-container.offsetTop)/pitch)-5)):0;
-  if(start===paintedStart)return;
-  paintedStart=start;container.replaceChildren();
-  for(let idx=start;idx<Math.min(total,start+PAGE_OVERVIEW_LIMIT);idx++){
-   const shell=pageSlots[idx].shell;
-   const button=document.createElement('button');button.type='button';button.className='page-overview-item';
-   button.setAttribute('aria-label','Go to page '+(idx+1));
-   if(virtual)button.style.top=(15+idx*pitch)+'px';
-   const shape=document.createElement('span');shape.className='page-miniature';
-   // Bounded miniature uses positioned Python layout, not fake striped lines.
-   for(const column of pageSlots[idx].summary?.preview_columns||[]){
-    const mark=document.createElement('span');
-    mark.className='page-mini-stroke '+(column.kind==='words'?'words':'object');
-    mark.style.left=Math.round(column.x*100)+'%';
-    mark.style.top=Math.round(column.y*100)+'%';
-    mark.style.width=Math.max(1,Math.round(Math.min(column.w,1-column.x)*100))+'%';
-    mark.style.height=Math.max(2,Math.round(column.h*100))+'%';
-    shape.append(mark);
-   }
-   const label=document.createElement('span');label.textContent='Page '+(idx+1);
-   button.append(shape,label);
-   button.onclick=()=>{closePanels();shell.scrollIntoView({behavior:'smooth',block:'nearest',inline:'nearest'});};
-   container.append(button);
-  }
- }
- panel.onscroll=virtual?()=>{if(!scheduled){scheduled=true;requestAnimationFrame(paintThumbnails);}}:null;
- paintThumbnails();
 }
 async function ensureArtworkCatalog(){
  if(artworkEntries)return artworkEntries;
@@ -2504,7 +2466,6 @@ $('color-picker').onclick=()=>{
  $('color-back').focus({preventScroll:true});
 };
 $('color-back').onclick=()=>{setFormatView('main');$('color-picker').focus({preventScroll:true});};
-$('color-close').onclick=()=>{closePanels();$('format-toggle').focus({preventScroll:true});};
 $('color-egyptian').onclick=()=>setColourMode('egyptian');
 $('color-spectrum').onclick=()=>setColourMode('spectrum');
 $('color-custom').oninput=e=>chooseColour(e.target.value);
@@ -2970,7 +2931,7 @@ function paint(layout){
   scrollArea.scrollLeft=scrollArea.scrollWidth;
  }
  if(doc?.surface==='papyrus')schedulePapyrusWindow();
- drawInsertionCaret();drawSelectionHandles();renderPagesOverview();
+ drawInsertionCaret();drawSelectionHandles();
  // Re-run only the preview that finished before our first page shell existed.
  // Both passes use the same Python compositor, never a second layout path.
  if(insertDraft?.awaitingPageShell&&insertDraft.object&&!insertDraft.gestureOnly){
@@ -3438,7 +3399,7 @@ function facingSequenceNode(signs){
 let keyboardColumns=0;
 function columnCount(){
  const w=Math.min(window.innerWidth,document.documentElement.clientWidth);
- return w<360?8:w<600?9:w<850?12:w<1180?18:20;
+ return w<360?6:w<600?7:w<850?10:w<1180?13:14;
 }
 
 function drawKeys(){
@@ -3466,40 +3427,33 @@ $('word-suggestions-toggle').onclick=()=>{
 };
 function renderComposer(){
  const table=selectedTable();
- $('composer-title').textContent=table&&selectedTableCell?.tableId===table.id
+ const context=table&&selectedTableCell?.tableId===table.id
   ? `Compose table cell ${String.fromCharCode(65+selectedTableCell.column)}${selectedTableCell.row+1}`
   : currentLocalRegister()?(localWordEdit?'Edit local word':'Compose local word')
   : selectedRegister()?'Compose register word'
   : selectedCartoucheObject()?'Compose cartouche word'
   : editingId?'Edit selected word':'Compose a word';
- const area=$('composer');area.replaceChildren();
- if(buffer.length)area.append(facingSequenceNode(buffer));
+ const strip=$('suggestions');
+ strip.setAttribute('aria-label',context+' — choose a spelling to insert');
  const toggle=$('word-suggestions-toggle');
  toggle.setAttribute('aria-pressed',String(wordSuggestionsEnabled));
  $('word-suggestions-state').textContent=wordSuggestionsEnabled?'On':'Off';
- $('suggestion-toolbar').hidden=!buffer.length;
- $('suggestions').hidden=!buffer.length;
+ $('backspace').disabled=!buffer.length;
  $('save-personal-word').disabled=!buffer.length;
- $('expand-predictions').hidden=!wordSuggestionsEnabled;
- $('expand-predictions').disabled=!buffer.length||!wordSuggestionsEnabled;
- $('expand-predictions').textContent='More suggestions';
- expanded=false;expandedOffset=0;expandedLoading=false;expandedGeneration++;
- $('expanded-results').replaceChildren();$('more-predictions').hidden=true;
- $('expanded-predictions').hidden=true;
- $('expand-predictions').setAttribute('aria-expanded','false');
+ // The exact spelling is the only draft display and is always first.
+ // Prediction never commits a word to the document.
  showSuggestions(buffer.length?[{signs:buffer.slice(),source:'user',direct:!wordSuggestionsEnabled}]:[]);
  const current=++predVersion;
- // Increment the generation even when disabled so any older worker
- // response cannot replace the exact spelling or reopen expanded results.
  if(!buffer.length||!wordSuggestionsEnabled)return;
- keyboardSuggest(0,8).then(answer=>{
-  if(current!==predVersion)return;
-  showSuggestions(answer.suggestions);
-  $('expand-predictions').textContent='Top suggestions ('+answer.total+' max)';
+ // All bounded API results share the same horizontal candidate strip.
+ keyboardSuggest(0,80).then(answer=>{
+  if(current!==predVersion||!wordSuggestionsEnabled)return;
+  for(const candidate of answer.suggestions)
+   if(candidate.source!=='user')strip.append(suggestionButton(candidate));
  }).catch(e=>{if(current===predVersion)status('Prediction: '+e.message,true);});
 }
 function suggestionButton(candidate){
- const button=document.createElement('button');button.append(facingSequenceNode(candidate.signs));
+ const button=document.createElement('button');button.type='button';button.append(facingSequenceNode(candidate.signs));
  if(candidate.source==='user')button.classList.add('user-choice');
  if(candidate.source==='personal')button.classList.add('personal-choice');
   if(candidate.source_tier==='ramses_corpus')button.classList.add('ramses-choice');
@@ -3517,36 +3471,10 @@ function suggestionButton(candidate){
  return button;
 }
 function showSuggestions(candidates){
- const wrap=$('suggestions');wrap.replaceChildren();
+ const wrap=$('suggestions');wrap.replaceChildren();wrap.scrollLeft=0;
  if(!candidates.length)return;
  for(const c of candidates)wrap.append(suggestionButton(c));
 }
-async function loadExpanded(reset){
- if(!wordSuggestionsEnabled||!buffer.length||!expanded||expandedLoading)return;
- const current=predVersion,epoch=expandedGeneration;
- const offset=reset?0:expandedOffset;
- expandedLoading=true;$('more-predictions').disabled=true;
- try{
-  const answer=await keyboardSuggest(offset,40);
-  if(current!==predVersion||epoch!==expandedGeneration||!expanded)return;
-  const wrap=$('expanded-results');if(reset)wrap.replaceChildren();
-  for(const candidate of answer.suggestions)wrap.append(suggestionButton(candidate));
-  expandedOffset=offset+answer.suggestions.length;
-  $('more-predictions').hidden=!answer.has_more;
- }catch(e){
-  if(current===predVersion&&epoch===expandedGeneration)status('Expanded predictions: '+e.message,true);
- }finally{
-  if(epoch===expandedGeneration){expandedLoading=false;$('more-predictions').disabled=false;}
- }
-}
-$('expand-predictions').onclick=()=>{
- if(!wordSuggestionsEnabled||!buffer.length)return;
- expanded=!expanded;expandedGeneration++;expandedLoading=false;
- $('expanded-predictions').hidden=!expanded;
- $('expand-predictions').setAttribute('aria-expanded',String(expanded));
- if(expanded)loadExpanded(true);
-};
-$('more-predictions').onclick=()=>loadExpanded(false);
 $('manage-personal-words').onclick=()=>{
  const target=$('personal-words-list');target.hidden=!target.hidden;
  if(!target.hidden)renderPersonalWords();
@@ -3635,7 +3563,6 @@ async function commit(candidate){
  editingId=null;buffer=[];renderComposer();
  }finally{commitPending=false;}
 }
-$('clear').onclick=()=>{if(commitPending)return;buffer=[];editingId=null;renderComposer();};
 $('backspace').onclick=()=>{if(commitPending)return;buffer.pop();renderComposer();};
 for(const tab of document.querySelectorAll('.tab'))tab.onclick=()=>{activeGroup=tab.dataset.tab;drawKeys();requestAnimationFrame(keepWritingTargetVisible);};
 $('zoom').onchange=e=>{zoomChoice=e.target.value;repaintCurrentLayout();};

@@ -54,9 +54,7 @@
       <button id="library" class="editor-nav icon-control" title="Back to Documents" aria-label="Back to Documents">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg><span class="back-label">Documents</span>
       </button>
-      <button id="pages-toggle" type="button" class="icon-control panel-trigger" aria-label="Pages panel" aria-controls="pages-panel" aria-expanded="false" title="Pages (Ctrl/Cmd+Shift+3)">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 3v18M13 8h5M13 12h5M13 16h4"/></svg>
-      </button>
+      
       <img class="editor-app-icon" src="/icons/app-192.png" alt="" aria-hidden="true"/>
       <div class="doc-title-wrap"><input id="docname" class="doc-title" aria-label="Document title" value="Untitled" maxlength="120"/><div class="subtitle">MdwNfr</div></div>
       <span id="state" class="status" role="status">Loading…</span><button id="export-unsaved" type="button" hidden aria-label="Export unsaved document before closing">Export unsaved</button>
@@ -70,10 +68,7 @@
     </main>
 
     <!-- Panels float above the document. Exactly one panel can be open. -->
-    <aside id="pages-panel" class="floating-panel pages-panel" aria-label="Pages" hidden>
-      <div class="floating-panel-heading"><strong>Pages</strong><span id="page-total">0 pages</span></div>
-      <nav id="pages-overview" class="pages-overview" aria-label="Page thumbnails"></nav>
-    </aside>
+    
 
     <aside id="share-panel" class="floating-panel share-panel" aria-label="Share and print" hidden><div class="floating-panel-heading"><strong>Share</strong><span>On this device</span></div><button id="share-native" type="button" class="share-action">Share text</button><button id="share-copy" type="button" class="share-action">Copy text</button><div class="print-settings" role="group" aria-label="Print media"><label for="print-paper">Paper</label><select id="print-paper"><option>A4</option><option>A3</option><option>A2</option></select><label for="print-orientation">Orientation</label><select id="print-orientation"><option value="landscape">Landscape</option><option value="portrait">Portrait</option></select></div><button id="share-print" type="button" class="share-action">Print document</button><button id="share-backup" type="button" class="share-action">Export editable file</button><p class="share-note">Your documents remain on this device unless you choose to share.</p></aside>
     <aside id="format-panel" class="floating-panel format-panel" aria-label="Format" data-view="main" hidden>
@@ -127,6 +122,7 @@
           <button id="insert-table" type="button" class="format-control" aria-label="Insert table" title="Insert table"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg></button>
           <button id="insert-cartouche" type="button" class="format-control" aria-label="Insert cartouche" title="Insert cartouche"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="18" rx="6"/><path d="M5 22h14M10 6h4M10 10h4m-4 4 1 1 1-1 1 1 1-1"/></svg></button>
         </div>
+        <details class="personal-word-controls"><summary>My Words</summary><div class="personal-word-actions"><button type="button" id="save-personal-word" disabled>Save current spelling</button><button type="button" id="manage-personal-words">Manage words</button></div><div id="personal-words-list" hidden aria-label="Manage My Words"></div></details>
         <div class="object-inspector">
 <div id="clipart-controls" class="clipart-controls" hidden>
           <label>Width (mm) <input id="clipart-width" type="number" min="6" max="300" step="1" /></label>
@@ -139,7 +135,6 @@
           <button id="color-back" type="button" class="format-control" aria-label="Back to Format" title="Back to Format"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
           <button id="color-egyptian" type="button" class="format-control" aria-label="Egyptian palette" aria-pressed="true" title="Egyptian palette"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V4h5v16ZM7.5 7v5m-1 4h2M14 20V4m4 16V4M12 14h8M12 9h8"/></svg></button>
           <button id="color-spectrum" type="button" class="format-control" aria-label="Color spectrum" aria-pressed="false" title="Color spectrum"><span class="spectrum-icon" aria-hidden="true"></span></button>
-          <button id="color-close" type="button" class="format-control" aria-label="Close Format" title="Close Format"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
         </div>
         <div id="egyptian-colors" class="egyptian-colors" role="group" aria-label="Egyptian colors"></div>
         <div id="spectrum-controls" class="spectrum-controls" hidden><input id="color-custom" type="color" value="#1f4ba8" aria-label="Choose any color" title="Choose any color"/></div>
@@ -236,13 +231,10 @@
 
     <button type="button" id="keyboard-toggle" class="keyboard-launcher panel-trigger" aria-label="Keyboard panel" aria-controls="keyboard-panel" aria-expanded="false" title="Keyboard (Ctrl/Cmd+Shift+1)"><img src="/icons/keyboard_icon.svg" alt="" aria-hidden="true"/></button>
     <aside class="composer-section keyboard-panel" id="keyboard-panel" aria-label="Hieroglyphic keyboard" hidden>
-      <div class="composer-top"><div class="composer-title" id="composer-title">Compose a word</div><button id="keyboard-close" type="button" class="flat-button" aria-label="Close keyboard" title="Close keyboard">Done</button><button id="clear" type="button" class="flat-button">Clear</button><button id="backspace" type="button" class="flat-button" title="Erase one sign">⌫</button></div>
-      <div class="composer-entry"><div id="composer" class="composer" aria-label="Uncommitted hieroglyphic signs"></div><button id="word-suggestions-toggle" class="suggestions-toggle" type="button" aria-label="Word suggestions" aria-pressed="true" title="Toggle dictionary suggestions"><span>Suggestions</span><span id="word-suggestions-state">On</span></button></div>
-      <div class="suggestion-toolbar" id="suggestion-toolbar" hidden><span>Spelling suggestions</span><button type="button" id="save-personal-word" disabled>Save to My Words</button><button type="button" id="manage-personal-words">My Words</button><button type="button" id="expand-predictions" aria-expanded="false" disabled>More suggestions</button></div>
-      <div class="suggestions" id="suggestions" hidden></div>
-      <div id="personal-words-list" hidden aria-label="Manage My Words"></div><div class="expanded-predictions" id="expanded-predictions" aria-label="Expanded spelling suggestions" hidden>
-        <div class="expanded-grid" id="expanded-results"></div>
-        <button id="more-predictions" type="button" hidden>Load more</button>
+      <div class="keyboard-candidate-row">
+        <div class="suggestions" id="suggestions" role="group" aria-label="Choose a spelling to insert"></div>
+        <button id="word-suggestions-toggle" class="suggestions-toggle" type="button" aria-label="Word suggestions" aria-pressed="true" title="Toggle dictionary suggestions"><span>Suggestions</span><span id="word-suggestions-state">On</span></button>
+        <button id="backspace" type="button" class="keyboard-backspace" aria-label="Backspace" title="Erase one sign" disabled>⌫</button>
       </div>
       <div class="keyboard-tabs"><button class="tab active" data-tab="unilaterals">Unilaterals</button><button class="tab" data-tab="bilaterals">Bilaterals</button><button class="tab" data-tab="trilaterals">Trilaterals</button><button class="tab" data-tab="others">Other</button></div>
       <div id="numbers" class="numbers" role="group" aria-label="Egyptian numerals"></div>
