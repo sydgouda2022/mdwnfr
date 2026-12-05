@@ -575,7 +575,11 @@ function paintPageContent(slot,p,shell,scope=null,registerPath=[]){
      (node.dataset.childId===localSelectedId||localRangeWords().some(w=>w.id===node.dataset.childId)));
    delete node.dataset.id;delete node.dataset.index;
   }
-  for(const node of paper.querySelectorAll('.word')){node.classList.remove('word');node.classList.add('register-word');}
+  for(const node of paper.querySelectorAll('.word')){
+   node.classList.remove('word');node.classList.add('register-word');
+  }
+  for(const node of paper.querySelectorAll('.register-word[data-register-path]'))
+   node.classList.toggle('local-word-hit',localDocumentId===doc?.id&&node.dataset.registerPath===JSON.stringify(localPath));
   for(const node of paper.querySelectorAll('[tabindex]'))node.removeAttribute('tabindex');
   for(const node of paper.querySelectorAll('.selectable-item'))node.classList.remove('selectable-item','selected','in-range');
   for(const node of paper.querySelectorAll('.art-resize,.art-move'))node.remove();
@@ -1616,7 +1620,7 @@ function refreshLocalEditor(){
  $('insert-register').disabled=!doc;
  $('register-wrap').disabled=Boolean(local);
  for(const id of ['register-unwrap','register-edit-content','register-write'])$(id).disabled=!selectedRegister()||Boolean(local);
- if(!local){if(localPath.length)resetLocalEditor();for(const node of $('pages').querySelectorAll('.local-selected'))node.classList.remove('local-selected');return;}
+ if(!local){if(localPath.length)resetLocalEditor();for(const node of $('pages').querySelectorAll('.local-selected,.local-word-hit'))node.classList.remove('local-selected','local-word-hit');return;}
  if((localRangeAnchor||localRangeFocus)&&!localRangeWords(local).length){localRangeAnchor=null;localRangeFocus=null;}
  const rangeWords=localRangeWords(local);
  const key=doc.id+':'+doc.revision+':'+localPath.join('/')+':'+localSelectedId+':'+(localCell?.cellId||'')+':'+localRangeAnchor+':'+localRangeFocus;
@@ -1668,6 +1672,7 @@ function refreshLocalEditor(){
  for(const node of $('pages').querySelectorAll('[data-register-path]')){
   const active=node.dataset.registerPath===JSON.stringify(localPath)&&(node.dataset.childId===localSelectedId||rangeWords.some(w=>w.id===node.dataset.childId));
   node.classList.toggle('local-selected',active);
+  node.classList.toggle('local-word-hit',node.classList.contains('register-word')&&node.dataset.registerPath===JSON.stringify(localPath));
   if(node.classList.contains('table-object'))for(const cell of node.querySelectorAll('.table-cell-view'))
    cell.classList.toggle('active',active&&localCell?.id===localSelectedId&&
     Number(cell.dataset.row)===localCell.row&&Number(cell.dataset.column)===localCell.column);
@@ -1702,7 +1707,9 @@ function localHitAtPoint(root,x,y,wordsOnly=false){
  return hits.at(-1)||null;
 }
 function selectLocalAtPoint(root,event){
- const hit=localHitAtPoint(root,event.clientX,event.clientY,Boolean(event.shiftKey));
+ const direct=event.target?.closest('.local-word-hit');
+ const hit=direct&&direct.dataset.registerPath===JSON.stringify(localPath)?direct:
+  localHitAtPoint(root,event.clientX,event.clientY,Boolean(event.shiftKey));
  if(event.shiftKey&&!hit)return;
  if(!selectLocalItem(hit?.dataset.childId||null,Boolean(event.shiftKey)))return;
  if(hit?.classList.contains('table-object')){
@@ -1720,6 +1727,22 @@ function selectLocalAtPoint(root,event){
   localNestedWrite=true;openNestedKeyboard();
  }
 }
+// Capture the real local word target before the enclosing paper can route
+// the event to the root register. Do not override a visual link pick.
+$('pages').addEventListener('click',event=>{
+ if(pendingLinkPick||linkPlacement||suppressWordClick||suppressPaperClick||!currentLocalRegister())return;
+ const node=event.target.closest('.local-word-hit');
+ if(!node||node.dataset.registerPath!==JSON.stringify(localPath))return;
+ event.stopPropagation();
+ selectLocalItem(node.dataset.childId,Boolean(event.shiftKey));
+},true);
+$('pages').addEventListener('dblclick',event=>{
+ if(pendingLinkPick||linkPlacement||suppressWordClick||!currentLocalRegister())return;
+ const node=event.target.closest('.local-word-hit');
+ if(!node||node.dataset.registerPath!==JSON.stringify(localPath))return;
+ event.stopPropagation();
+ selectLocalItem(node.dataset.childId);editLocalSelection();
+},true);
 function editLocalSelection(){
  const local=currentLocalRegister();
  const item=local?.items.find(i=>i.id===localSelectedId);
@@ -2164,6 +2187,52 @@ $('register-unwrap').onclick=async()=>{
  const index=logicalIndexById.get(item.id);
  if(await apply({op:'splice',index,delete_count:1,objects:item.items,fresh_ids:false}))closePanels();
 };
+function focusedRelationSources(){
+ const local=currentLocalRegister();
+ if(local)return {scope:local,path:localPath.slice(),sources:localLinkSources(local)};
+ const selected=selectedItems();
+ const sources=selected.length&&selected.every(w=>w.type==='word')?selected:
+  selected.length===1&&['clipart','image','register'].includes(selected[0].type)?selected:[];
+ return {scope:doc,path:[],sources};
+}
+function refreshSharedRelationControls(){
+ const {scope,sources}=focusedRelationSources();
+ const ids=new Set(sources.map(w=>w.id));
+ const linked=(scope?.relations||[]).filter(r=>ids.has(r.source_id));
+ const allLinked=sources.length>0&&linked.length===sources.length;
+ const text=sources.length>0&&sources.every(w=>w.type==='word');
+ const control=$('relation-kind');
+ $('shared-relation-controls').hidden=!sources.length;
+ $('relation-retarget').disabled=!allLinked||sources.length>64;
+ $('relation-new').disabled=!sources.length||linked.length>0||sources.length>64;
+ $('relation-unlink').disabled=!linked.length;
+ control.replaceChildren(...(text?[['label','Label'],['speech','Speech'],['describes','Description']]:
+  [['attached','Attached'],['contained','Contained']]).map(([v,label])=>new Option(label,v)));
+ const kinds=new Set(linked.map(r=>r.kind));
+ if(kinds.size>1){control.add(new Option('Mixed relationship kinds','mixed'));control.value='mixed';}
+ else if(linked.length)control.value=linked[0].kind;
+ control.disabled=!allLinked;
+}
+async function changeSharedRelationKind(kind){
+ const {scope,path,sources}=focusedRelationSources(),ids=new Set(sources.map(w=>w.id));
+ if(!scope||!ids.size||kind==='mixed')return;
+ const revision=doc.revision,identity=doc.id;
+ const relations=scope.relations.map(r=>ids.has(r.source_id)?{...r,kind}:r);
+ const command={op:'set_document',relations};
+ if(!await (path.length?editLocal(command):apply(command,()=>doc?.id===identity&&doc.revision===revision)))
+  refreshSharedRelationControls();
+}
+$('relation-kind').onchange=e=>void changeSharedRelationKind(e.target.value);
+$('relation-new').onclick=()=>{const {sources,path}=focusedRelationSources();beginVisualLinkPick(sources,path);};
+$('relation-retarget').onclick=()=>{const {sources,path}=focusedRelationSources();beginVisualLinkPick(sources,path,true);};
+$('relation-unlink').onclick=async()=>{
+ const {scope,path,sources}=focusedRelationSources(),ids=new Set(sources.map(w=>w.id));
+ if(!scope||!ids.size)return;
+ const revision=doc.revision,identity=doc.id;
+ const command={op:'set_document',relations:scope.relations.filter(r=>!ids.has(r.source_id))};
+ if(await (path.length?editLocal(command):apply(command,()=>doc?.id===identity&&doc.revision===revision)))
+  status('Relationships removed');
+};
 function updateLinkControls(){
  if(!linkTarget||!doc||linkTarget.documentId!==doc.id||!objectById(linkTarget.objectId))linkTarget=null;
  const target=linkTarget?objectById(linkTarget.objectId):null;
@@ -2178,6 +2247,7 @@ function updateLinkControls(){
  $('link-load').disabled=!existing;
  $('link-place').disabled=!existing||Boolean(existing.pending);
  updateSemanticLinkActions();
+ refreshSharedRelationControls();
  if(currentLocalRegister())for(const id of ['link-target','link-apply','link-remove','link-load','link-place'])$(id).disabled=true;
 }
 $('link-target').onclick=()=>{
@@ -3609,14 +3679,15 @@ function cancelSemanticLinkPick(){
  for(const node of $('pages').querySelectorAll('.visual-link-target'))node.classList.remove('visual-link-target');
  scheduleLinkHandle();
 }
-function beginVisualLinkPick(sources,path=[]){
+function beginVisualLinkPick(sources,path=[],retarget=false){
  const scope=path.length?currentLocalRegister():doc;
- if(!doc||!scope||!sources.length||sources.length>64||
-    (scope.relations||[]).some(r=>sources.some(w=>w.id===r.source_id)))return;
+ if(!doc||!scope||!sources.length||sources.length>64)return;
+ const existing=(scope.relations||[]).filter(r=>sources.some(w=>w.id===r.source_id));
+ if(retarget?existing.length!==sources.length:existing.length>0)return;
  const text=sources.every(w=>w.type==='word');
  if(!text&&(sources.length!==1||!['clipart','image','register'].includes(sources[0].type)))return;
  hideEditMenu();closePanels();
- pendingLinkPick={id:doc.id,revision:doc.revision,path:path.slice(),sources:sources.map(w=>w.id),text};
+ pendingLinkPick={id:doc.id,revision:doc.revision,path:path.slice(),sources:sources.map(w=>w.id),text,retarget};
  $('pages').classList.add('choosing-link-target');
  for(const item of scope.items){
   if(!['clipart','image','register'].includes(item.type)||sources.some(source=>source.id===item.id))continue;
@@ -3699,9 +3770,14 @@ document.addEventListener('click',async e=>{
  if(!target||mode.sources.includes(target.id)){
   status('Choose another image, artwork or register in this scope',true);return;
  }
+ const old=new Map((scope.relations||[]).filter(r=>mode.sources.includes(r.source_id)).map(r=>[r.source_id,r]));
+ if(mode.retarget&&mode.sources.every(id=>old.get(id)?.target_id===target.id)){
+  cancelSemanticLinkPick();status('Relationship target unchanged');return;
+ }
  let links;
  if(mode.text){
-  links=mode.sources.map(source_id=>({source_id,target_id:target.id,kind:'label',anchor:{x:.5,y:0},pending:true}));
+  links=mode.sources.map(source_id=>old.get(source_id)?.target_id===target.id?old.get(source_id):
+    ({source_id,target_id:target.id,kind:old.get(source_id)?.kind||'label',anchor:{x:.5,y:0},pending:true}));
  }else{
   const source=linkNode(mode.path,mode.sources[0]);
   const owner=linkNode(mode.path,target.id);
@@ -3709,10 +3785,11 @@ document.addEventListener('click',async e=>{
   if(!a||!b?.width||!b.height){status('Bring both elements into view',true);return;}
   const x=(a.left-b.left)/b.width,y=(a.top-b.top)/b.height;
   if(x< -2||x>3||y< -2||y>3){status('Move the source closer to the target before linking',true);return;}
-  links=[{source_id:mode.sources[0],target_id:target.id,kind:'attached',anchor:{x,y}}];
+  links=[{source_id:mode.sources[0],target_id:target.id,kind:old.get(mode.sources[0])?.kind||'attached',anchor:{x,y}}];
  }
  cancelSemanticLinkPick();
- const command={op:'set_document',relations:[...(scope.relations||[]),...links]};
+ const command={op:'set_document',relations:mode.retarget?
+  (scope.relations||[]).map(r=>links.find(link=>link.source_id===r.source_id)||r):[...(scope.relations||[]),...links]};
  const action=mode.path.length?{op:'edit_register',id:mode.path[0],path:mode.path,command}:command;
  if(await apply(action,valid))
   status(mode.text?'Text linked; choose Adjust to apply the composition':'Composition link saved');

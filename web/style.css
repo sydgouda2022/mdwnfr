@@ -734,3 +734,7 @@ button:disabled{opacity:.42;cursor:not-allowed}
 .register-object.editing-local-scope > .art-move,
 .register-object.editing-local-scope > .art-resize{display:none!important}
 .local-range-handle{z-index:26;pointer-events:auto;touch-action:none}
+
+/* Only words in the exact active register scope accept direct input. */
+.register-content .local-word-hit{pointer-events:auto!important;cursor:text}
+#shared-relation-controls{flex-wrap:wrap}

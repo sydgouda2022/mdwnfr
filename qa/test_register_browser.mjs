@@ -114,9 +114,7 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   const second=page.locator('.register-word[data-child-id="'+ids[1]+'"]');
   await second.scrollIntoViewIfNeeded();
   const sb=await second.boundingBox();
-  await page.keyboard.down('Shift');
-  await page.mouse.click(sb.x+sb.width/2,sb.y+sb.height/2);
-  await page.keyboard.up('Shift');
+  await second.click({modifiers:['Shift']});
   await page.waitForFunction(()=>document.querySelectorAll('.register-word.local-selected').length===2,null,{timeout:90000});
   assert.equal(await page.locator('.local-range-handle').count(),2);
   await page.keyboard.press('Shift+F10');
@@ -127,7 +125,9 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await openGeometry();
   await page.waitForFunction(()=>!document.querySelector('#local-link-remove').disabled);
   assert.equal(await page.locator('.register-word.local-selected').count(),2);
-  await page.locator('#local-link-remove').click();
+  await page.locator('#relation-kind').selectOption('speech');
+  await page.waitForFunction(()=>document.querySelector('#relation-kind').value==='speech');
+  await page.locator('#relation-unlink').click();
   await page.waitForFunction(()=>document.querySelector('#local-link-remove').disabled);
   // Local clipboard replacement uses the same scoped transaction and
   // must not modify the outer register or reuse copied identities.
