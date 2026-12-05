@@ -111,14 +111,22 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await page.locator('#local-object').selectOption(ids[0]);
   const beforeLink=await child.evaluate(n=>({x:n.style.left,y:n.style.top}));
   await page.locator('#local-link-pick').click();
-  await image.locator('img').click();
+  // Nested art is pointer-transparent; tap its painted position, as a
+  // real touch user does, rather than forcing a DOM image click.
+  await image.scrollIntoViewIfNeeded();
+  const pickBox=await image.boundingBox();
+  await page.touchscreen.tap(pickBox.x+pickBox.width/2,pickBox.y+pickBox.height/2);
   await page.waitForFunction(()=>!document.querySelector('#pages').classList.contains('choosing-link-target'));
   await openGeometry();
   await page.waitForFunction(()=>document.querySelector('#local-link-remove').disabled===false,null,{timeout:90000});
   assert.deepEqual(await child.evaluate(n=>({x:n.style.left,y:n.style.top})),beforeLink);
   assert.equal(await page.locator('#local-link-place').isDisabled(),true);
   await page.locator('#adjust-document').click();
+  // Adjust commits asynchronously and dismisses Format only after the
+  // canonical receipt. Do not reopen the panel while that close is pending.
+  await page.locator('#format-panel').waitFor({state:'hidden',timeout:90000});
   await openGeometry();
+  await page.locator('#local-register-editor').waitFor({state:'visible'});
   await page.waitForFunction(()=>document.querySelector('#local-link-place').disabled===false,null,{timeout:90000});
   // Existing active-anchor edit remains supported during the transition.
   await page.locator('#local-object').selectOption(ids[0]);
@@ -160,7 +168,7 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   assert.deepEqual(errors,[]);
   // The active register uses the same direct-mode composer and commit path.
   await openGeometry();
-  await page.locator('#register-write').click();
+  await page.locator('#local-write').click();
   await page.locator('#keyboard-panel').waitFor({state:'visible'});
   await page.locator('#word-suggestions-toggle').click();
   const key=page.locator('#keys .key').first(),typed=await key.textContent();

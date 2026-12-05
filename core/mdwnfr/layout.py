@@ -24,6 +24,44 @@ PT_TO_MM = 25.4 / 72.0
 LAYOUT_PARAMETERS = ('id', 'direction', 'surface', 'font_size_pt', 'papyrus_height_mm', 'margins_mm', 'style_profile', 'relations')
 
 
+def _artwork_dimensions(item: dict, available_height: float, available_width: float) -> tuple[float,float]:
+    """One physical size policy for layout and canonical edit preflight."""
+    asset=asset_for(item) if item['type']=='clipart' else None
+    iw=float(item['width_mm'])
+    ih=iw*(asset['default_height_mm']/asset['default_width_mm']
+           if asset else item['pixel_height']/item['pixel_width'])
+    scale=min(1.,available_width/iw,available_height/ih)
+    if scale<1-1e-8:
+        if item.get('fixed_size'):
+            raise DocumentError('Fixed-size artwork exceeds its writing frame; resize the artwork or enlarge the frame')
+        if stage_active(item):
+            raise DocumentError('Calibrated or aligned artwork exceeds its local writing frame')
+    return iw*scale,ih*scale
+
+
+def _artwork_frame(doc: dict, register_projection: bool) -> tuple[float,float]:
+    margins=validated_margins(doc)
+    if doc['surface']=='papyrus':
+        height=doc['papyrus_height_mm']
+        limit=doc.get('_register_width_limit_mm') if register_projection else None
+        maximum=float('inf') if limit is None else limit-margins['left']-margins['right']
+    else:
+        page_width,height=SURFACES[doc['surface']]
+        nominal=column_width_mm(doc['font_size_pt'])*writing_scale(doc)
+        capacity,width=fixed_page_column_grid(page_width-margins['left']-margins['right'],nominal)
+        maximum=capacity*width
+    return height-margins['top']-margins['bottom'],maximum
+
+
+def fit_initial_artwork(item: dict, doc: dict, *, register_projection: bool = False) -> dict:
+    """Fit only at explicit insertion; freeze the resulting authored size."""
+    height,width=_artwork_frame(doc,register_projection)
+    fitted,_=_artwork_dimensions(item,height,width)
+    if fitted<6-1e-8:
+        raise DocumentError('Artwork cannot fit at its minimum permitted size')
+    return {**item,'width_mm':max(6.,fitted),'fixed_size':True}
+
+
 def linked_text_conflict(ink: list[dict], cell: float) -> tuple[str, str] | None:
     """First positive intersection of glyph rectangles belonging to distinct linked words.
 
@@ -294,7 +332,12 @@ def _pack_pages(doc: dict, columns: list[dict], width: float, page_width: float,
             composite=seed.get('kind')=='composition'
             if composite:
                 root=seed['composition_root_id']
-                gx=_art_x(x,col_width,seed['composition_width'],owners[root],doc['direction'],seed.get('float_offset'))
+                if 'composition_logical_delta' in seed:
+                    delta=seed['composition_logical_delta']
+                    gx=round(x+delta if doc['direction']=='ltr'
+                             else x+col_width-seed['composition_width']-delta,5)
+                else:
+                    gx=_art_x(x,col_width,seed['composition_width'],owners[root],doc['direction'],seed.get('float_offset'))
                 placements=[{**member,'x':round(gx+member['x'],5),
                              'y':round(seed['text_top']+member['y'],5)} for member in seed['placements']]
             elif not compact:
@@ -778,16 +821,10 @@ def _layout(doc: dict, glyph_metrics: dict | None,
     def measure(item):
         kind = item['type']
         if kind in ('clipart','image'):
-            asset = asset_for(item) if kind=='clipart' else None
-            iw = float(item['width_mm'])
-            ih = iw*(asset['default_height_mm']/asset['default_width_mm']
-                     if asset else item['pixel_height']/item['pixel_width'])
-            maximum = capacity*width if capacity is not None else iw
-            scale = min(1.0,maximum/iw,usable_height/ih)
-            if stage_active(item) and scale<1-1e-8:
-                raise DocumentError('Calibrated or aligned artwork exceeds its local writing frame')
-            iw *= scale
-            ih *= scale
+            limit=doc.get('_register_width_limit_mm') if register_projection and item.get('fixed_size') else None
+            maximum=(capacity*width if capacity is not None else
+                     limit-margins['left']-margins['right'] if limit is not None else float('inf'))
+            iw,ih=_artwork_dimensions(item,usable_height,maximum)
             return [(iw,ih,{'mask':asset_mask(item)},None)]
         if kind=='register':
             geometry=typeset_register(item,metrics)
@@ -939,6 +976,13 @@ def _layout(doc: dict, glyph_metrics: dict | None,
 
             wanted_y=top+(usable_height-ih)*(item.get('y_align',.5)
                                                if len(fragments)==1 else 0.)
+            # A fixed-size graphical owner keeps its own placement reference;
+            # the envelope of newly attached captions must not recenter it.
+            fixed_owner=composite and item.get('fixed_size') and item['type'] in ('clipart','image')
+            owner_geometry=geometry[0] if fixed_owner else None
+            if fixed_owner:
+                owner_y=top+(usable_height-owner_geometry['height'])*item.get('y_align',.5)
+                wanted_y=max(top,min(bottom-ih,owner_y-owner_geometry['y']))
             stage=item.get('stage')
             if stage and stage['alignment']!='free':
                 if not papyrus:
@@ -951,6 +995,19 @@ def _layout(doc: dict, glyph_metrics: dict | None,
             if requested>0 and capacity is not None:
                 requested=min(requested,max(0.,capacity*width-iw))
             span=max(1,ceil((iw+max(0.,requested)-1e-8)/width))
+            owner_delta=None
+            if fixed_owner:
+                root_width=owner_geometry['width_mm']
+                owner_span=max(1,ceil((root_width+max(0.,requested)-1e-8)/width))
+                band=owner_span*width-root_width
+                align=item.get('x_align',.5)
+                lead=(-abs(requested) if requested<0 else
+                      min(requested,max(0.,band)) if requested>0 else
+                      band*((1-align) if doc['direction']=='rtl' else align))
+                offset=(owner_geometry['x'] if doc['direction']=='ltr'
+                        else iw-owner_geometry['x']-root_width)
+                owner_delta=lead-offset
+                span=max(1,ceil((iw+max(0.,owner_delta)-1e-8)/width))
             if capacity is not None and span>capacity:
                 raise DocumentError('Object exceeds the selected writing width')
 
@@ -969,6 +1026,8 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                     delta=(-abs(requested) if requested<0
                            else min(requested,max(0.,free_band)) if requested>0
                            else free_band*((1-align) if doc['direction']=='rtl' else align))
+                    if owner_delta is not None:
+                        delta=owner_delta
                     x=candidate*width+delta
                     if x < -1e-7 or (capacity is not None and x+iw>capacity*width+1e-7):
                         continue
@@ -1049,6 +1108,8 @@ def _layout(doc: dict, glyph_metrics: dict | None,
             if composite:
                 seed.update(kind='composition',placements=geometry,
                             composition_root_id=item['id'],composition_width=iw)
+                if owner_delta is not None:
+                    seed['composition_logical_delta']=owner_delta
             if page_break:seed['break_before']=True
             if fragment_index:
                 seed['table_fragment_index']=fragment_index
@@ -1155,6 +1216,11 @@ def validate_linked_geometry(before: dict | None, after: dict, *,
     """
     relations=[r for r in after.get('relations') or [] if not r.get('pending')]
     prior=before or {}
+    fixed_art=[obj for obj in after['items'] if obj['type'] in ('clipart','image') and obj.get('fixed_size')]
+    if fixed_art:
+        height,width=_artwork_frame(after,register_projection)
+        for obj in fixed_art:
+            _artwork_dimensions(obj,height,width)
     endpoints={r[k] for r in relations for k in ('source_id','target_id')}
     endpoints.update(obj['id'] for obj in after['items'] if stage_active(obj))
     if endpoints:
@@ -1162,7 +1228,10 @@ def validate_linked_geometry(before: dict | None, after: dict, *,
         previous=[obj for obj in prior.get('items',[]) if obj['id'] in endpoints]
         if (relations != prior.get('relations') or relevant != previous
                 or any(after.get(k)!=prior.get(k) for k in LAYOUT_PARAMETERS)):
-            candidate={**after,'items':relevant}
+            # Pending links are deliberately outside this reduced geometry
+            # scope. The complete document was structurally validated before
+            # preflight; retaining deferred edges here creates dangling IDs.
+            candidate={**after,'items':relevant,'relations':relations}
             _layout(candidate,None,None,register_projection=register_projection)
     # Changed register streams own separate geometry; inspect only altered
     # branches. A relationship nested two or more levels is equally protected.
@@ -1181,14 +1250,29 @@ def validate_linked_geometry(before: dict | None, after: dict, *,
                                      register_document(obj),register_projection=True)
 
 
-def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: bool = False) -> list:
+def _register_width_limit(doc: dict, register_projection: bool) -> float | None:
+    """Only a derived local register projection carries this author constraint."""
+    return doc.get('_register_width_limit_mm') if register_projection else None
+
+
+def _fits_register_width(layout: dict, limit: float | None) -> bool:
+    return limit is None or all(p['width'] <= limit+1e-7 for p in layout['pages'])
+
+
+def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: bool = False,
+                        preserve_ids: frozenset[str] | None = None) -> list:
     """Repair one selected relationship tree; return only revised relations.
 
-    The same compositor measures every word and graphical owner. Preserve
-    earlier words and move only later conflicting words, trying the nearest
-    legal axis displacement. This bounded search is not a global optimizer.
+    The same compositor measures every word and graphical owner. During
+    activation, already active captions are immutable and are accepted first.
+    Remaining words use stream order, preferring a downward exit from another
+    word of the same caption when activating new links. Existing conflict
+    repair otherwise keeps the earlier-word priority and nearest-axis search.
+    This bounded search is not a global optimizer.
     Failure is atomic; the caller commits only after canonical validation.
     """
+    activation=preserve_ids is not None
+    preserve_ids=preserve_ids or frozenset()
     all_relations=doc.get('relations') or []
     relations=[r for r in all_relations if not r.get('pending')]
     parents={r['source_id']:r for r in relations}
@@ -1215,6 +1299,8 @@ def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: boo
     width=initial['column_width_mm']
     gap=gap_for_column(width)
     labels=[i for i in scoped['items'] if i['type']=='word']
+    # Python's stable sort preserves document order within each priority.
+    labels.sort(key=lambda item:item['id'] not in preserve_ids)
     if len(labels)>64 or sum(len(i['signs']) for i in labels)>1024:
         raise DocumentError('Too much linked text for a single automatic adjustment')
     def rects(ident):
@@ -1231,17 +1317,54 @@ def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: boo
     def intersects(a,b):
         return min(a[2],b[2])-max(a[0],b[0])>1e-8 and min(a[3],b[3])-max(a[1],b[1])>1e-8
     accepted=[]
+    accepted_ids=[]
     changed={}
+    limit=_register_width_limit(doc,register_projection)
+    trials=0
+    graph_bounds=[(p['x'],p['y'],p['x']+p['width_mm'],p['y']+p['height'])
+                  for p in pos.values() if p['type']!='word']
+    label_ids={label['id'] for label in labels}
+
+    def fits_trial(ident, anchor):
+        """Project the current partial solution with the real compositor.
+
+        Unprocessed words in this tree are omitted; they have no dependents.
+        All other scope items/edges remain. The last candidate therefore
+        verifies the entire scope, not merely the group's bounding box.
+        """
+        nonlocal trials
+        if limit is None:
+            return True
+        if trials>=256:
+            raise DocumentError('Register adjustment reached its bounded search limit')
+        trials+=1
+        omit=label_ids-set(accepted_ids)-{ident}
+        anchors={**changed,ident:anchor}
+        trial={**doc,'items':[i for i in doc['items'] if i['id'] not in omit],
+               'relations':[{**r,'anchor':anchors[r['source_id']]} if r['source_id'] in anchors else r
+                            for r in all_relations if r['source_id'] not in omit and r['target_id'] not in omit]}
+        try:
+            projection=_layout(trial,None,None,register_projection=register_projection)[0]
+        except DocumentError:
+            return False
+        return _fits_register_width(projection,limit)
+
     for label in labels:
         ident=label['id']
         ink=rects(ident)
         envelope=bounds(ink)
-        if not any(intersects(envelope,box) and collides(ink,other) for other,box in accepted):
-            accepted.append((ink,envelope))
-            continue
         relation=parents[ident]
         owner=pos[relation['target_id']]
         anchor=relation['anchor']
+        overlap=any(intersects(envelope,box) and collides(ink,other) for other,box in accepted)
+        if not overlap and fits_trial(ident,anchor):
+            accepted.append((ink,envelope))
+            accepted_ids.append(ident)
+            continue
+        if ident in preserve_ids:
+            if overlap:
+                raise DocumentError('Existing linked captions conflict; resolve their overlap before activating new links')
+            raise DocumentError('Existing linked caption cannot fit the fixed register without changing its anchor')
         # Candidate exits from all previously placed word envelopes, ranked
         # by physical movement. Prefer the existing axis on equal distance.
         candidates=set()
@@ -1250,7 +1373,31 @@ def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: boo
                                (box[2]-envelope[0]+gap,0.),
                                (0.,box[1]-envelope[3]-gap),
                                (0.,box[3]-envelope[1]+gap)))
-        for dx,dy in sorted(candidates,key=lambda d:(abs(d[0])+abs(d[1]),bool(d[0]),d[0],d[1])):
+        if limit is not None:
+            # A caption may be collision-free yet extend outside the fixed
+            # width. Try aligning its full rectangle with already accepted
+            # composition geometry, optionally combined with vertical exits.
+            p=pos[ident]
+            placed=graph_bounds+[(pos[other]['x']+(changed[other]['x']-parents[other]['anchor']['x'])*pos[parents[other]['target_id']]['width_mm'] if other in changed else pos[other]['x'],
+                                  b[1],pos[other]['x']+(changed[other]['x']-parents[other]['anchor']['x'])*pos[parents[other]['target_id']]['width_mm']+pos[other]['width_mm'] if other in changed else pos[other]['x']+pos[other]['width_mm'],b[3])
+                                 for other,(_,b) in zip(accepted_ids,accepted)]
+            left=min(b[0] for b in placed)
+            right=max(b[2] for b in placed)
+            margins=validated_margins(doc)
+            usable=limit-margins['left']-margins['right']
+            xs={left-p['x'],right-p['width_mm']-p['x'],
+                right-usable-p['x'],left+usable-p['width_mm']-p['x']}
+            ys={0.,*(dy for dx,dy in candidates if dx==0.)}
+            candidates.update((dx,dy) for dx in xs for dy in ys)
+            candidates.discard((0.,0.))
+        same_owner=any(parents[other]['target_id']==relation['target_id'] for other in accepted_ids)
+        def candidate_priority(d):
+            # Vertical columns read top to bottom in either facing direction.
+            # Apply this preference only when activating links, not when
+            # repairing a composition with explicitly authored anchors.
+            downward=bool(activation and same_owner and d[0]==0 and d[1]>0)
+            return (not downward,abs(d[0])+abs(d[1]),bool(d[0]),d[0],d[1])
+        for dx,dy in sorted(candidates,key=candidate_priority):
             ax=round(anchor['x']+dx/owner['width_mm'],8)
             ay=round(anchor['y']+dy/owner['height'],8)
             if not -2<=ax<=3 or not -2<=ay<=3:
@@ -1268,12 +1415,18 @@ def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: boo
             height=doc['papyrus_height_mm'] if doc['surface']=='papyrus' else SURFACES[doc['surface']][1]
             if bottom-top>height-margins['top']-margins['bottom']:
                 continue
-            changed[ident]={'x':ax,'y':ay}
+            proposed={'x':ax,'y':ay}
+            if not fits_trial(ident,proposed):
+                continue
+            changed[ident]=proposed
             accepted.append((shifted,box))
+            accepted_ids.append(ident)
             break
         else:
             raise DocumentError('No legal automatic linked-text adjustment; move or resize the composition manually')
     if not changed:
+        if limit is not None and activation:
+            return all_relations
         raise DocumentError('No linked text overlaps in the selected composition')
     revised=[{**r,'anchor':changed[r['source_id']]} if r['source_id'] in changed else r for r in all_relations]
     repaired={**scoped,'relations':[r for r in revised if r['source_id'] in ids and not r.get('pending')]}
@@ -1296,21 +1449,42 @@ def adjust_pending_links(doc: dict, *, register_projection: bool = False) -> lis
         raise DocumentError('No text links awaiting adjustment')
     if len(pending)>64:
         raise DocumentError('Adjust at most 64 newly linked words per scope')
+    # Previously active caption anchors are constraints, not new suggestions.
+    preserve_ids=frozenset(r['source_id'] for r in relations if not r.get('pending'))
     revised=[{k:v for k,v in r.items() if k!='pending'} if r.get('pending') else deepcopy(r) for r in relations]
-    candidate={**doc,'relations':revised}
     parents={r['source_id']:r['target_id'] for r in revised}
-    roots=set()
+    pending_by_root={}
     for r in pending:
         root=r['target_id']
         while root in parents:
             root=parents[root]
-        roots.add(root)
-    for root in sorted(roots):
+        pending_by_root.setdefault(root,set()).add(r['source_id'])
+    # Process independent composition trees in document order, not random
+    # UUID order. Unsolved pending words in later trees cannot veto a trial
+    # for the current tree: their provisional anchors are not constraints.
+    # They remain in the original document until the atomic final commit.
+    roots=[item['id'] for item in doc['items'] if item['id'] in pending_by_root]
+    remaining={r['source_id'] for r in pending}
+    by_source={r['source_id']:r for r in revised}
+    for root in roots:
+        remaining.difference_update(pending_by_root[root])
+        candidate={**doc,
+                   'items':[i for i in doc['items'] if i['id'] not in remaining],
+                   'relations':[by_source[r['source_id']] for r in revised
+                                if r['source_id'] not in remaining]}
         snapshot=_layout(candidate,None,None,register_projection=register_projection)[0]
-        if any(p['id']==root and p.get('linked_text_conflict')
-               for page in snapshot['pages'] for col in page['columns'] for p in col['placements']):
-            candidate['relations']=resolve_linked_text(candidate,root,register_projection=register_projection)
+        if (not _fits_register_width(snapshot,_register_width_limit(candidate,register_projection))
+                or any(p['id']==root and p.get('linked_text_conflict')
+                       for page in snapshot['pages'] for col in page['columns'] for p in col['placements'])):
+            resolved=resolve_linked_text(candidate,root,register_projection=register_projection,
+                                         preserve_ids=preserve_ids)
+            by_source.update((r['source_id'],r) for r in resolved)
+    # Restore the exact original item and relation order and validate the
+    # complete scope. No partial solution can escape this transaction.
+    candidate={**doc,'relations':[by_source[r['source_id']] for r in revised]}
     verified=_layout(candidate,None,None,register_projection=register_projection)[0]
+    if not _fits_register_width(verified,_register_width_limit(candidate,register_projection)):
+        raise DocumentError('Linked text cannot fit within the fixed register width')
     if any(p['id'] in roots and p.get('linked_text_conflict')
            for page in verified['pages'] for col in page['columns'] for p in col['placements']):
         raise DocumentError('Linked text cannot be adjusted within the current constraints')

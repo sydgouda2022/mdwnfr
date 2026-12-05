@@ -85,6 +85,8 @@ def clipart(artwork_id: str, width_mm: float | None = None,
 
 
 def validate_clipart(item: dict) -> None:
+    if "fixed_size" in item and item["fixed_size"] is not True:
+        raise DocumentError("Invalid artwork size policy")
     ident=item.get('artwork_id')
     if not isinstance(ident,str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,120}',ident):
         raise DocumentError('Invalid artwork identifier')
@@ -206,6 +208,8 @@ def image(data_url: str, pixel_width: int, pixel_height: int,
     return obj
 
 def validate_image(obj: dict) -> None:
+    if "fixed_size" in obj and obj["fixed_size"] is not True:
+        raise DocumentError("Invalid artwork size policy")
     name=obj.get('name')
     if not isinstance(name,str) or not (1 <= len(name) <= 120) or any(ord(c)<32 for c in name):
         raise DocumentError('Invalid imported-image label')
@@ -475,7 +479,8 @@ def register_document(obj: dict) -> dict:
             "surface":"papyrus","direction":obj["direction"],"font_size_pt":obj["font_size_pt"],
             "papyrus_height_mm":height,"margins_mm":{k:margin for k in DEFAULT_MARGINS_MM},
             "style_profile":obj["style_profile"],"items":obj["items"],
-            "relations":obj["relations"]}
+            "relations":obj["relations"],
+            **({"_register_width_limit_mm":obj["width_mm"]} if obj.get("fixed_width") else {})}
 
 
 def assert_document(doc: dict, *, register_projection: bool = False) -> None:
@@ -746,9 +751,13 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
         index = action.get('index', len(items))
         if type(index) is not int or not 0<=index<=len(items):
             raise DocumentError('Invalid imported-image insertion index')
-        items.insert(index, image(action['data_url'],action['pixel_width'],
-            action['pixel_height'],action.get('width_mm',65.0),
-            action.get('name','Imported image'),action.get('mask')))
+        obj=image(action['data_url'],action['pixel_width'],
+                  action['pixel_height'],action.get('width_mm',65.0),
+                  action.get('name','Imported image'),action.get('mask'))
+        if action.get('fixed_size') is True:
+            from .layout import fit_initial_artwork
+            obj=fit_initial_artwork(obj,document,register_projection=register_projection)
+        items.insert(index,obj)
     elif op == 'replace_table':
         idx=_locate(items,action.get('id',''))
         obj=deepcopy(action.get('object'))
@@ -876,7 +885,11 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
         index = action.get('index', len(items))
         if type(index) is not int or not 0 <= index <= len(items):
             raise DocumentError('Invalid insertion index')
-        items.insert(index, clipart(action['artwork_id'], action.get('width_mm'), action.get('flip','auto'),action.get('embedded')))
+        obj=clipart(action['artwork_id'], action.get('width_mm'), action.get('flip','auto'),action.get('embedded'))
+        if action.get('fixed_size') is True:
+            from .layout import fit_initial_artwork
+            obj=fit_initial_artwork(obj,document,register_projection=register_projection)
+        items.insert(index,obj)
     elif op in ('set_clipart','set_image'):
         idx = _locate(items, action.get('id', ''))
         if idx < 0 or items[idx]['type'] != ('image' if op=='set_image' else 'clipart'):

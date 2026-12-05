@@ -727,3 +727,5 @@ button:disabled{opacity:.42;cursor:not-allowed}
 #adjust-document{margin:8px 0;width:100%}
 
 .format-panel #heading-role{font:600 13px system-ui;width:100%;min-height:44px;max-width:100%;padding:8px 6px}
+
+#pages.choosing-link-target .visual-link-target{outline:2px dashed #3188c4;outline-offset:-1px}

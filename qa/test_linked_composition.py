@@ -332,3 +332,232 @@ class LinkedCompositionTests(unittest.TestCase):
         self.assertEqual(fixed["items"],doc["items"])
         self.assertFalse(any(p.get("linked_text_conflict") for p in placements(layout_document(fixed)).values()))
         self.assertEqual(fixed["relations"][0],doc["relations"][0])
+
+
+    def test_pending_adjustment_preserves_preexisting_caption_even_if_later_in_stream(self):
+        from mdwnfr.session import DocumentSession
+        for direction in ('rtl','ltr'):
+            with self.subTest(direction=direction):
+                doc,art,_,_=self.fixture(direction)
+                new,old=word(['𓅓']),word(['𓅓'])
+                doc['items']=[art,new,old]
+                active=relation(old,art,x=.2,y=.1)
+                pending={**relation(new,art,x=.2,y=.1),'pending':True}
+                doc['relations']=[pending,active]
+                before=deepcopy(doc)
+                session=DocumentSession()
+                session.open(doc)
+                session.edit({'op':'adjust_document'})
+                fixed=deepcopy(session.document)
+                self.assertEqual(fixed['items'],before['items'])
+                self.assertEqual(fixed['relations'][1],active)
+                self.assertNotEqual(fixed['relations'][0]['anchor'],pending['anchor'])
+                pos=placements(layout_document(fixed))
+                self.assertGreater(pos[new['id']]['y'],pos[old['id']]['y'])
+                self.assertFalse(any(p.get('linked_text_conflict') for p in pos.values()))
+                self.assertEqual(layout_document(fixed),LayoutDocumentSession().open(fixed)['layout'])
+                session.history('undo')
+                self.assertEqual(session.document['relations'],before['relations'])
+                session.history('redo')
+                self.assertEqual(session.document['relations'],fixed['relations'])
+
+    def test_pending_caption_range_prefers_downward_order(self):
+        for direction in ('rtl','ltr'):
+            with self.subTest(direction=direction):
+                doc,art,_,_=self.fixture(direction)
+                words=[word(['𓅓']) for _ in range(3)]
+                doc['items']=[art,*words]
+                doc['relations']=[{**relation(w,art,x=.2,y=.1),'pending':True} for w in words]
+                fixed=transaction(doc,{'op':'adjust_document'})
+                pos=placements(layout_document(fixed))
+                self.assertEqual(fixed['items'],doc['items'])
+                self.assertTrue(all(pos[a['id']]['y']<pos[b['id']]['y'] for a,b in zip(words,words[1:])))
+                self.assertFalse(any(p.get('linked_text_conflict') for p in pos.values()))
+
+    def test_activation_rejects_preexisting_overlap_without_changing_authored_anchors(self):
+        from mdwnfr.session import DocumentSession
+        doc,art,_,_=self.fixture()
+        old1,old2,new=[word(['𓅓']) for _ in range(3)]
+        doc['items']=[art,old1,old2,new]
+        doc['relations']=[relation(old1,art),relation(old2,art),{**relation(new,art),'pending':True}]
+        before=deepcopy(doc)
+        session=DocumentSession()
+        session.open(doc)
+        with self.assertRaisesRegex(ValueError,'Existing linked captions conflict'):
+            session.edit({'op':'adjust_document'})
+        self.assertEqual(session.document,before)
+        self.assertEqual(session.undo,[])
+
+
+    def test_active_and_pending_links_share_scope_without_dangling_preflight(self):
+        from mdwnfr.session import DocumentSession
+        doc,art,active,new=self.fixture()
+        new=word(['𓈖'])
+        doc['items']=[art,active,new]
+        doc['relations']=[relation(active,art)]
+        session=DocumentSession()
+        session.open(doc)
+        pending={**relation(new,art,x=.5,y=.2),'pending':True}
+        session.edit({'op':'set_document','relations':[doc['relations'][0],pending]})
+        self.assertEqual(session.document['relations'][1],pending)
+        self.assertNotIn('linked_to',placements(layout_document(session.document))[new['id']])
+        session.history('undo')
+        self.assertEqual(session.document['relations'],doc['relations'])
+        session.history('redo')
+        self.assertEqual(session.document['relations'][1],pending)
+
+
+    def test_adjust_repositions_collision_free_caption_inside_fixed_register(self):
+        from mdwnfr.session import DocumentSession
+        for direction in ('rtl','ltr'):
+            with self.subTest(direction=direction):
+                doc=handle({'method':'new'})['document']
+                art=clipart('amun-ra',20,flip='normal')
+                label=word(['𓅓'])
+                block=register(100,45,direction=direction,items=[art,label],fixed_width=True)
+                block['relations']=[{**relation(label,art,x=3,y=.1),'pending':True}]
+                doc['items']=[block]
+                baseline=deepcopy(doc)
+                session=DocumentSession()
+                session.open(doc)
+                original=layout_document(doc)
+                session.edit({'op':'adjust_document'})
+                fixed=deepcopy(session.document)
+                result=fixed['items'][0]
+                self.assertEqual(result['items'],block['items'])
+                self.assertEqual(result['width_mm'],45)
+                self.assertEqual(result['height_mm'],100)
+                self.assertNotEqual(result['relations'][0]['anchor'],block['relations'][0]['anchor'])
+                self.assertFalse(result['relations'][0].get('pending',False))
+                page=placements(layout_document(fixed))[block['id']]['register']
+                self.assertEqual(page['width'],45)
+                self.assertTrue(all(0<=p['x'] and p['x']+p['width_mm']<=45+1e-6
+                                    for p in placements({'pages':[page]}).values()))
+                self.assertEqual(layout_document(fixed),LayoutDocumentSession().open(fixed)['layout'])
+                self.assertEqual(doc,baseline)
+                session.history('undo')
+                self.assertEqual(layout_document(session.document)['pages'],original['pages'])
+                session.history('redo')
+                self.assertEqual(session.document['items'],fixed['items'])
+
+
+    def test_adjust_multiple_pending_trees_in_fixed_register(self):
+        from mdwnfr.session import DocumentSession
+        for direction in ('rtl','ltr'):
+            with self.subTest(direction=direction):
+                doc=handle({'method':'new'})['document']
+                first=clipart('amun-ra',20,flip='normal')
+                second=clipart('amun-ra',20,flip='normal')
+                first['y_align']=0.
+                second['y_align']=1.
+                a,b=word(['𓅓']),word(['𓈖'])
+                block=register(150,70,direction=direction,items=[first,a,second,b],fixed_width=True)
+                # The second group's provisional anchor must not prevent
+                # solving the first; both are far beyond the writing frame.
+                block['relations']=[{**relation(b,second,x=3,y=.1),'pending':True},
+                                    {**relation(a,first,x=3,y=.1),'pending':True}]
+                doc['items']=[block]
+                original=deepcopy(doc)
+                session=DocumentSession()
+                session.open(doc)
+                before=layout_document(doc)
+                session.edit({'op':'adjust_document'})
+                fixed=deepcopy(session.document)
+                result=fixed['items'][0]
+                self.assertEqual(result['items'],block['items'])
+                self.assertEqual(result['width_mm'],70)
+                self.assertEqual(result['height_mm'],150)
+                self.assertEqual([r['source_id'] for r in result['relations']],
+                                 [r['source_id'] for r in block['relations']])
+                self.assertTrue(all(not r.get('pending') for r in result['relations']))
+                page=placements(layout_document(fixed))[block['id']]['register']
+                self.assertEqual(page['width'],70)
+                pos=placements({'pages':[page]})
+                self.assertEqual(pos[a['id']]['linked_to'],first['id'])
+                self.assertEqual(pos[b['id']]['linked_to'],second['id'])
+                self.assertFalse(any(p.get('linked_text_conflict') for p in pos.values()))
+                self.assertEqual(layout_document(fixed),LayoutDocumentSession().open(fixed)['layout'])
+                self.assertEqual(doc,original)
+                session.history('undo')
+                self.assertEqual(layout_document(session.document)['pages'],before['pages'])
+                session.history('redo')
+                self.assertEqual(session.document['items'],fixed['items'])
+                self.assertIsNone(session.edit({'op':'adjust_document'})['change'])
+
+
+    def test_fixed_artwork_insertion_and_frame_shrink_are_atomic(self):
+        from mdwnfr.session import DocumentSession
+        for direction in ('rtl','ltr'):
+            with self.subTest(direction=direction):
+                doc=handle({'method':'new'})['document']
+                doc['direction']=direction
+                session=DocumentSession()
+                session.open(doc)
+                session.edit({'op':'insert_clipart','artwork_id':'amun-ra','width_mm':200,'fixed_size':True})
+                art=session.document['items'][0]
+                self.assertTrue(art['fixed_size'])
+                self.assertLess(art['width_mm'],200)
+                before=deepcopy(session.document)
+                p=placements(layout_document(before))[art['id']]
+                self.assertAlmostEqual(p['width_mm'],art['width_mm'],places=5)
+                with self.assertRaisesRegex(ValueError,'Fixed-size artwork'):
+                    session.edit({'op':'set_document','papyrus_height_mm':80})
+                self.assertEqual(session.document,before)
+                with self.assertRaisesRegex(ValueError,'Fixed-size artwork'):
+                    session.edit({'op':'set_clipart','id':art['id'],'width_mm':300})
+                self.assertEqual(session.document,before)
+                session.history('undo')
+                self.assertEqual(session.document['items'],[])
+                session.history('redo')
+                self.assertEqual(session.document['items'],before['items'])
+                self.assertEqual(layout_document(session.document),LayoutDocumentSession().open(session.document)['layout'])
+
+    def test_fixed_artwork_survives_adjust_without_scaling(self):
+        doc=handle({'method':'new'})['document']
+        block=register(120,100,fixed_width=True)
+        doc['items']=[block]
+        doc=transaction(doc,{'op':'edit_register','id':block['id'],'path':[block['id']],
+                             'command':{'op':'insert_clipart','artwork_id':'amun-ra',
+                                        'width_mm':25,'fixed_size':True}})
+        block=doc['items'][0]
+        art=block['items'][0]
+        label=word(['𓅓'])
+        block['items'].append(label)
+        block['relations']=[{**relation(label,art,x=.5,y=.1),'pending':True}]
+        fixed=transaction(doc,{'op':'adjust_document'})
+        self.assertEqual(fixed['items'][0]['items'][0],art)
+        page=placements(layout_document(fixed))[block['id']]['register']
+        self.assertAlmostEqual(placements({'pages':[page]})[art['id']]['width_mm'],art['width_mm'])
+        with self.assertRaisesRegex(ValueError,'Fixed-size artwork'):
+            transaction(fixed,{'op':'replace_register','id':block['id'],
+                               'object':{**fixed['items'][0],'height_mm':40}})
+        # Existing unmarked objects keep their earlier fit-to-frame geometry.
+        legacy=clipart('amun-ra',200)
+        legacy_doc={**doc,'items':[legacy],'relations':[]}
+        self.assertLess(placements(layout_document(legacy_doc))[legacy['id']]['width_mm'],200)
+
+
+    def test_new_caption_extent_does_not_recenter_fixed_artwork(self):
+        for direction in ('rtl','ltr'):
+            with self.subTest(direction=direction):
+                doc=handle({'method':'new'})['document']
+                doc['direction']=direction
+                doc=transaction(doc,{'op':'insert_clipart','artwork_id':'amun-ra',
+                                     'width_mm':20,'fixed_size':True})
+                art=doc['items'][0]
+                label=word(['𓅓'])
+                doc['items'].append(label)
+                x=1.5 if direction=='ltr' else -1.0
+                doc['relations']=[{**relation(label,art,x=x,y=1.1),'pending':True}]
+                before=layout_document(doc)
+                fixed=transaction(doc,{'op':'adjust_document'})
+                after=layout_document(fixed)
+                def owner_position(layout):
+                    page=layout['pages'][0]
+                    p=placements(layout)[art['id']]
+                    lead=p['x'] if direction=='ltr' else page['width']-p['x']-p['width_mm']
+                    return lead,p['y'],p['width_mm'],p['height']
+                for a,b in zip(owner_position(before),owner_position(after)):
+                    self.assertAlmostEqual(a,b,places=4)
+                self.assertEqual(fixed['items'],doc['items'])
+                self.assertEqual(after,LayoutDocumentSession().open(fixed)['layout'])
