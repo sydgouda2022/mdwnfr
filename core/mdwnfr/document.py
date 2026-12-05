@@ -434,13 +434,17 @@ def validate_relations(items: list[dict], relations: list) -> None:
 def register(height_mm: float = 100.0, width_mm: float = 0.0,
              direction: str = "rtl", items: list | None = None,
              style_profile: dict | None = None, font_size_pt: float = 10.0,
-             border: bool = False) -> dict:
-    """Independent continuous writing field; width is a minimum, not a page."""
+             border: bool = False, fixed_width: bool = False) -> dict:
+    """Independent writing field; new bounded fields have an explicit fixed width."""
     obj = {"id":fresh_id(), "type":"register", "height_mm":height_mm,
            "width_mm":width_mm, "direction":direction, "font_size_pt":font_size_pt,
            "style_profile":deepcopy(default_style_profile() if style_profile is None else style_profile),
            "border":border, "items":deepcopy(items if items is not None else []),
            "relations":[], "x_align":0.0, "y_align":0.0, "x_offset_mm":0.0}
+    if type(fixed_width) is not bool:
+        raise DocumentError("Invalid register width policy")
+    if fixed_width:
+        obj["fixed_width"] = True
     validate_register(obj)
     return obj
 
@@ -452,6 +456,10 @@ def validate_register(obj: dict) -> None:
             raise DocumentError("Invalid register " + key)
     if obj.get("direction") not in ("rtl","ltr") or type(obj.get("border")) is not bool:
         raise DocumentError("Invalid register direction or border")
+    if "fixed_width" in obj and obj["fixed_width"] is not True:
+        raise DocumentError("Invalid register width policy")
+    if obj.get("fixed_width") and obj["width_mm"] < 20:
+        raise DocumentError("Fixed register width must be at least 20 mm")
     validate_style_profile(obj.get("style_profile"))
     if not isinstance(obj.get("items"),list) or not isinstance(obj.get("relations"),list):
         raise DocumentError("Invalid register content")
@@ -660,7 +668,8 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
         items.insert(index,register(action.get("height_mm",100),action.get("width_mm",0),
                       action.get("direction",document["direction"]),[],
                       action.get("style_profile",document.get("style_profile")),
-                      action.get("font_size_pt",document["font_size_pt"]),action.get("border",False)))
+                      action.get("font_size_pt",document["font_size_pt"]),action.get("border",False),
+                      action.get("fixed_width",False)))
     elif op == "append_register_word":
         idx=_locate(items,action.get("id",""))
         if idx<0 or items[idx]["type"]!="register":

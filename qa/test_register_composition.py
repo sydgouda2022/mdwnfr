@@ -143,3 +143,47 @@ class RegisterTests(unittest.TestCase):
             transaction(doc,{"op":"replace_register","id":block["id"],
                              "object":{**block,"height_mm":300}})
         self.assertEqual(doc["items"][0]["height_mm"],100)
+
+
+    def test_fixed_register_rejects_overflow_atomically(self):
+        for direction in ("rtl", "ltr"):
+            with self.subTest(direction=direction):
+                doc=self.doc()
+                session=DocumentSession()
+                session.open(doc)
+                session.edit({"op":"insert_register","height_mm":100,"width_mm":80,
+                              "fixed_width":True,"direction":direction})
+                block=session.document["items"][0]
+                self.assertTrue(block["fixed_width"])
+                session.edit({"op":"append_register_word","id":block["id"],"signs":["𓅓"]})
+                baseline=deepcopy(session.document)
+                undo_count=len(session.undo)
+                oversized=register(30,100)
+                with self.assertRaisesRegex(ValueError,"fixed width"):
+                    session.edit({"op":"edit_register","id":block["id"],"path":[block["id"]],
+                                  "command":{"op":"insert_existing","index":1,"object":oversized}})
+                self.assertEqual(session.document,baseline)
+                self.assertEqual(len(session.undo),undo_count)
+                full=layout_document(session.document)
+                p=next(p for c in full["pages"][0]["columns"] for p in c["placements"] if p["id"]==block["id"])
+                self.assertEqual(p["width_mm"],80)
+                self.assertEqual(full,LayoutDocumentSession().open(deepcopy(session.document))["layout"])
+                session.history("undo")
+                self.assertEqual(session.document["items"][0]["items"],[])
+                session.history("redo")
+                self.assertEqual(session.document["items"],baseline["items"])
+
+    def test_fixed_register_rejects_shrink_and_preserves_legacy_extent(self):
+        doc=self.doc()
+        child=register(30,60)
+        block=register(100,100,items=[child],fixed_width=True)
+        doc["items"]=[block]
+        with self.assertRaisesRegex(ValueError,"fixed width"):
+            transaction(doc,{"op":"replace_register","id":block["id"],
+                             "object":{**block,"width_mm":20}})
+        self.assertEqual(doc["items"][0]["width_mm"],100)
+        legacy=register(100,20,items=[child])
+        doc["items"]=[legacy]
+        full=layout_document(doc)
+        p=next(p for c in full["pages"][0]["columns"] for p in c["placements"] if p["id"]==legacy["id"])
+        self.assertGreater(p["width_mm"],20)

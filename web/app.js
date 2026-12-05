@@ -1674,7 +1674,7 @@ $('local-create-register').onclick=async()=>{
  if(available<20){status('This register is too short for a child register',true);return;}
  const height=Math.min(30,Math.max(20,Math.floor(available/2*10)/10));
  const index=local.items.length;
- if(await editLocal({op:'insert_register',height_mm:height,width_mm:height,direction:local.direction,border:false,index})){
+ if(await editLocal({op:'insert_register',height_mm:height,width_mm:height,direction:local.direction,border:false,fixed_width:true,index})){
   const child=currentLocalRegister()?.items[index];
   if(child?.type==='register'){selectLocalItem(child.id);closePanels();}
  }
@@ -1958,7 +1958,7 @@ function registerOptions(){
 $('insert-register').onclick=async()=>{
  if(!doc||currentLocalRegister())return;
  const index=doc.items.length;
- if(await apply({op:'insert_register',index,...registerOptions()})){
+ if(await apply({op:'insert_register',index,...registerOptions(),fixed_width:true})){
   selectWord(doc.items[index].id);closePanels();
  }
 };
@@ -2409,8 +2409,8 @@ function beginObjectResize(e,placement,node,edge){
     draft.object.width_mm=value;draft.object.height_mm=registerHeight;
     node.style.width=mm(Math.abs(dx)<2?registerWidth:value);
     node.style.height=mm(registerHeight);
-    // A register's contents may grow beyond its requested minimum width.
-    // Canonical layout determines the actual extent, never clip saved text.
+    // Canonical preflight rejects overflowing fixed fields; older expandable
+    // fields still protect their contents rather than clipping saved text.
     return;
    }
    if(isCartouche){

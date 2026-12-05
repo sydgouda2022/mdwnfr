@@ -1119,14 +1119,16 @@ def _register_geometry_cached(content,metrics):
 def _typeset_register(item: dict, glyph_metrics: dict | None = None) -> dict:
     """Reuse the sole compositor inside a local grid, not a second text engine.
 
-    A register has fixed local height and expandable width; a supplied width
-    is a minimum. Its children use local coordinates. Root text treats this
-    independent field as a protected rectangle.
+    A fixed-width register rejects a composition that exceeds its rectangle.
+    Older expandable fields retain their minimum-width semantics. Children
+    use local coordinates; root text treats the field as a protected rectangle.
     """
     child=register_document(item)
     layout,_=_layout(child,glyph_metrics,None,register_projection=True)
     page=layout['pages'][0]
-    requested=max(page['width'],item['width_mm'])
+    if item.get('fixed_width') and page['width'] > item['width_mm']+1e-7:
+        raise DocumentError('Register content exceeds its fixed width; resize the register or reduce its contents')
+    requested=item['width_mm'] if item.get('fixed_width') else max(page['width'],item['width_mm'])
     delta=requested-page['width'] if item['direction']=='rtl' else 0
     if delta:
         for column in page['columns']:
@@ -1171,6 +1173,10 @@ def validate_linked_geometry(before: dict | None, after: dict, *,
             continue
         old=previous_registers.get(obj['id'])
         if obj!=old:
+            # A bounded field must fit before the edit/history/import commits,
+            # including when a nested edit changes the extent of its parent.
+            if obj.get('fixed_width'):
+                typeset_register(obj)
             validate_linked_geometry(register_document(old) if old is not None else None,
                                      register_document(obj),register_projection=True)
 
