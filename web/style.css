@@ -690,3 +690,6 @@ button:disabled{opacity:.42;cursor:not-allowed}
 #linked-resize-handle{position:fixed;z-index:35;width:44px;height:44px;padding:10px;border:1px solid #328ac6;border-radius:10px;background:#f3faff;color:#17649b;box-shadow:0 2px 7px #17395d40;touch-action:none;user-select:none;cursor:nwse-resize}
 #linked-resize-handle svg{width:100%;height:100%;pointer-events:none}
 @media print{#linked-resize-handle{display:none!important}}
+
+.linked-text-conflict{outline:2px dashed #b86b27!important;outline-offset:1px}
+@media print{.linked-text-conflict{outline:none!important}.register-bordered.linked-text-conflict{outline:1px solid #9e9278!important}}

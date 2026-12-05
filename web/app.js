@@ -386,6 +386,12 @@ function resolveRenderedWordHit(paper,target,x,y,maxDistance){
   return target.dataset.id;
  return ink;
 }
+function markCompositionConflict(node,item){
+ if(!item.linked_text_conflict)return;
+ node.classList.add('linked-text-conflict');
+ node.title='Linked text overlaps another linked word in this composition';
+ node.setAttribute('data-linked-text-conflict','true');
+}
 function paintPageContent(slot,p,shell,scope=null,registerPath=[]){
  const direction=p.direction||doc?.direction||'rtl';
  const renderOwner=id=>scope?scope.get(id):objectById(id);
@@ -419,6 +425,7 @@ function paintPageContent(slot,p,shell,scope=null,registerPath=[]){
     node.style.left=mm(item.x);node.style.top=mm(item.y);
     node.style.width=mm(item.width_mm);node.style.height=mm(item.height);
     node.classList.toggle('register-bordered',Boolean(item.register.border));
+    markCompositionConflict(node,item);
     if(range&&itemIndexById.get(item.id)>=range.start&&itemIndexById.get(item.id)<range.end)
       node.classList.add('selected','in-range');
     node.setAttribute('role','button');node.tabIndex=0;node.setAttribute('aria-label','Register');
@@ -508,6 +515,7 @@ function paintPageContent(slot,p,shell,scope=null,registerPath=[]){
    node.dataset.index=String(itemIndex);
    node.style.left=mm(item.x);node.style.top=mm(item.y);
    node.style.width=mm(item.width_mm??c.width);node.style.height=mm(item.height);
+   markCompositionConflict(node,item);
    if(range&&itemIndex>=range.start&&itemIndex<range.end)node.classList.add('selected','in-range');
    node.setAttribute('role','button');node.setAttribute('tabindex','0');
    node.setAttribute('aria-label',isArt?(item.type==='image'?'Image '+(objectById(item.id)?.name||'Imported image'):'Clip art '+(artworkById.get(item.artwork_id)?.name||item.artwork_id)):'Word '+item.signs.join(''));

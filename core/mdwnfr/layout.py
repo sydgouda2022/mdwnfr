@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from functools import lru_cache
-from math import ceil
+from math import ceil, floor
 import json
 from .document import SURFACES, assert_document, DocumentError, artwork_catalog, validated_margins, symbol_ids_for_word, register_document, asset_for, asset_mask
 from .quadrat import compose, expand_internal, expand_to_ink_bottom, _shape_ratio, gap_for_column, regrouping_cost
@@ -22,6 +22,32 @@ from .stage import stage_active, aligned_top
 MARGIN_MM = 18.0
 PT_TO_MM = 25.4 / 72.0
 LAYOUT_PARAMETERS = ('id', 'direction', 'surface', 'font_size_pt', 'papyrus_height_mm', 'margins_mm', 'style_profile', 'relations')
+
+
+def linked_text_conflict(ink: list[dict], cell: float) -> tuple[str, str] | None:
+    """First positive intersection of glyph rectangles belonging to distinct linked words.
+
+    Exact rectangle tests follow a spatial broad phase in physical coordinates.
+    Image/text and image/image overlap are deliberately not classified here:
+    containment and iconographic overlay may be intentional. No anchor is moved.
+    """
+    bins = {}
+    for part in ink:
+        owner = part.get('word_id')
+        if owner is None:
+            continue
+        x, y, w, h = (part[k] for k in ('x','y','width','height'))
+        if w <= 0 or h <= 0:
+            continue
+        keys = [(i,j) for i in range(floor(x/cell),ceil((x+w)/cell))
+                     for j in range(floor(y/cell),ceil((y+h)/cell))]
+        for key in keys:
+            for other, ox, oy, ow, oh in bins.get(key, ()):
+                if owner != other and min(x+w,ox+ow)-max(x,ox)>1e-8 and min(y+h,oy+oh)-max(y,oy)>1e-8:
+                    return other, owner
+        for key in keys:
+            bins.setdefault(key,[]).append((owner,x,y,w,h))
+    return None
 
 
 def object_clearance_mm(column_width: float) -> float:
@@ -804,7 +830,8 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                     'quadrat':_quadrat_object_payload(item,quad)}
                 for glyph in quad.signs:
                     gx=iw-glyph.x-glyph.width if doc['direction']=='rtl' else glyph.x
-                    ink.append({'x':x+gx,'y':y+glyph.y,'width':glyph.width,'height':glyph.height})
+                    ink.append({'x':x+gx,'y':y+glyph.y,'width':glyph.width,'height':glyph.height,
+                                'word_id':item['id']})
             else:
                 fragments=measure(item)
                 if len(fragments)!=1:
@@ -829,6 +856,11 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                 anchor=relation['anchor']
                 pending_members.append((objects[relation['source_id']],x+anchor['x']*iw,
                                         y+anchor['y']*ih,item['id']))
+        conflict=linked_text_conflict(ink,width)
+        if conflict:
+            for placement in members:
+                if placement['id'] in (*conflict,root['id']):
+                    placement['linked_text_conflict']=True
         left=min(p['x'] for p in members)
         upper=min(p['y'] for p in members)
         iw=max(p['x']+p['width_mm'] for p in members)-left
