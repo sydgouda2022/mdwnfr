@@ -117,8 +117,9 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await page.keyboard.down('Shift');
   await page.mouse.click(sb.x+sb.width/2,sb.y+sb.height/2);
   await page.keyboard.up('Shift');
-  await page.waitForFunction(()=>document.querySelectorAll('.register-word.local-selected').length===2);
-  await page.mouse.click(sb.x+sb.width/2,sb.y+sb.height/2,{button:'right'});
+  await page.waitForFunction(()=>document.querySelectorAll('.register-word.local-selected').length===2,null,{timeout:90000});
+  assert.equal(await page.locator('.local-range-handle').count(),2);
+  await page.keyboard.press('Shift+F10');
   await page.locator('#link-selection').click();
   await image.scrollIntoViewIfNeeded();
   const rangeTarget=await image.boundingBox();

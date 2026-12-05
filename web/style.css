@@ -729,3 +729,8 @@ button:disabled{opacity:.42;cursor:not-allowed}
 .format-panel #heading-role{font:600 13px system-ui;width:100%;min-height:44px;max-width:100%;padding:8px 6px}
 
 #pages.choosing-link-target .visual-link-target{outline:2px dashed #3188c4;outline-offset:-1px}
+
+/* Parent geometry grips cannot intercept local word selection. */
+.register-object.editing-local-scope > .art-move,
+.register-object.editing-local-scope > .art-resize{display:none!important}
+.local-range-handle{z-index:26;pointer-events:auto;touch-action:none}

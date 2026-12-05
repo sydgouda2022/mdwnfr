@@ -426,6 +426,7 @@ function paintPageContent(slot,p,shell,scope=null,registerPath=[]){
     node.style.left=mm(item.x);node.style.top=mm(item.y);
     node.style.width=mm(item.width_mm);node.style.height=mm(item.height);
     node.classList.toggle('register-bordered',Boolean(item.register.border));
+    node.classList.toggle('editing-local-scope',!scope&&localDocumentId===doc?.id&&localPath[0]===item.id);
     markCompositionConflict(node,item);
     if(range&&itemIndexById.get(item.id)>=range.start&&itemIndexById.get(item.id)<range.end)
       node.classList.add('selected','in-range');
@@ -621,7 +622,7 @@ function switchPanel(name=null){
  }
  if(activePanel==='format')updateFormatState();
  if(activePanel==='keyboard')requestAnimationFrame(keepWritingTargetVisible);
- updateObjectQuickActions();
+ updateObjectQuickActions();drawSelectionHandles();
 }
 function closePanels(){if(activePanel)switchPanel(null);}
 function keepWritingTargetVisible(){
@@ -1608,6 +1609,8 @@ function localObjectName(item){
 function refreshLocalEditor(){
  scheduleLinkHandle();
  const local=currentLocalRegister();
+ for(const node of $('pages').querySelectorAll('.register-object[data-id]'))
+  node.classList.toggle('editing-local-scope',Boolean(local&&node.dataset.id===localPath[0]));
  updateHeadingControl();
  $('local-register-editor').hidden=!local;
  $('insert-register').disabled=!doc;
@@ -1686,20 +1689,21 @@ function selectLocalItem(id,extend=false){
   localRangeAnchor=item?.type==='word'?id:null;localRangeFocus=localRangeAnchor;
  }
  localWordEdit=false;localCell=null;localNestedWrite=false;buffer=[];editingId=null;
- updateFormatState();updateObjectQuickActions();renderComposer();return true;
+ updateFormatState();updateObjectQuickActions();renderComposer();drawSelectionHandles();return true;
 }
-function localHitAtPoint(root,x,y){
+function localHitAtPoint(root,x,y,wordsOnly=false){
  if(!root||!currentLocalRegister())return null;
  const path=JSON.stringify(localPath);
  const hits=[...root.querySelectorAll('[data-register-path]')].filter(n=>{
-  if(n.dataset.registerPath!==path)return false;
+  if(n.dataset.registerPath!==path||(wordsOnly&&!n.classList.contains('register-word')))return false;
   const b=n.getBoundingClientRect();
   return x>=b.left&&x<=b.right&&y>=b.top&&y<=b.bottom;
  });
  return hits.at(-1)||null;
 }
 function selectLocalAtPoint(root,event){
- const hit=localHitAtPoint(root,event.clientX,event.clientY);
+ const hit=localHitAtPoint(root,event.clientX,event.clientY,Boolean(event.shiftKey));
+ if(event.shiftKey&&!hit)return;
  if(!selectLocalItem(hit?.dataset.childId||null,Boolean(event.shiftKey)))return;
  if(hit?.classList.contains('table-object')){
   const cell=[...hit.querySelectorAll('.table-cell-view')].find(n=>{
@@ -3214,8 +3218,78 @@ function selectAll(){
  editingId=null;buffer=[];caretIndex=doc.items.length;
  updateSelection();renderComposer();
 }
+function drawLocalRangeHandles(local){
+ const words=localRangeWords(local);
+ const root=linkNode([],localPath[0]),paper=root?.closest('.paper');
+ const previous=[...$('pages').querySelectorAll('.local-range-handle')];
+ if(!paper||words.length<2||activePanel||pendingLinkPick){
+  previous.forEach(n=>n.remove());return;
+ }
+ const path=localPath.slice(),paperBox=paper.getBoundingClientRect();
+ const scale=paperBox.width/parseFloat(paper.style.width);
+ if(!Number.isFinite(scale)||scale<=0)return;
+ for(const [edge,id] of [['start',words[0].id],['end',words.at(-1).id]]){
+  let node=previous.find(n=>n.dataset.edge===edge);
+  const host=linkNode(path,id),b=host?.getBoundingClientRect();
+  if(!b){node?.remove();continue;}
+  if(!node){
+   node=document.createElement('div');
+   node.className='range-handle local-range-handle';
+   node.dataset.edge=edge;
+   node.setAttribute('role','slider');
+   node.setAttribute('aria-label',edge==='start'?'Local selection start handle':'Local selection end handle');
+   node.tabIndex=0;
+   node.addEventListener('pointerdown',event=>{
+    if(event.button!==0||!event.isPrimary)return;
+    const scope=currentLocalRegister(),held=localRangeWords(scope);
+    if(held.length<2)return;
+    event.preventDefault();event.stopPropagation();cancelTouchEdit();
+    const identity=doc.id,revision=doc.revision,key=JSON.stringify(localPath);
+    const fixed=held[node.dataset.edge==='start'?held.length-1:0].id;
+    suppressPaperClick=true;suppressWordClick=true;
+    function move(e){
+     if(doc?.id!==identity||doc.revision!==revision||JSON.stringify(localPath)!==key)return;
+     const scope=currentLocalRegister(),a=scope?.items.findIndex(w=>w.id===fixed);
+     if(a===undefined||a<0)return;
+     let nearest=null,best=Infinity;
+     for(let i=0;i<scope.items.length;i++){
+      const item=scope.items[i];
+      if(item.type!=='word'||scope.items.slice(Math.min(a,i),Math.max(a,i)+1).some(w=>w.type!=='word'))continue;
+      const b=linkNode(localPath,item.id)?.getBoundingClientRect();
+      if(!b)continue;
+      const dx=Math.max(b.left-e.clientX,0,e.clientX-b.right);
+      const dy=Math.max(b.top-e.clientY,0,e.clientY-b.bottom);
+      const distance=dx*dx+dy*dy;
+      if(distance<best){best=distance;nearest=item.id;}
+     }
+     if(nearest&&(nearest!==localRangeFocus||fixed!==localRangeAnchor)){
+      localRangeAnchor=fixed;selectLocalItem(nearest,true);
+     }
+    }
+    function done(){
+     window.removeEventListener('pointermove',move);
+     window.removeEventListener('pointerup',done);
+     window.removeEventListener('pointercancel',done);
+     setTimeout(()=>{suppressPaperClick=false;suppressWordClick=false;},0);
+    }
+    window.addEventListener('pointermove',move);
+    window.addEventListener('pointerup',done,{once:true});
+    window.addEventListener('pointercancel',done,{once:true});
+   });
+  }
+  if(node.parentElement!==paper)paper.append(node);
+  node.style.left=((b.left+b.width*.08-paperBox.left)/scale)+'px';
+  node.style.top=(((edge==='start'?b.top:b.bottom)-paperBox.top)/scale)+'px';
+ }
+}
 function drawSelectionHandles(){
  scheduleLinkHandle();
+ const local=currentLocalRegister();
+ if(local){
+  document.querySelectorAll('.range-handle:not(.local-range-handle)').forEach(n=>n.remove());
+  drawLocalRangeHandles(local);return;
+ }
+ document.querySelectorAll('.local-range-handle').forEach(n=>n.remove());
  const indices=selectedRange();
  // Handles are for an EXTENDED whole-word selection, never a single
  // quadrat. At Fit Page zoom a 44px handle can completely cover a glyph and
@@ -3410,7 +3484,7 @@ function hideEditMenu(){
 function showEditMenu(x,y,target,preserveSelection=false){
  if(editorScreen.hidden||!doc)return;
  const local=currentLocalRegister();
- const localHit=local&&localHitAtPoint(linkNode([],localPath[0]),x,y);
+ const localHit=local&&(localHitAtPoint(linkNode([],localPath[0]),x,y,true)||localHitAtPoint(linkNode([],localPath[0]),x,y));
  const item=target?.closest('.selectable-item');
  if(local){
   if(!preserveSelection&&localHit&&!localSelectedWords(local).some(w=>w.id===localHit.dataset.childId))
@@ -3453,7 +3527,7 @@ $('pages').addEventListener('pointerdown',e=>{
   ignoreDocumentClickUntil=performance.now()+1000;
   const local=currentLocalRegister();
   if(local){
-   const hit=localHitAtPoint(linkNode([],localPath[0]),gesture.x,gesture.y);
+   const hit=localHitAtPoint(linkNode([],localPath[0]),gesture.x,gesture.y,true)||localHitAtPoint(linkNode([],localPath[0]),gesture.x,gesture.y);
    const id=hit?.dataset.childId;
    if(hit?.classList.contains('register-word')&&localSelectedWords(local).length&&
       !localSelectedWords(local).some(w=>w.id===id)){
