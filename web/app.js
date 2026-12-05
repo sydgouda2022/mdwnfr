@@ -427,7 +427,7 @@ function paintPageContent(slot,p,shell,scope=null,registerPath=[]){
     if(range&&itemIndexById.get(item.id)>=range.start&&itemIndexById.get(item.id)<range.end)
       node.classList.add('selected','in-range');
     node.setAttribute('role','button');node.tabIndex=0;node.setAttribute('aria-label','Register');
-    node.addEventListener('click',e=>{e.stopPropagation();if(!scope&&localPath[0]===item.id&&localDocumentId===doc?.id){selectLocalAtPoint(node,e);return;}selectWord(item.id,e.shiftKey);});
+    node.addEventListener('click',e=>{e.stopPropagation();if(suppressWordClick||e.target.closest('.art-move,.art-resize'))return;if(!scope&&localPath[0]===item.id&&localDocumentId===doc?.id){selectLocalAtPoint(node,e);return;}selectWord(item.id,e.shiftKey);});
     node.addEventListener('dblclick',e=>{e.stopPropagation();if(!scope&&localPath[0]===item.id&&localDocumentId===doc?.id){selectLocalAtPoint(node,e);editLocalSelection();return;}selectWord(item.id);openNestedKeyboard();});
     node.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();selectWord(item.id);}});
     const content=document.createElement('div');content.className='register-content';
@@ -2386,7 +2386,7 @@ function beginObjectResize(e,placement,node,edge){
  let value=baseline,lastReflow=0,registerHeight=original.height_mm;
  const registerWidth=placement.width_mm;
  const margins=doc.margins_mm||{top:18,bottom:18};
- const maxRegisterHeight=Math.min(2000,doc.papyrus_height_mm-margins.top-margins.bottom);
+ const maxRegisterHeight=Math.min(2000,(layoutCache?.pages?.[0]?.height??doc.papyrus_height_mm)-margins.top-margins.bottom);
  trackObjectPointer(e,{node,threshold:0,escapeCancels:true,
   onMove:({dx,dy})=>{
    const factor=(edge.includes('left')?-1:edge.includes('right')?1:0);
