@@ -28,6 +28,32 @@ class RegisterTests(unittest.TestCase):
         mirrored=LayoutDocumentSession().open(deepcopy(doc))["layout"]
         self.assertEqual(full,mirrored)
 
+    def test_insert_register_between_words_and_delete_container_contents(self):
+        doc=self.doc()
+        first,second=word(["𓅓"]),word(["𓈖"])
+        doc["items"]=[first,second]
+        session=DocumentSession()
+        session.open(doc)
+        session.edit({"op":"insert_register","index":1,"height_mm":80,"width_mm":90,
+                      "fixed_width":True})
+        block=session.document["items"][1]
+        self.assertEqual(session.document["items"],[first,block,second])
+        session.edit({"op":"append_register_word","id":block["id"],"signs":["𓏏"]})
+        filled=deepcopy(session.document["items"][1])
+        session.edit({"op":"set_document","relations":[{
+            "source_id":second["id"],"target_id":block["id"],"kind":"label",
+            "anchor":{"x":.5,"y":0},"pending":True}]})
+        linked=deepcopy(session.document)
+        session.edit({"op":"splice","index":1,"delete_count":1,"objects":[]})
+        self.assertEqual(session.document["items"],[first,second])
+        self.assertEqual(session.document["relations"],[])
+        session.history("undo")
+        self.assertEqual(session.document["items"],[first,filled,second])
+        self.assertEqual(session.document["relations"],linked["relations"])
+        session.history("redo")
+        self.assertEqual(session.document["items"],[first,second])
+        self.assertEqual(session.document["relations"],[])
+
     def test_wrap_and_undo_preserve_all_ids(self):
         doc=self.doc()
         doc["items"]=[word(["𓅓"]),word(["𓏏"]),word(["𓈖"])]
