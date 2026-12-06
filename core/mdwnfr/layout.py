@@ -591,6 +591,15 @@ def _layout(doc: dict, glyph_metrics: dict | None,
     width = column_width_mm(doc['font_size_pt']) * writing_scale(doc)
     if papyrus:
         page_width, page_height, capacity = 0.0, float(doc['papyrus_height_mm']), None
+        # A fixed register has a real horizontal boundary even though its
+        # internal stream is papyrus. Fit its grid to that boundary using
+        # the same remainder-sharing rule as a fixed sheet. Keep the
+        # continuous stream (no pagination or silently discarded columns).
+        limit = doc.get('_register_width_limit_mm') if register_projection else None
+        if limit is not None:
+            available = limit - margins['left'] - margins['right']
+            if available >= width:
+                _, width = fixed_page_column_grid(available, width)
     else:
         page_width, page_height = SURFACES[surface]
         usable_width = page_width - margins['left'] - margins['right']
