@@ -50,6 +50,56 @@ def _mask_rows(encoded:str) -> tuple[int,...]:
     return tuple(int.from_bytes(raw[row*32:(row+1)*32],'big') for row in range(SIZE))
 
 
+@lru_cache(maxsize=512)
+def occupied_body_mask(encoded: str) -> str:
+    """Protect the occupied body, including every enclosed transparent hole.
+
+    Flood only transparent cells connected to the frame, with four-connected
+    exterior topology. A closed (including diagonally joined) contour is
+    solid; bays and open spaces between legs remain free. This is applied to
+    each source image before building a composition, not to the union of
+    separate objects. The original portable alpha mask remains unchanged.
+    """
+    rows = _mask_rows(encoded)
+    full = (1 << SIZE) - 1
+    empty = [full ^ bits for bits in rows]
+    exterior = [0] * SIZE
+    from collections import deque
+    queue = deque()
+    queued = set()
+
+    def seed(y, bits):
+        new = bits & empty[y] & ~exterior[y]
+        if new:
+            exterior[y] |= new
+            if y not in queued:
+                queued.add(y)
+                queue.append(y)
+
+    for y in range(SIZE):
+        seed(y, full if y in (0, SIZE-1) else ((1 << (SIZE-1)) | 1))
+    while queue:
+        y = queue.popleft()
+        queued.remove(y)
+        # Expand along the entire contiguous transparent row, then visit its
+        # vertical neighbors. Monotonic propagation terminates on the fixed grid.
+        reached = exterior[y]
+        while True:
+            expanded = reached | (((reached << 1) | (reached >> 1)) & empty[y])
+            if expanded == reached:
+                break
+            reached = expanded
+        exterior[y] = reached
+        if y:
+            seed(y-1, reached)
+        if y+1 < SIZE:
+            seed(y+1, reached)
+    filled = tuple(full ^ bits for bits in exterior)
+    if filled == rows:
+        return encoded
+    return base64.b64encode(b''.join(row.to_bytes(32,'big') for row in filled)).decode('ascii')
+
+
 def _free_from_blocks(blocked,top,bottom):
     if not blocked:return [(top,bottom)]
     blocked.sort()
@@ -116,7 +166,7 @@ def cartouche_object_mask(width_mm: float, height_mm: float, orientation: str,
 @lru_cache(maxsize=8192)
 def _occupied_mask_row_runs(encoded: str, x0: int, x1: int,
                             flip: str) -> tuple[tuple[int, int], ...]:
-    """Project exact occupied pixels onto Y, retaining transparent gaps.
+    """Project exact occupied pixels onto Y, retaining external transparent gaps.
 
     The same 256-bit silhouettes are authoritative. Cached intervals are
     discrete row indices; actual physical Y and clearance are applied later,
@@ -156,7 +206,7 @@ def free_sectors(artwork_id, *, image_width, image_height, x_offset,
     if image_top is None:image_top=top
     if image_width<=0 or image_height<=0 or bottom<=top:return [(top,bottom)]
     if mask is None and artwork_id is not None:
-        mask=_profiles()[artwork_id]['mask']
+        mask=occupied_body_mask(_profiles()[artwork_id]['mask'])
     if mask is None:raise ValueError('Exact 2D silhouette mask is required')
     blocked=[]
     epsilon=2e-5
@@ -231,7 +281,7 @@ def silhouettes_collide(first: dict, second: dict, clearance: float) -> bool:
     planner. For each occupied pixel interval, test all occupied rows of the
     other silhouette within the prescribed clearance. Clearance is measured
     between the outer edges of occupied pixel cells; this conservative raster
-    approximation never treats transparent holes as solid rectangles.
+    approximation uses the protected body mask, not a solid bounding rectangle.
 
     Both masks are mandatory. Mirroring applies to pixels, not bounding boxes.
     Collision detection does not modify either object.
@@ -249,9 +299,9 @@ def silhouettes_collide(first: dict, second: dict, clearance: float) -> bool:
     mask_a = first.get('mask')
     mask_b = second.get('mask')
     if mask_a is None and first.get('artwork_id'):
-        mask_a = _profiles()[first['artwork_id']]['mask']
+        mask_a = occupied_body_mask(_profiles()[first['artwork_id']]['mask'])
     if mask_b is None and second.get('artwork_id'):
-        mask_b = _profiles()[second['artwork_id']]['mask']
+        mask_b = occupied_body_mask(_profiles()[second['artwork_id']]['mask'])
     if not mask_a or not mask_b:
         raise ValueError('Exact masks required for collision')
     runs_a = _mask_row_runs(mask_a)
@@ -295,7 +345,7 @@ def union_object_mask(width: float, height: float, parts: list[dict]) -> str:
     """Conservative union of physical component silhouettes on a shared grid.
 
     Each source pixel's whole area is reserved, including when downsampled.
-    Transparent holes remain available to ordinary writing; the enclosing
+    External gaps between independent components remain available to ordinary writing; the enclosing
     rectangle is never filled just because its members share a relationship.
     """
     if width <= 0 or height <= 0:
@@ -319,7 +369,7 @@ def union_object_mask(width: float, height: float, parts: list[dict]) -> str:
             continue
         encoded = part.get("mask")
         if encoded is None and part.get("artwork_id"):
-            encoded = _profiles()[part["artwork_id"]]["mask"]
+            encoded = occupied_body_mask(_profiles()[part["artwork_id"]]["mask"])
         if encoded is None:
             reserve(x,y,x+w,y+h)
             continue
