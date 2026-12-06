@@ -58,7 +58,6 @@
       <img class="editor-app-icon" src="/icons/app-192.png" alt="" aria-hidden="true"/>
       <div class="doc-title-wrap"><input id="docname" class="doc-title" aria-label="Document title" value="Untitled" maxlength="120"/><div class="subtitle">MdwNfr</div></div>
       <span id="state" class="status" role="status">Loading…</span><button id="export-unsaved" type="button" hidden aria-label="Export unsaved document before closing">Export unsaved</button>
-      <nav class="history-shortcuts" aria-label="Edit history"><button id="quick-undo" type="button" aria-label="Undo latest edit" title="Undo (Ctrl/Cmd+Z)" disabled>↶</button><button id="quick-redo" type="button" aria-label="Redo latest edit" title="Redo (Ctrl/Cmd+Shift+Z)" disabled>↷</button></nav>
       <button id="format-toggle" type="button" class="icon-control panel-trigger" aria-label="Format panel" aria-controls="format-panel" aria-expanded="false" title="Format (Ctrl/Cmd+Shift+2)">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M7 15l5-11 5 11M9 12h6"/></svg>
       </button>
@@ -170,7 +169,7 @@
         </div>
         <div id="insert-glyph-keyboard" class="insert-glyph-keyboard" hidden>
           <div id="insert-glyph-numbers" class="insert-glyph-numbers" role="group" aria-label="Egyptian numerals"></div>
-           <input id="insert-sign-search" type="search" aria-label="Find a hieroglyph in object editor" placeholder="Find by code, name or reading…"/><div id="insert-glyph-tabs" class="insert-glyph-tabs" role="group" aria-label="Hieroglyph keyboard groups"></div>
+           <div id="insert-glyph-tabs" class="insert-glyph-tabs" role="group" aria-label="Hieroglyph keyboard groups"></div>
           <div id="insert-glyph-keys" class="insert-glyph-keys" aria-label="Hieroglyph keyboard"></div>
           <div class="insert-glyph-actions">            <button id="insert-glyph-backspace" type="button" aria-label="Delete preceding sign">⌫</button>
           </div>
@@ -217,7 +216,6 @@
     <button type="button" id="keyboard-toggle" class="keyboard-launcher panel-trigger" aria-label="Keyboard panel" aria-controls="keyboard-panel" aria-expanded="false" title="Keyboard (Ctrl/Cmd+Shift+1)"><img src="/icons/keyboard_icon.svg" alt="" aria-hidden="true"/></button>
     <aside class="composer-section keyboard-panel" id="keyboard-panel" aria-label="Hieroglyphic keyboard" hidden>
       <p id="keyboard-help" class="keyboard-help">Choose signs, then choose a spelling above to insert the word. Backspace erases the pending spelling.</p>
-      <div class="keyboard-search-row"><input id="sign-search" type="search" aria-label="Find a hieroglyph" placeholder="Find a sign by code, name or reading…"/><output id="sign-search-count" aria-live="polite"></output><output id="candidate-count" aria-live="polite"></output></div>
       <div class="keyboard-candidate-row">
         <div class="suggestions" id="suggestions" role="group" aria-label="Choose a spelling to insert"></div>
         <button id="word-suggestions-toggle" class="suggestions-toggle" type="button" aria-label="Word suggestions" aria-pressed="true" title="Toggle dictionary suggestions"><span>Suggestions</span><span id="word-suggestions-state">On</span></button>
