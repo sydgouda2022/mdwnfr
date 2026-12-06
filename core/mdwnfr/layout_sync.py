@@ -84,6 +84,10 @@ def _apply_delta_in_place(document: dict, change: dict, revision: int) -> None:
                     or len(objects) > MAX_ATOMIC_OBJECTS):
                 raise DocumentError('Invalid layout splice delta')
             items[index:index+count] = objects
+            props=change.get('properties',{})
+            if not isinstance(props,dict) or not set(props).issubset({'relations'}):
+                raise DocumentError('Invalid layout splice properties')
+            document.update(props)
         elif kind in ('update','adjustment'):
             edits = change.get('updates')
             if not isinstance(edits, list) or (not edits and kind=='update'):
