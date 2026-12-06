@@ -22,15 +22,13 @@ for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
   await page.locator('#canvas-loading').waitFor({state:'hidden'});
   await page.locator('#zoom').selectOption('1');
   await page.locator('#keyboard-toggle').click();
-  await page.locator('#sign-search').fill('G17');
-  assert.equal(await page.locator('#keys button').count(),1,'Code search keeps the curated sign identity');
-  assert.match(await page.locator('#keys button').getAttribute('title'),/m.*owl/);
-  await page.locator('#keys button').click();
+  assert.equal(await page.locator('#sign-search,#insert-sign-search,#quick-undo,#quick-redo,.key-label').count(),0,'No unapproved search, readings or extra history controls');
+  await page.locator('#keys button').filter({hasText:'𓅓'}).first().click();
   await page.locator('#suggestions .user-choice').click();
   await page.waitForFunction(()=>document.getElementById('wordcount').textContent==='1 word');
-  await page.locator('#quick-undo').click();
+  await format();await page.locator('#undo').click();
   await page.waitForFunction(()=>document.getElementById('wordcount').textContent==='0 words');
-  await page.locator('#quick-redo').click();
+  await format();await page.locator('#redo').click();
   await page.waitForFunction(()=>document.getElementById('wordcount').textContent==='1 word');
   await page.locator('.word').press('Space');
   await format();
@@ -47,8 +45,7 @@ for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
   await page.locator('#keyboard-panel').waitFor();
   assert.equal(await page.locator('#dialog-backdrop:not(.hidden)').count(),0,'Editing uses the glyph keyboard');
   await page.locator('#backspace').click();
-  await page.locator('#sign-search').fill('D21');
-  await page.locator('#keys button').click();
+  await page.locator('#keys button').filter({hasText:'𓂋'}).first().click();
   await page.locator('#suggestions .user-choice').click();
   await page.locator('#format-panel').waitFor();
   await page.locator('.personal-item').filter({hasText:'𓂋'}).waitFor();
@@ -108,7 +105,7 @@ for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
   await page.locator('#library-screen').waitFor();
   assert.equal(await page.locator('#library-state').textContent(),'Ready','Library does not inherit document status');
   assert.deepEqual(errors,[]);
-  console.log('PASS '+name+' desktop QA: import errors, sign lookup, history, personal spellings, colors, formulas, context and panel clearance');
+  console.log('PASS '+name+' desktop QA: import errors, glyph-only keyboard, Format history, personal spellings, colors, formulas, context and panel clearance');
  }catch(error){
   console.error(name,await page.locator('#state').textContent(),await page.locator('#insert-preview-status').textContent());
   await page.screenshot({path:'/tmp/mdwnfr-desktop-qa-failure-'+name+'.png'});throw error;

@@ -416,7 +416,9 @@ def validate_relations(items: list[dict], relations: list) -> None:
             raise DocumentError("Composition links require graphical objects")
         anchor = relation["anchor"]
         if (not isinstance(anchor, dict) or set(anchor) != {"x", "y"}
-                or any(type(v) not in (int, float) or not math.isfinite(v) or not -2 <= v <= 3
+                or any(type(v) not in (int, float) or not math.isfinite(v)
+                       or (kind in ("attached", "contained") and not -2 <= v <= 3)
+                       or abs(v) > MAX_ATOMIC_OBJECTS
                        for v in anchor.values())):
             raise DocumentError("Invalid relative relationship anchor")
         key = (source, target, kind)

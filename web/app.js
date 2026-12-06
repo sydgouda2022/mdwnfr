@@ -2,7 +2,7 @@ import {save,load,list,listTrash,moveToTrash,restoreFromTrash,restoreSelected,em
 import {createKeyboardFromData} from './vendor/hieroglyphic/keyboard_api.mjs';
 import {OTHER_SIGNS} from './keyboard_extra.mjs';
 import {NO_MIRROR_HIEROGLYPHS,mirrorSign,reverseVisualQuadrat} from './hieroglyph_facing.mjs';
-import {buildEgyptianPalette,normalizeColour,keyboardSignLabel,findKeyboardSigns,UNILITERAL_READINGS} from './editor_controls.mjs';
+import {buildEgyptianPalette,normalizeColour} from './editor_controls.mjs';
 
 /* All document and typesetting decisions go through the Python RPC worker.
    JavaScript owns only interaction state, local persistence, and DOM drawing. */
@@ -866,11 +866,9 @@ let keyboardWasDragged=false;
 function updateHistoryState(){
  $('undo').disabled=!canUndo||!doc;
  $('redo').disabled=!canRedo||!doc;
- $('quick-undo').disabled=$('undo').disabled;
- $('quick-redo').disabled=$('redo').disabled;
+
 }
-$('quick-undo').onclick=()=>$('undo').click();
-$('quick-redo').onclick=()=>$('redo').click();
+
 function updateEditingContext(){
  const local=currentLocalRegister();
  const path=[];
@@ -1442,18 +1440,13 @@ async function runInsertPreview(d,version){
  
 function glyphKeyRows(container,group,columns,accept){
  container.replaceChildren();
- const query=container.id==='keys'?$('sign-search').value:$('insert-sign-search').value;
- const signs=findKeyboardSigns(glyphGroups,group,query);
- if(container.id==='keys')$('sign-search-count').textContent=query?signs.length+(signs.length===1?' sign':' signs'):'';
+ const signs=glyphGroups[group];
  for(let i=0;i<signs.length;i+=columns){
   const row=document.createElement('div');row.className='key-row';
   for(const sign of signs.slice(i,i+columns)){
    const key=document.createElement('button');key.type='button';key.className='key';
    key.append(facingSignNode(sign.glyph,'key-glyph'));
-   key.title=keyboardSignLabel(sign);key.setAttribute('aria-label',keyboardSignLabel(sign));
-   const label=document.createElement('small');label.className='key-label';
-   label.textContent=UNILITERAL_READINGS[sign.code]||sign.unicode_name?.replace('EGYPTIAN HIEROGLYPH ','')||sign.code;
-   key.append(label);
+   key.title=sign.code;key.setAttribute('aria-label',sign.code+' '+sign.glyph);
    key.onclick=()=>accept(sign.glyph);row.append(key);
   }
   container.append(row);
@@ -1479,8 +1472,7 @@ function drawInsertGlyphs(){
  glyphKeyRows($('insert-glyph-keys'),draftGlyphTab,Math.min(9,columnCount()),sign=>typeDraftGlyph(sign));
 }
 $('insert-glyph-backspace').onclick=()=>typeDraftGlyph('',true);
-$('sign-search').oninput=()=>drawKeys();
-$('insert-sign-search').oninput=()=>drawInsertGlyphs();
+
 
 function scheduleInsertTableSpec(){
  const d=insertDraft;
@@ -1789,7 +1781,7 @@ function refreshLocalEditor(){
   $('local-link-save').disabled=!item||!['word','clipart','image','register'].includes(item.type);
   const sources=localLinkSources(local),sourceIds=new Set(sources.map(w=>w.id));
   const links=local.relations.filter(r=>sourceIds.has(r.source_id));
-  $('local-link-pick').disabled=!sources.length||sources.length>64||Boolean(links.length);
+  $('local-link-pick').disabled=!sources.length||Boolean(links.length);
   $('local-link-remove').disabled=!links.length;$('local-link-place').disabled=!link||Boolean(link?.pending);
  }
  for(const node of $('pages').querySelectorAll('[data-register-path]')){
@@ -2060,10 +2052,11 @@ function linkNode(path,id){
 async function commitLinkAnchor(mode,x,y){
  const scope=linkScope(mode);
  if(!scope){status('Document or register changed; select the linked item again',true);return false;}
- if(!Number.isFinite(x)||!Number.isFinite(y)||x< -2||x>3||y< -2||y>3){
+ const old=scope.relations.find(r=>r.source_id===mode.source);
+ const graphical=['attached','contained'].includes(old.kind);
+ if(!Number.isFinite(x)||!Number.isFinite(y)||(graphical&&(x< -2||x>3||y< -2||y>3))){
   status('The requested anchor is outside the allowed range',true);return false;
  }
- const old=scope.relations.find(r=>r.source_id===mode.source);
  if(Math.abs(x-old.anchor.x)<1e-7&&Math.abs(y-old.anchor.y)<1e-7)return false;
  const command={op:'set_document',relations:scope.relations.map(r=>r.source_id===mode.source?{...r,anchor:{x,y}}:r)};
  const action=mode.path.length?{op:'edit_register',id:mode.path[0],path:mode.path,command}:command;
@@ -2275,7 +2268,6 @@ $('pages').addEventListener('click',event=>{
  const box=target.getBoundingClientRect();
  if(!box.width||!box.height)return;
  const x=(event.clientX-box.left)/box.width,y=(event.clientY-box.top)/box.height;
- if(x< -2||x>3||y< -2||y>3){status('The requested anchor is outside the allowed range',true);return;}
  void commitLinkAnchor(mode,x,y);
 },true);
 $('pages').addEventListener('dblclick',event=>{
@@ -2334,8 +2326,8 @@ function refreshSharedRelationControls(){
  const text=sources.length>0&&sources.every(w=>w.type==='word');
  const control=$('relation-kind');
  $('shared-relation-controls').hidden=!sources.length;
- $('relation-retarget').disabled=!allLinked||sources.length>64;
- $('relation-new').disabled=!sources.length||linked.length>0||sources.length>64;
+ $('relation-retarget').disabled=!allLinked;
+ $('relation-new').disabled=!sources.length||linked.length>0;
  $('relation-unlink').disabled=!linked.length;
  $('relation-place').disabled=sources.length!==1||linked.length!==1||Boolean(linked[0]?.pending);
  control.replaceChildren(...(text?[['label','Label'],['speech','Speech'],['describes','Description']]:
@@ -3828,7 +3820,7 @@ function updateSemanticLinkActions(){
  const relations=(local||doc)?.relations||[];
  const ids=new Set(words.map(w=>w.id));
  const linked=relations.filter(r=>ids.has(r.source_id));
- const canLink=words.length>0&&words.length<=64&&!linked.length;
+ const canLink=words.length>0&&!linked.length;
  for(const id of ['link-selection','word-action-link'])$(id).disabled=!canLink;
  $('unlink-selection').disabled=!linked.length;
  $('word-action-unlink').hidden=!linked.length;
@@ -3870,7 +3862,7 @@ function cancelSemanticLinkPick(){
 }
 function beginVisualLinkPick(sources,path=[],retarget=false){
  const scope=path.length?currentLocalRegister():doc;
- if(!doc||!scope||!sources.length||sources.length>64)return;
+ if(!doc||!scope||!sources.length)return;
  const existing=(scope.relations||[]).filter(r=>sources.some(w=>w.id===r.source_id));
  if(retarget?existing.length!==sources.length:existing.length>0)return;
  const text=sources.every(w=>w.type==='word');
@@ -4157,7 +4149,7 @@ function renderComposer(){
   'Choose signs, then choose a spelling to insert the word. Backspace erases the pending spelling.';
  $('word-suggestions-toggle').title=wordSuggestionsEnabled?'Dictionary suggestions are on':'Dictionary suggestions are off. Choose your spelling to insert it.';
  $('backspace').title='Erase one pending sign. Select document text to delete it.';
- $('candidate-count').textContent=buffer.length?'Your spelling':'';
+
  updateEditingContext();
  // The exact spelling is the only draft display and is always first.
  // Prediction never commits a word to the document.
@@ -4169,7 +4161,7 @@ function renderComposer(){
   if(current!==predVersion||!wordSuggestionsEnabled)return;
   for(const candidate of answer.suggestions)
    if(candidate.source!=='user')strip.append(suggestionButton(candidate));
-  $('candidate-count').textContent=strip.childElementCount+(strip.childElementCount===1?' spelling':' spellings');
+
  }).catch(e=>{if(current===predVersion)status('Prediction: '+e.message,true);});
 }
 function suggestionButton(candidate){
@@ -4193,11 +4185,7 @@ function suggestionButton(candidate){
  const source=candidate.source==='user'?'Your spelling':candidate.source==='personal'?'My Words':
   rtc?'Ramses · unlinked':candidate.lexical_identity_verified&&identity?'Lemma '+identity:
   candidate.source_tier==='unlinked_attestation'?'Attested · unresolved lemma':'Dictionary';
- const reading=candidate.signs.map(sign=>{
-  const entry=glyphGroups.unilaterals.find(item=>item.glyph===sign);
-  return entry?UNILITERAL_READINGS[entry.code]||'':'';
- });
- detail.textContent=source+(reading.every(Boolean)?' · signs: '+reading.join(''):identity?'':' · '+candidate.signs.length+' signs');
+ detail.textContent=source;
  button.append(detail);button.title+=' · '+detail.textContent+(typeof reference==='string'?' · '+reference:'');
  button.onclick=()=>commit(candidate);
  return button;

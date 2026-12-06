@@ -63,3 +63,6 @@ Browser acceptance must finish on the final commit before this change is treated
 
 ### Release acceptance follow-up
 The 207 Python tests and 15 of 16 browser suites passed at e4c79f4, including the new desktop scenarios in Chromium and WebKit. Release-update acceptance failed at the offline-readiness assertion before the disconnected restart. The corrected Horus Falcon catalogue aliases now share a single physical PNG, exposing duplicate paths in the generated offline manifest. The publisher now emits each physical asset once, preserving both catalogue identities; the worker rejects malformed duplicate-path inventories before opening a candidate cache. Regression checks cover publication aliases, the actual packaged manifest and previous-release preservation. The existing browser readiness and disconnected-restart assertions remain mandatory. Final acceptance is pending on the revised commit.
+
+### Author-directed rollback
+The author explicitly rejected visible phonetic sign readings, sign/word search and additional header Undo/Redo controls. These are removed, not merely hidden. The original glyph groups, dictionary suggestion strip, personal dictionary, Format history and keyboard shortcuts remain. The permanent import note was also removed; validation on an unsupported file remains.

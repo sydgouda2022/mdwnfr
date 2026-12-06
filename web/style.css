@@ -762,10 +762,6 @@ button:disabled{opacity:.42;cursor:not-allowed}
 .register-content .local-writing-hit .table-cell-view{pointer-events:auto!important;cursor:text}
 
 /* Desktop QA: keep editing context and common history actions within reach. */
-.history-shortcuts{display:flex;gap:2px;flex-shrink:0}
-.history-shortcuts button{width:36px;height:40px;border:0;border-radius:8px;background:transparent;color:#204a71;font:24px system-ui}
-.history-shortcuts button:disabled{opacity:.32;cursor:default}
-.history-shortcuts button:not(:disabled):hover{background:#e8f1f9}
 .editing-context{flex:0 0 auto;display:flex;align-items:center;gap:10px;min-height:34px;padding:4px 16px;border-bottom:1px solid #d6dfe7;background:#f8fafc;color:#4c657b;font-size:12px}
 .editing-context output{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .editing-context button{min-height:28px;border:1px solid #cbd9e3;border-radius:6px;background:white;color:#204a71;font-size:12px}
@@ -773,11 +769,6 @@ button:disabled{opacity:.42;cursor:not-allowed}
 .import-formats,.composition-help{font:12px/1.5 system-ui;color:#526a80}
 .import-formats{margin:0 0 16px}
 .keyboard-help{flex:0 0 auto;margin:0;font:12px/1.4 system-ui;color:#4c657b}
-.keyboard-search-row{display:flex;align-items:center;gap:12px;min-height:34px;flex:0 0 auto}
-.keyboard-search-row input,#insert-sign-search,#local-art-search{min-width:0;max-width:100%;width:100%;min-height:34px;padding:7px 10px;border:1px solid #cbd9e3;border-radius:8px;background:white;color:#204a71;font:13px system-ui}
-.keyboard-search-row input{flex:1}
-.keyboard-search-row output{flex:0 0 auto;color:#526a80;font:11px system-ui}
-.key-label{font:11px/1.1 system-ui;color:#526a80;max-width:100%;overflow:hidden}
 .keyboard-panel .suggestions button{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:4px}
 .candidate-detail{font:10px/1.2 system-ui;color:#526a80;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .table-errors,#color-error{padding:8px;border-radius:6px;background:#fff0ea;color:#9a301c;font:12px/1.5 system-ui}
@@ -809,15 +800,10 @@ button:disabled{opacity:.42;cursor:not-allowed}
  .keyboard-panel .keys{min-height:62px;padding:2px 0}
 }
 @media(max-width:720px){
- .history-shortcuts{display:none}
  .editing-context{font-size:11px;padding:3px 9px;gap:5px}
  .editing-context button{font-size:11px}
  .keyboard-panel .keyboard-help{font-size:10px}
- .keyboard-search-row{gap:5px;min-height:30px}
- .keyboard-search-row input{font-size:12px;min-height:30px}
- .keyboard-search-row output{font-size:10px}
  .keyboard-panel .key{padding:2px 1px;gap:1px}.keyboard-panel .key-glyph{font-size:26px;min-height:26px}
- .key-label{font-size:9px}
  .keyboard-panel .keys{min-height:52px}
  .candidate-detail{font-size:9px;max-width:105px}
 }
@@ -832,3 +818,5 @@ button:disabled{opacity:.42;cursor:not-allowed}
  .insert-glyph-tabs button{font-size:12px}
  .insert-glyph-keys .key{min-height:52px;flex-basis:50px}
 }
+
+#local-art-search{min-width:0;max-width:100%;width:100%;min-height:34px;padding:7px 10px;border:1px solid #cbd9e3;border-radius:8px;background:white;color:#204a71;font:13px system-ui}
