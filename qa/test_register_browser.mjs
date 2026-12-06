@@ -28,6 +28,17 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   });
   await page.waitForFunction(()=>document.querySelectorAll('.word').length===2,null,{timeout:90000});
   const ids=await page.locator('.word').evaluateAll(nodes=>nodes.map(n=>n.dataset.id));
+  // Insert an empty level at a selected word, then undo without changing text.
+  await page.locator('.word[data-id="'+ids[1]+'"]').press('Space');
+  await openFormat();
+  await page.locator('#insert-register').click();
+  await page.locator('.register-object').waitFor({state:'visible',timeout:90000});
+  assert.equal(await page.locator('.register-word').count(),0);
+  assert.equal(await page.locator('.word').count(),2);
+  await openFormat();
+  await page.locator('#undo').click();
+  await page.locator('.register-object').waitFor({state:'detached',timeout:90000});
+  await page.locator('#wordcount').click();
   await page.evaluate(()=>document.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyA',key:'a',ctrlKey:true,bubbles:true,cancelable:true})));
   await openGeometry();
   await page.locator('#register-wrap').click();
