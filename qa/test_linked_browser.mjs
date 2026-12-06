@@ -12,7 +12,9 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
    if(!await panel.isVisible())await page.locator('#format-toggle').click();
    await panel.waitFor({state:'visible'});
    const details=panel.locator('details.technical-controls');
-   if(!await details.evaluate(node=>node.open))await details.locator('summary').click();
+   if(!await details.evaluate(node=>node.open))await details.locator(':scope > summary').click();
+   const advanced=panel.locator('details.advanced-root-links');
+   if(!await advanced.evaluate(node=>node.open))await advanced.locator('summary').click();
   }
   await page.goto('http://127.0.0.1:8123/',{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>document.getElementById('create-document')?.disabled===false,null,{timeout:180000});

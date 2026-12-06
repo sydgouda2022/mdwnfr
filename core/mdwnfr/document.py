@@ -695,7 +695,20 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
         if any(r["source_id"] in chosen or r["target_id"] in chosen
                for r in document.get("relations") or []):
             raise DocumentError("Remove or transfer existing scope links before wrapping")
-        obj = register(action.get("height_mm",100),action.get("width_mm",0),
+        height = action.get("height_mm",100)
+        if type(height) not in (int,float) or not math.isfinite(height) or not 20 <= height <= 2000:
+            raise DocumentError("Invalid register height_mm")
+        # A wrapped register must contain its child registers including its own
+        # two grid margins. The stream validator still checks the parent's room.
+        profile = action.get("style_profile",document.get("style_profile"))
+        profile = default_style_profile() if profile is None else profile
+        validate_style_profile(profile)
+        rows = profile["grid_rows"]
+        child_height = max((item["height_mm"] for item in selected
+                            if item["type"] == "register"), default=0)
+        if child_height:
+            height = max(height, child_height / (1 - 2 / rows))
+        obj = register(height,action.get("width_mm",0),
                        action.get("direction",document["direction"]),selected,
                        action.get("style_profile",document.get("style_profile")),
                        action.get("font_size_pt",document["font_size_pt"]),

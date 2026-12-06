@@ -43,10 +43,10 @@ for(const [label,browserType,width,height] of [
    'Word selection handles may not block cartouche text entry');
   await page.locator('#word-suggestions-toggle').click();
   assert.equal(await page.locator('#word-suggestions-toggle').getAttribute('aria-pressed'),'false');
-  const firstKey=page.locator('#keys .key').first(),typed=await firstKey.textContent();
+  const firstKey=page.locator('#keys .key').first(),typed=await firstKey.locator('.key-glyph').textContent();
   await firstKey.click();
   assert.equal(await page.locator('#suggestions button').count(),1);
-  assert.equal(await page.locator('#suggestions .user-choice').textContent(),typed);
+  assert.equal(await page.locator('#suggestions .user-choice .facing-sequence').textContent(),typed);
   await page.locator('#suggestions .user-choice').click();
   await page.waitForFunction(()=>document.querySelector('.cartouche-word')!==null,
    null,{timeout:90000});

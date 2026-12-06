@@ -77,6 +77,7 @@ jobs:
           node --check web/vendor/hieroglyphic/keyboard_api.mjs
           python -m compileall -q core/mdwnfr
           node qa/test_hieroglyph_facing.mjs
+          node qa/test_keyboard_lookup.mjs
           node tools/test_layout_detail_guard.mjs
           node tools/test_recovery_storage.mjs
       - name: Profile mixed-document layout throughput (PR diagnostics)

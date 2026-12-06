@@ -56,7 +56,8 @@ try{
     assert.equal(tool.inside,true,tool.id+' must live in Format');
     assert.equal(tool.icon,true);assert.equal(tool.text,'');assert.ok(tool.label);
   }
-  // e.code is tied to physical keys; e.key deliberately uses Arabic here.
+  const originalLauncher=await page.locator('#keyboard-toggle').boundingBox();
+   // e.code is tied to physical keys; e.key deliberately uses Arabic here.
   await page.evaluate(()=>document.dispatchEvent(
     new KeyboardEvent('keydown',{code:'Digit2',key:'٢',ctrlKey:true,shiftKey:true,bubbles:true})));
   assert.equal(await page.locator('#format-panel').isVisible(),true,
@@ -65,15 +66,26 @@ try{
     new KeyboardEvent('keydown',{code:'Digit3',key:'٣',ctrlKey:true,shiftKey:true,bubbles:true})));
   assert.equal(await page.locator('#pages-panel,#pages-toggle').count(),0);
   assert.equal(await page.locator('#format-panel').isVisible(),true,'Removed Pages shortcut does not switch the active panel');
-  await page.locator('#keyboard-toggle').click();
-  await page.locator('#keyboard-panel').waitFor({state:'visible'});
-  const reed=page.locator('#keys button').filter({hasText:'𓇋'}).first();
+  const clearance=await page.evaluate(()=>{
+    const launcher=document.getElementById('keyboard-toggle');
+    const panel=document.getElementById('format-panel');
+    const a=launcher.getBoundingClientRect(),b=panel.getBoundingClientRect();
+    return {disjoint:a.right<=b.left||a.left>=b.right||a.bottom<=b.top||a.top>=b.bottom,
+     clickable:launcher.contains(document.elementFromPoint(a.left+a.width/2,a.top+a.height/2))};
+   });
+   assert.deepEqual(clearance,{disjoint:true,clickable:true},'Format and keyboard launcher must both remain actionable');
+   await page.locator('#keyboard-toggle').click();
+   await page.locator('#keyboard-panel').waitFor({state:'visible'});
+   const restoredLauncher=await page.locator('#keyboard-toggle').boundingBox();
+   assert.ok(Math.abs(restoredLauncher.x-originalLauncher.x)<1&&Math.abs(restoredLauncher.y-originalLauncher.y)<1,
+     'Temporary Format clearance must not move the saved launcher position');
+   const reed=page.locator('#keys button').filter({hasText:'𓇋'}).first();
   assert.ok(await reed.count(),'The glyph keyboard must expose M17');
   await reed.click();
   await reed.click();
    assert.equal(await page.locator('#quadrat-preview').count(),0,
      'The unrequested secondary preview should not exist');
-   assert.equal(await page.locator('#suggestions .user-choice').textContent(),'𓇋𓇋',
+   assert.equal(await page.locator('#suggestions .user-choice .facing-sequence').textContent(),'𓇋𓇋',
      'The sole candidate strip shows exactly the sequence entered');
    assert.equal(await page.locator('#composer,#composer-title,#clear,#keyboard-close,#expand-predictions,#color-close').count(),0);
    assert.equal(await page.locator('#wordcount').textContent(),'0 words','Typing is not insertion');
@@ -99,7 +111,7 @@ try{
   assert.equal(await page.locator('#keys button').count(),818,
     'Other page exposes every remaining installed-font glyph');
   await page.locator('#keys button').first().click();
-  assert.equal(await page.locator('#suggestions .user-choice').textContent(),'𓀀',
+  assert.equal(await page.locator('#suggestions .user-choice .facing-sequence').textContent(),'𓀀',
     'An uncatalogued but font-verified glyph is directly insertable');
   await page.locator('#backspace').click();
   await page.locator('.tab[data-tab="unilaterals"]').click();
@@ -115,6 +127,7 @@ try{
   await ownSaved.waitFor({state:'visible'});
   assert.equal(await ownSaved.count(),1);
   await ownSaved.locator('button[aria-label^="Remove personal word"]').click();
+  await page.locator('#dialog-ok').click();
   await page.waitForFunction(()=>document.getElementById('personal-words-list')?.textContent.includes('No saved'));
   await page.locator('#manage-personal-words').click();
   await page.locator('#keyboard-toggle').click();

@@ -24,6 +24,10 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
   const publication=await response.json();
   if(publication.format!=='mdwnfr-offline-publication-v1'||publication.complete!==true||!Array.isArray(publication.assets))
     throw Error('Unsupported offline publication');
+  const paths=publication.assets.map(record=>record?.path);
+  if(!paths.length||paths.some(path=>typeof path!=='string'||!path.startsWith('/'))||
+     new Set(paths).size!==paths.length)
+    throw Error('Invalid offline publication asset paths');
   // build_static.py replaces CACHE with a release-specific fingerprint.
   // A partial replacement must never write into the active release cache.
   const cache=await caches.open(CACHE);

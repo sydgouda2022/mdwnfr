@@ -21,6 +21,18 @@ NUMERAL_SIGNS = (
     (1000000,'𓁨'),(100000,'𓆐'),(10000,'𓂭'),(1000,'𓆼'),
     (100,'𓍢'),(10,'𓎆'),(1,'𓏺'))
 
+# Keyboard number keys include precomposed groups of two through nine strokes.
+NUMERAL_VALUES = {symbol: magnitude for magnitude, symbol in NUMERAL_SIGNS}
+NUMERAL_VALUES.update({symbol: value for value, symbol in enumerate('𓏺𓏻𓏼𓏽𓏾𓏿𓐀𓐁𓐂', 1)})
+
+
+def text_cell_number(entry: dict) -> Fraction:
+    """Read exclusively numeral signs; ordinary text retains its zero value."""
+    signs = [sign for item in entry['items'] for sign in item['signs']]
+    if not signs or any(sign not in NUMERAL_VALUES for sign in signs):
+        return Fraction(0)
+    return Fraction(sum(NUMERAL_VALUES[sign] for sign in signs))
+
 
 def egyptian_number(value) -> str:
     """Standard additive Egyptian numeral notation; no Western digits."""
@@ -117,7 +129,7 @@ def evaluate_table(obj:dict) -> dict[tuple[int,int],int|Fraction|str]:
         try:
             entry=rows[r][c]
             if entry['mode']=='text':
-                value=Fraction(0)
+                value=text_cell_number(entry)
             else:
                 formula=entry['formula'][1:].strip().upper()
                 # Spreadsheet-style A1:B3 only allowed inside aggregate functions.
@@ -202,9 +214,12 @@ def typeset_table(obj:dict, sign_width:float, width_mm:float, usable_height:floa
                         symbol_ids_for_word(it)) for it in entry['items']]
             else:
                 value=values[(ri,ci)]
-                try: signs=list(egyptian_number(value))
-                except (TableError,TypeError) as exc:
-                    signs=[];formula_error=str(exc)
+                if isinstance(value,str):
+                    signs=[];formula_error=value.removeprefix('#ERR: ')
+                else:
+                    try: signs=list(egyptian_number(value))
+                    except (TableError,TypeError) as exc:
+                        signs=[];formula_error=str(exc)
                 if signs:
                     import hashlib
                     atoms=[hashlib.sha256((entry['id']+':formula:'+str(i)).encode()).hexdigest()

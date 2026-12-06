@@ -750,4 +750,85 @@ button:disabled{opacity:.42;cursor:not-allowed}
    The launcher remains usable outside the panel and after Format closes. */
 .editor-screen .format-panel:not([hidden]){z-index:75}
 /* A visual target pick takes precedence over local text hit regions. */
-#pages.choosing-link-target .register-content .local-word-hit{pointer-events:none!important}
+#pages.choosing-link-target .register-content .local-word-hit,
+#pages.choosing-link-target .register-content .local-writing-hit,
+#pages.choosing-link-target .register-content .local-writing-hit .table-cell-view{pointer-events:none!important}
+/* The launcher and inspector have independent hit areas. */
+.keyboard-launcher{transform:translate(var(--launcher-clear-x,0px),var(--launcher-clear-y,0px))}
+@media(max-width:720px){
+ .editor-screen .format-panel:not([hidden]){max-width:calc(100vw - 82px - env(safe-area-inset-left) - env(safe-area-inset-right))}
+}
+.register-content .local-writing-hit,
+.register-content .local-writing-hit .table-cell-view{pointer-events:auto!important;cursor:text}
+
+/* Desktop QA: keep editing context and common history actions within reach. */
+.history-shortcuts{display:flex;gap:2px;flex-shrink:0}
+.history-shortcuts button{width:36px;height:40px;border:0;border-radius:8px;background:transparent;color:#204a71;font:24px system-ui}
+.history-shortcuts button:disabled{opacity:.32;cursor:default}
+.history-shortcuts button:not(:disabled):hover{background:#e8f1f9}
+.editing-context{flex:0 0 auto;display:flex;align-items:center;gap:10px;min-height:34px;padding:4px 16px;border-bottom:1px solid #d6dfe7;background:#f8fafc;color:#4c657b;font-size:12px}
+.editing-context output{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.editing-context button{min-height:28px;border:1px solid #cbd9e3;border-radius:6px;background:white;color:#204a71;font-size:12px}
+.canvas-loading{position:absolute;z-index:20;inset:0;display:grid;place-items:center;background:#e8eef2e8;color:#34536c;font-size:15px;pointer-events:none}
+.import-formats,.composition-help{font:12px/1.5 system-ui;color:#526a80}
+.import-formats{margin:0 0 16px}
+.keyboard-help{flex:0 0 auto;margin:0;font:12px/1.4 system-ui;color:#4c657b}
+.keyboard-search-row{display:flex;align-items:center;gap:12px;min-height:34px;flex:0 0 auto}
+.keyboard-search-row input,#insert-sign-search,#local-art-search{min-width:0;max-width:100%;width:100%;min-height:34px;padding:7px 10px;border:1px solid #cbd9e3;border-radius:8px;background:white;color:#204a71;font:13px system-ui}
+.keyboard-search-row input{flex:1}
+.keyboard-search-row output{flex:0 0 auto;color:#526a80;font:11px system-ui}
+.key-label{font:11px/1.1 system-ui;color:#526a80;max-width:100%;overflow:hidden}
+.keyboard-panel .suggestions button{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:4px}
+.candidate-detail{font:10px/1.2 system-ui;color:#526a80;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.table-errors,#color-error{padding:8px;border-radius:6px;background:#fff0ea;color:#9a301c;font:12px/1.5 system-ui}
+.table-cell-view.has-formula-error{background:#fff0ea}
+.table-cell-error{font:14px system-ui!important;color:#9a301c;background:white;border-radius:3px;min-width:16px}
+.artwork-empty{grid-column:1/-1;padding:16px;color:#526a80;font:13px system-ui}
+#local-art-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;max-height:360px;overflow-y:auto}
+#local-art-grid .artwork-choice{display:flex;flex-direction:column;align-items:center;min-width:0}
+#local-art-grid .artwork-choice img{height:90px;max-width:100%;object-fit:contain}
+#local-art-grid .artwork-choice span{font:11px/1.3 system-ui;white-space:normal}
+#pages.choosing-link-target .link-target-too-far{outline-color:#8a939b;opacity:.55;cursor:not-allowed}
+.format-panel .format-line{min-width:0;flex-wrap:wrap}
+.format-panel .format-line label{white-space:normal}
+.format-panel select:disabled{cursor:default;opacity:.8}
+@media(min-width:1100px){
+ .editor-screen .format-panel{width:360px;top:110px;max-height:calc(100dvh - 160px)}
+ .editor-screen .format-panel[data-view=colors]{width:360px}
+ .format-insert{grid-template-columns:repeat(5,minmax(44px,1fr))}
+ .insert-sheet{width:520px;max-height:calc(100dvh - 160px);bottom:50px;grid-template-columns:minmax(0,1fr)}
+ .insert-glyph-keyboard{max-height:none}
+ #insert-glyph-keys{max-height:220px}
+ .keyboard-panel{height:350px;max-height:calc(100dvh - 200px);bottom:50px;left:20px;right:20px}
+ .editor-screen[data-panel=keyboard] .workspace{margin-bottom:366px}
+ .keyboard-panel .numbers{flex-basis:46px;min-height:46px;max-height:46px}
+ .keyboard-panel .numkey{height:42px;min-height:42px}
+ .keyboard-panel .keyboard-tabs .tab{min-height:34px}
+ .keyboard-panel .key{max-width:62px;min-height:54px;aspect-ratio:auto}
+ .keyboard-panel .key-glyph{font-size:30px;min-height:30px}
+ .keyboard-panel .keys{min-height:62px;padding:2px 0}
+}
+@media(max-width:720px){
+ .history-shortcuts{display:none}
+ .editing-context{font-size:11px;padding:3px 9px;gap:5px}
+ .editing-context button{font-size:11px}
+ .keyboard-panel .keyboard-help{font-size:10px}
+ .keyboard-search-row{gap:5px;min-height:30px}
+ .keyboard-search-row input{font-size:12px;min-height:30px}
+ .keyboard-search-row output{font-size:10px}
+ .keyboard-panel .key{padding:2px 1px;gap:1px}.keyboard-panel .key-glyph{font-size:26px;min-height:26px}
+ .key-label{font-size:9px}
+ .keyboard-panel .keys{min-height:52px}
+ .candidate-detail{font-size:9px;max-width:105px}
+}
+@media print{.editing-context,.canvas-loading{display:none!important}}
+/* Keep the reading edge fixed as the papyrus grows during a gesture. */
+.editor-screen[data-writing-direction=rtl] .pages{align-items:flex-end}
+.editor-screen[data-writing-direction=ltr] .pages{align-items:flex-start}
+.insert-glyph-keys .key{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+@media(min-width:1100px){
+ .insert-screen .artwork-grid{max-height:340px;grid-template-columns:repeat(4,minmax(0,1fr))}
+ .insert-table-cell-grid{max-height:230px}
+ .insert-glyph-tabs button{font-size:12px}
+ .insert-glyph-keys .key{min-height:52px;flex-basis:50px}
+}

@@ -2,7 +2,7 @@ import {save,load,list,listTrash,moveToTrash,restoreFromTrash,restoreSelected,em
 import {createKeyboardFromData} from './vendor/hieroglyphic/keyboard_api.mjs';
 import {OTHER_SIGNS} from './keyboard_extra.mjs';
 import {NO_MIRROR_HIEROGLYPHS,mirrorSign,reverseVisualQuadrat} from './hieroglyph_facing.mjs';
-import {buildEgyptianPalette,normalizeColour} from './editor_controls.mjs';
+import {buildEgyptianPalette,normalizeColour,keyboardSignLabel,findKeyboardSigns,UNILITERAL_READINGS} from './editor_controls.mjs';
 
 /* All document and typesetting decisions go through the Python RPC worker.
    JavaScript owns only interaction state, local persistence, and DOM drawing. */
@@ -50,6 +50,7 @@ let localPath=[],localSelectedId=null,localWordEdit=false,localDocumentId=null,l
 let localCell=null,localNestedWrite=false;
 let localRangeAnchor=null,localRangeFocus=null;
 let linkPlacement=null;
+let visualPickClickUntil=0;
 let pendingLinkPick=null;
 let linkDrag=null,linkHandleFrame=0;
 // Selection endpoints are stable object IDs, never viewport coordinates.
@@ -57,7 +58,8 @@ let selectionAnchorId=null,selectionFocusId=null;
 let internalClipboard=null;
 const RICH_MIME='application/x-mdwnfr-fragment+json';
 let suppressWordClick=false,suppressPaperClick=false;
-let buffer=[],activeGroup='unilaterals',zoom=1,zoomChoice=innerWidth<=720?'1':'fit-page',layoutVersion=0;
+let buffer=[],activeGroup='unilaterals',zoom=1,zoomChoice='fit-height',layoutVersion=0;
+let personalEditingValue=null;
 let alignInitialWritingSurface=false;
 let queuedLayout=null,layoutInFlight=false;
 // Python layout worker owns a revisioned shadow document. Ordinary edits send
@@ -477,7 +479,11 @@ function paintPageContent(slot,p,shell,scope=null,registerPath=[]){
       drawQuadratInk(wordNode,w.quadrat,w.color,w.bold,direction);
       box.append(wordNode);
      }
-     if(cell.error){const err=document.createElement('span');err.className='table-cell-error';err.textContent='⚠';err.title=cell.error;box.append(err);}
+     if(cell.error){
+      const err=document.createElement('span');err.className='table-cell-error';err.textContent='⚠';err.title=cell.error;
+      box.classList.add('has-formula-error');box.setAttribute('aria-label',box.getAttribute('aria-label')+' · '+cell.error);
+      box.title=cell.error;box.append(err);
+     }
      node.append(box);
     }
     addObjectResizeHandles(node,item,c,p);
@@ -516,6 +522,7 @@ function paintPageContent(slot,p,shell,scope=null,registerPath=[]){
     paper.append(node);continue;
    }
    const isArt=item.type==='clipart'||item.type==='image';
+   const sourceObject=isArt?renderOwner(item.id):null;
    const node=document.createElement('div');node.className=isArt?'clipart-object selectable-item':'word selectable-item';node.dataset.id=item.id;
    const itemIndex=itemIndexById.get(item.id);
    node.dataset.index=String(itemIndex);
@@ -524,7 +531,7 @@ function paintPageContent(slot,p,shell,scope=null,registerPath=[]){
    markCompositionConflict(node,item);
    if(range&&itemIndex>=range.start&&itemIndex<range.end)node.classList.add('selected','in-range');
    node.setAttribute('role','button');node.setAttribute('tabindex','0');
-   node.setAttribute('aria-label',isArt?(item.type==='image'?'Image '+(objectById(item.id)?.name||'Imported image'):'Clip art '+(artworkById.get(item.artwork_id)?.name||item.artwork_id)):'Word '+item.signs.join(''));
+   node.setAttribute('aria-label',isArt?(item.type==='image'?'Image '+(sourceObject?.name||'Imported image'):'Clip art '+(sourceObject?.asset_snapshot?.name||artworkById.get(item.artwork_id)?.name||item.artwork_id)):'Word '+item.signs.join(''));
    if(isArt)node.addEventListener('click',e=>{e.stopPropagation();if(!suppressWordClick)selectWord(item.id,e.shiftKey);});
    if(isArt&&!item.composition_root_id)node.addEventListener('pointerdown',e=>beginObjectDrag(e,item,c,p,node));
    else if(!scope)node.addEventListener('pointerdown',e=>beginMouseRangeDrag(e,
@@ -578,13 +585,13 @@ function paintPageContent(slot,p,shell,scope=null,registerPath=[]){
   for(const node of paper.querySelectorAll('.word')){
    node.classList.remove('word');node.classList.add('register-word');
   }
-  for(const node of paper.querySelectorAll('.register-word[data-register-path]'))
-   node.classList.toggle('local-word-hit',localDocumentId===doc?.id&&node.dataset.registerPath===JSON.stringify(localPath));
+  for(const node of paper.querySelectorAll('[data-register-path]'))markLocalInputTarget(node);
   for(const node of paper.querySelectorAll('[tabindex]'))node.removeAttribute('tabindex');
   for(const node of paper.querySelectorAll('.selectable-item'))node.classList.remove('selectable-item','selected','in-range');
   for(const node of paper.querySelectorAll('.art-resize,.art-move'))node.remove();
  }
  shell.append(paper);
+ if(!scope)setCanvasLoading(false);
  if(!scope&&pendingLinkPick)refreshVisualLinkTargets();
 }
 function showPageInViewport(index){
@@ -614,6 +621,41 @@ function setFormatView(view='main'){
  $('color-picker').setAttribute('aria-expanded',String(view==='colors'));
  $('format-panel').scrollTop=0;
 }
+// Temporary viewport clearance does not alter the saved launcher position.
+let launcherDragActive=false;
+function positionKeyboardLauncher(){
+ const owl=$('keyboard-toggle');
+ if(launcherDragActive)return;
+ owl.style.removeProperty('--launcher-clear-x');
+ owl.style.removeProperty('--launcher-clear-y');
+ if(editorScreen.hidden)return;
+ const box=owl.getBoundingClientRect();
+ if(!box.width||!box.height)return;
+ let obstacle=null;
+ if(activePanel==='format')obstacle=$('format-panel').getBoundingClientRect();
+ else if(!activePanel){
+  const item=currentLocalRegister()?.items.find(i=>i.id===localSelectedId);
+  if(['table','cartouche'].includes(item?.type))obstacle=linkNode(localPath,item.id)?.getBoundingClientRect();
+ }
+ if(!obstacle?.width||!obstacle.height)return;
+ const intersects=(x,y)=>x<obstacle.right+4&&x+box.width>obstacle.left-4&&
+  y<obstacle.bottom+4&&y+box.height>obstacle.top-4;
+ if(!intersects(box.left,box.top))return;
+ const canvas=$('canvas-area').getBoundingClientRect();
+ const minX=Math.max(4,canvas.left+4),maxX=Math.max(minX,Math.min(innerWidth,canvas.right)-box.width-4);
+ const minY=Math.max(4,canvas.top+4),maxY=Math.max(minY,Math.min(innerHeight,canvas.bottom)-box.height-4);
+ const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
+ const choices=[[obstacle.left-box.width-8,box.top],[obstacle.right+8,box.top],
+  [box.left,obstacle.top-box.height-8],[box.left,obstacle.bottom+8]];
+ for(const x of [minX,maxX])for(const y of [minY,maxY])choices.push([x,y]);
+ const legal=choices.map(([x,y])=>[clamp(x,minX,maxX),clamp(y,minY,maxY)])
+  .filter(([x,y])=>!intersects(x,y))
+  .sort((a,b)=>Math.hypot(a[0]-box.left,a[1]-box.top)-Math.hypot(b[0]-box.left,b[1]-box.top));
+ if(!legal.length)return;
+ const [x,y]=legal[0];
+ owl.style.setProperty('--launcher-clear-x',(x-box.left)+'px');
+ owl.style.setProperty('--launcher-clear-y',(y-box.top)+'px');
+}
 function switchPanel(name=null){
  if(activePanel===name)return;
  hideEditMenu();
@@ -627,13 +669,19 @@ function switchPanel(name=null){
  }
  if(activePanel==='format')updateFormatState();
  if(activePanel==='keyboard')requestAnimationFrame(keepWritingTargetVisible);
+ editorScreen.dataset.panel=activePanel||'';
+ positionKeyboardLauncher();
  updateObjectQuickActions();drawSelectionHandles();
 }
 function closePanels(){if(activePanel)switchPanel(null);}
 function keepWritingTargetVisible(){
  if(activePanel!=='keyboard'||editorScreen.hidden)return;
  const canvas=$('canvas-area'),panel=$('keyboard-panel');
- const target=canvas.querySelector('.register-object.selected')||canvas.querySelector('.word.selected')||canvas.querySelector('.insertion-caret')||[...canvas.querySelectorAll('.word')].at(-1);
+ const local=currentLocalRegister();
+ const localTarget=local&&localSelectedId?linkNode(localPath,localSelectedId):null;
+ const target=localTarget?.querySelector('.table-cell-view.active')||localTarget||
+  canvas.querySelector('.register-object.selected')||canvas.querySelector('.word.selected')||
+  canvas.querySelector('.insertion-caret')||[...canvas.querySelectorAll('.word')].at(-1);
  if(!target)return;
  const box=target.getBoundingClientRect(),area=canvas.getBoundingClientRect();
  const limit=Math.min(area.bottom,panel.getBoundingClientRect().top)-14;
@@ -781,10 +829,14 @@ let keyboardWasDragged=false;
     y:rect.top/Math.max(1,innerHeight-rect.height)}));
   }catch(_){}
  }
- requestAnimationFrame(restore);
- window.addEventListener('mdwnfr-editor-open',restore);
- window.addEventListener('resize',()=>{restore();constrain();});
- window.visualViewport?.addEventListener('resize',constrain);
+ requestAnimationFrame(()=>{restore();positionKeyboardLauncher();});
+ window.addEventListener('mdwnfr-editor-open',()=>{restore();positionKeyboardLauncher();});
+ window.addEventListener('resize',()=>{restore();constrain();positionKeyboardLauncher();});
+ window.visualViewport?.addEventListener('resize',()=>{constrain();positionKeyboardLauncher();});
+ if('ResizeObserver' in window){
+  const observer=new ResizeObserver(()=>positionKeyboardLauncher());
+  observer.observe($('format-panel'));observer.observe(owl);observer.observe($('canvas-area'));
+ }
  owl.addEventListener('pointerdown',e=>{
   if(e.button!==0)return;
   const rect=owl.getBoundingClientRect();
@@ -794,7 +846,11 @@ let keyboardWasDragged=false;
   if(!drag||e.pointerId!==drag.id)return;
   const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
   if(!drag.moved&&Math.hypot(dx,dy)<8)return;
-  if(!drag.moved){drag.moved=true;owl.setPointerCapture(e.pointerId);}
+  if(!drag.moved){
+   drag.moved=true;launcherDragActive=true;
+   owl.style.removeProperty('--launcher-clear-x');owl.style.removeProperty('--launcher-clear-y');
+   owl.setPointerCapture(e.pointerId);
+  }
   owl.style.left=Math.max(8,Math.min(innerWidth-owl.offsetWidth-8,drag.left+dx))+'px';
   owl.style.top=Math.max(8,Math.min(innerHeight-owl.offsetHeight-8,drag.top+dy))+'px';
   owl.style.bottom='auto';owl.style.right='auto';
@@ -802,14 +858,55 @@ let keyboardWasDragged=false;
  owl.addEventListener('pointerup',e=>{
   if(drag?.id===e.pointerId){
    if(drag.moved){keyboardWasDragged=true;remember();setTimeout(()=>{keyboardWasDragged=false;},0);}
-   drag=null;
+   drag=null;launcherDragActive=false;positionKeyboardLauncher();
   }
  });
- owl.addEventListener('pointercancel',()=>{drag=null;});
+ owl.addEventListener('pointercancel',()=>{drag=null;launcherDragActive=false;positionKeyboardLauncher();});
 }
 function updateHistoryState(){
  $('undo').disabled=!canUndo||!doc;
  $('redo').disabled=!canRedo||!doc;
+ $('quick-undo').disabled=$('undo').disabled;
+ $('quick-redo').disabled=$('redo').disabled;
+}
+$('quick-undo').onclick=()=>$('undo').click();
+$('quick-redo').onclick=()=>$('redo').click();
+function updateEditingContext(){
+ const local=currentLocalRegister();
+ const path=[];
+ let scope=doc;
+ for(const id of localPath){
+  const index=scope?.items.findIndex(item=>item.id===id)??-1;
+  if(index<0)break;
+  path.push('Register '+(index+1));scope=scope.items[index];
+ }
+ const direction=(local?.direction||doc?.direction)==='rtl'?'Right to left':'Left to right';
+ $('editing-scope').textContent=personalEditingValue?'Editing My Words':
+  (local?path.join(' / '):'Document')+' · '+direction;
+ $('context-exit').hidden=!local&&!personalEditingValue;
+ $('context-exit').textContent=personalEditingValue?'Cancel spelling edit':'Exit register';
+ const item=local?local.items.find(item=>item.id===localSelectedId):selectedEmbeddedObject();
+ const labels={table:'Table settings',cartouche:'Cartouche settings',register:'Register contents',image:'Image settings',clipart:'Artwork settings'};
+ $('context-edit').hidden=!labels[item?.type]||Boolean(insertDraft);
+ $('context-edit').textContent=labels[item?.type]||'Edit object';
+}
+$('context-exit').onclick=()=>{
+ if(personalEditingValue){personalEditingValue=null;buffer=[];renderComposer();status('Personal spelling edit canceled');}
+ else $('local-exit').click();
+};
+$('context-edit').onclick=()=>{
+ const local=currentLocalRegister();
+ if(!local){$('object-action-edit').click();return;}
+ switchPanel('format');$('local-register-editor').closest('details').open=true;
+ const item=local.items.find(item=>item.id===localSelectedId);
+ if(item?.type==='register'){$('local-enter').click();return;}
+ const target=item?.type==='table'?$('local-table-properties'):
+  item?.type==='cartouche'?$('local-cartouche-properties'):$('local-register-editor');
+ target.scrollIntoView({block:'nearest'});
+};
+function setCanvasLoading(loading){
+ $('canvas-loading').hidden=!loading;
+ $('canvas-area').setAttribute('aria-busy',String(loading));
 }
 function editableStyleWords(selection=selectedItems()){
  const local=currentLocalRegister();
@@ -840,6 +937,8 @@ function updateFormatState(){
  updateLinkControls();
  refreshLocalEditor();
  const selection=selectedItems();
+ updateEditingContext();
+ $('save-personal-word').disabled=!personalSpelling();
  const local=currentLocalRegister();
  const focused=local?local.items.find(item=>item.id===localSelectedId):selection.length===1?selection[0]:null;
  const clip=['clipart','image'].includes(focused?.type)?focused:null;
@@ -872,8 +971,8 @@ async function ensureArtworkCatalog(){
  artworkEntries=data.artworks;artworkById=new Map(artworkEntries.map(a=>[a.id,a]));
  return artworkEntries;
 }
-function displayArtworkGrid(filter=''){
- const root=$('artwork-grid');root.replaceChildren();
+function displayArtworkGrid(filter='',root=$('artwork-grid'),choose=chooseInsertArtwork){
+ root.replaceChildren();
  const term=filter.trim().toLowerCase();
  for(const art of artworkEntries||[]){
   if(term&&!`${art.name} ${art.category} ${art.id}`.toLowerCase().includes(term))continue;
@@ -882,9 +981,14 @@ function displayArtworkGrid(filter=''){
   const img=document.createElement('img');img.src='/artwork/'+art.file;img.loading='lazy';img.alt='';
   const label=document.createElement('span');label.textContent=art.name;
   button.append(img,label);
-  button.onclick=()=>chooseInsertArtwork(art);
+  button.onclick=()=>choose(art);
   button.setAttribute('aria-pressed',String(insertDraft?.object?.artwork_id===art.id));
   root.append(button);
+ }
+ if(!root.childElementCount){
+  const message=document.createElement('p');message.className='artwork-empty';
+  message.setAttribute('role','status');message.textContent='No artwork matches this search.';
+  root.append(message);
  }
 }
 $('insert-clipart').onclick=()=>beginInsertSheet('clipart');
@@ -1202,6 +1306,11 @@ async function runInsertPreview(d,version){
   const page=pages.find(p=>p.columns.some(c=>c.placements.some(pos=>pos.id===d.object.id)));
   if(!page)throw Error('The object does not fit on the document');
   const position=page.columns.flatMap(c=>c.placements).find(pos=>pos.id===d.object.id);
+  if(d.kind==='table'){
+   const errors=(position.table?.cells||[]).filter(cell=>cell.error).map(cell=>
+    String.fromCharCode(65+cell.column)+(cell.row+1)+': '+cell.error);
+   $('table-errors').textContent=errors.join(' · ');$('table-errors').hidden=!errors.length;
+  }
   showDraftPage(d,page,position);
   $('insert-preview-status').textContent='Preview on page · changes are not saved';
   if((d.textVersion||0)!==(d.textAppliedVersion||0))return;
@@ -1333,13 +1442,18 @@ async function runInsertPreview(d,version){
  
 function glyphKeyRows(container,group,columns,accept){
  container.replaceChildren();
- const signs=glyphGroups[group];
+ const query=container.id==='keys'?$('sign-search').value:$('insert-sign-search').value;
+ const signs=findKeyboardSigns(glyphGroups,group,query);
+ if(container.id==='keys')$('sign-search-count').textContent=query?signs.length+(signs.length===1?' sign':' signs'):'';
  for(let i=0;i<signs.length;i+=columns){
   const row=document.createElement('div');row.className='key-row';
   for(const sign of signs.slice(i,i+columns)){
    const key=document.createElement('button');key.type='button';key.className='key';
    key.append(facingSignNode(sign.glyph,'key-glyph'));
-   key.title=sign.name?sign.code+' · '+sign.name:sign.code;key.setAttribute('aria-label',sign.name?sign.code+' '+sign.name:sign.code);
+   key.title=keyboardSignLabel(sign);key.setAttribute('aria-label',keyboardSignLabel(sign));
+   const label=document.createElement('small');label.className='key-label';
+   label.textContent=UNILITERAL_READINGS[sign.code]||sign.unicode_name?.replace('EGYPTIAN HIEROGLYPH ','')||sign.code;
+   key.append(label);
    key.onclick=()=>accept(sign.glyph);row.append(key);
   }
   container.append(row);
@@ -1356,7 +1470,7 @@ function numeralKeyRow(container,accept){
 }
 function drawInsertGlyphs(){
  const tabs=$('insert-glyph-tabs');tabs.replaceChildren();
- for(const [group,label] of [['unilaterals','Uni'],['bilaterals','Bi'],['trilaterals','Tri'],['others','Other']]){
+ for(const [group,label] of [['unilaterals','Unilaterals'],['bilaterals','Bilaterals'],['trilaterals','Trilaterals'],['others','Other']]){
   const b=document.createElement('button');b.type='button';b.textContent=label;
   b.setAttribute('aria-pressed',String(group===draftGlyphTab));
   b.onclick=()=>{draftGlyphTab=group;drawInsertGlyphs();};tabs.append(b);
@@ -1365,6 +1479,8 @@ function drawInsertGlyphs(){
  glyphKeyRows($('insert-glyph-keys'),draftGlyphTab,Math.min(9,columnCount()),sign=>typeDraftGlyph(sign));
 }
 $('insert-glyph-backspace').onclick=()=>typeDraftGlyph('',true);
+$('sign-search').oninput=()=>drawKeys();
+$('insert-sign-search').oninput=()=>drawInsertGlyphs();
 
 function scheduleInsertTableSpec(){
  const d=insertDraft;
@@ -1609,7 +1725,13 @@ function localLinkSources(scope=currentLocalRegister()){
 }
 function localObjectName(item){
  if(item.type==='word')return item.signs.join('');
- return item.asset_snapshot?.name||item.name||item.artwork_id||item.type;
+ return item.asset_snapshot?.name||item.name||artworkById.get(item.artwork_id)?.name||item.artwork_id||
+  (item.type==='register'?'Register ('+item.items.length+' items)':item.type);
+}
+function markLocalInputTarget(node){
+ const active=localDocumentId===doc?.id&&localPath.length>0&&node.dataset.registerPath===JSON.stringify(localPath);
+ node.classList.toggle('local-word-hit',Boolean(active&&node.classList.contains('register-word')));
+ node.classList.toggle('local-writing-hit',Boolean(active&&(node.classList.contains('table-object')||node.classList.contains('cartouche-object'))));
 }
 function refreshLocalEditor(){
  scheduleLinkHandle();
@@ -1621,7 +1743,7 @@ function refreshLocalEditor(){
  $('insert-register').disabled=!doc;
  $('register-wrap').disabled=Boolean(local);
  for(const id of ['register-unwrap','register-edit-content','register-write'])$(id).disabled=!selectedRegister()||Boolean(local);
- if(!local){if(localPath.length)resetLocalEditor();for(const node of $('pages').querySelectorAll('.local-selected,.local-word-hit'))node.classList.remove('local-selected','local-word-hit');return;}
+ if(!local){if(localPath.length)resetLocalEditor();for(const node of $('pages').querySelectorAll('.local-selected,.local-word-hit,.local-writing-hit'))node.classList.remove('local-selected','local-word-hit','local-writing-hit');return;}
  if((localRangeAnchor||localRangeFocus)&&!localRangeWords(local).length){localRangeAnchor=null;localRangeFocus=null;}
  const rangeWords=localRangeWords(local);
  const key=doc.id+':'+doc.revision+':'+localPath.join('/')+':'+localSelectedId+':'+(localCell?.cellId||'')+':'+localRangeAnchor+':'+localRangeFocus;
@@ -1634,7 +1756,7 @@ function refreshLocalEditor(){
     localCell=null;localNestedWrite=false;
    }
   }
-  $('local-depth').textContent='Register level '+localPath.length+' · '+local.items.length+' objects'+(rangeWords.length>1?' · '+rangeWords.length+' words selected':'');
+  $('local-depth').textContent=$('editing-scope').textContent.split(' · ')[0]+' · '+local.items.length+(local.items.length===1?' item':' items')+(rangeWords.length>1?' · '+rangeWords.length+' words selected':'');
   const list=$('local-object');list.replaceChildren(new Option('Choose an item…',''));
   for(const [i,item] of local.items.entries())list.add(new Option((i+1)+'. '+localObjectName(item),item.id));
   list.value=localSelectedId||'';
@@ -1662,8 +1784,8 @@ function refreshLocalEditor(){
    targets.add(new Option(localObjectName(other),other.id));
   const link=local.relations.find(r=>r.source_id===item?.id);
   targets.value=link?.target_id||'';
-  $('local-link-kind').value=link?.kind||(item?.type==='word'?'label':'attached');
-  $('local-link-x').value=(link?.anchor.x??.5)*100;$('local-link-y').value=(link?.anchor.y??0)*100;
+  setRelationOptions($('local-link-kind'),item,link?.kind);
+  $('local-link-x').value=displayPercent(link?.anchor.x??.5);$('local-link-y').value=displayPercent(link?.anchor.y??0);
   $('local-link-save').disabled=!item||!['word','clipart','image','register'].includes(item.type);
   const sources=localLinkSources(local),sourceIds=new Set(sources.map(w=>w.id));
   const links=local.relations.filter(r=>sourceIds.has(r.source_id));
@@ -1673,7 +1795,7 @@ function refreshLocalEditor(){
  for(const node of $('pages').querySelectorAll('[data-register-path]')){
   const active=node.dataset.registerPath===JSON.stringify(localPath)&&(node.dataset.childId===localSelectedId||rangeWords.some(w=>w.id===node.dataset.childId));
   node.classList.toggle('local-selected',active);
-  node.classList.toggle('local-word-hit',node.classList.contains('register-word')&&node.dataset.registerPath===JSON.stringify(localPath));
+  markLocalInputTarget(node);
   if(node.classList.contains('table-object'))for(const cell of node.querySelectorAll('.table-cell-view'))
    cell.classList.toggle('active',active&&localCell?.id===localSelectedId&&
     Number(cell.dataset.row)===localCell.row&&Number(cell.dataset.column)===localCell.column);
@@ -1708,13 +1830,14 @@ function localHitAtPoint(root,x,y,wordsOnly=false){
  return hits.at(-1)||null;
 }
 function selectLocalAtPoint(root,event){
- const direct=event.target?.closest('.local-word-hit');
+ const direct=event.target?.closest(event.shiftKey?'.local-word-hit':'.local-word-hit,.local-writing-hit');
  const hit=direct&&direct.dataset.registerPath===JSON.stringify(localPath)?direct:
   localHitAtPoint(root,event.clientX,event.clientY,Boolean(event.shiftKey));
  if(event.shiftKey&&!hit)return;
  if(!selectLocalItem(hit?.dataset.childId||null,Boolean(event.shiftKey)))return;
  if(hit?.classList.contains('table-object')){
-  const cell=[...hit.querySelectorAll('.table-cell-view')].find(n=>{
+  const directCell=event.target?.closest('.table-cell-view');
+  const cell=directCell&&hit.contains(directCell)?directCell:[...hit.querySelectorAll('.table-cell-view')].find(n=>{
    const b=n.getBoundingClientRect();
    return event.clientX>=b.left&&event.clientX<=b.right&&event.clientY>=b.top&&event.clientY<=b.bottom;
   });
@@ -1725,17 +1848,17 @@ function selectLocalAtPoint(root,event){
    if(entry){localCell={id:table.id,row,column,cellId:entry.id};localNestedWrite=true;updateFormatState();openNestedKeyboard();}
   }
  }else if(hit?.classList.contains('cartouche-object')){
-  localNestedWrite=true;openNestedKeyboard();
+  localNestedWrite=true;updateFormatState();openNestedKeyboard();
  }
 }
-// Capture the real local word target before the enclosing paper can route
+// Capture the real local writing target before the enclosing paper can route
 // the event to the root register. Do not override a visual link pick.
 $('pages').addEventListener('click',event=>{
  if(pendingLinkPick||linkPlacement||suppressWordClick||suppressPaperClick||!currentLocalRegister())return;
- const node=event.target.closest('.local-word-hit');
+ const node=event.target.closest('.local-word-hit,.local-writing-hit');
  if(!node||node.dataset.registerPath!==JSON.stringify(localPath))return;
  event.stopPropagation();
- selectLocalItem(node.dataset.childId,Boolean(event.shiftKey));
+ selectLocalAtPoint(linkNode([],localPath[0]),event);
 },true);
 $('pages').addEventListener('dblclick',event=>{
  if(pendingLinkPick||linkPlacement||suppressWordClick||!currentLocalRegister())return;
@@ -1749,7 +1872,7 @@ function editLocalSelection(){
  const item=local?.items.find(i=>i.id===localSelectedId);
  if(item?.type==='register'){localPath=[...localPath,item.id];localSelectedId=null;localRangeAnchor=null;localRangeFocus=null;localCell=null;localNestedWrite=false;updateFormatState();renderComposer();return;}
  if(item?.type==='table'){
-  if(localCell?.id!==item.id){status('Tap a cell on the papyrus first',true);return;}
+  if(localCell?.id!==item.id){status('Choose a cell on the papyrus first',true);return;}
   localNestedWrite=true;openNestedKeyboard();return;
  }
  if(item?.type==='cartouche'){localNestedWrite=true;openNestedKeyboard();return;}
@@ -1876,13 +1999,13 @@ async function insertChildRegister(){
 $('local-load-art').onclick=async()=>{
  try{
   await ensureArtworkCatalog();
-  const list=$('local-art-choice');list.replaceChildren(new Option('Choose artwork…',''));
-  for(const asset of artworkEntries)list.add(new Option(asset.name,asset.id));
-  list.hidden=false;$('local-add-art').hidden=false;
+  $('local-art-picker').hidden=false;
+  displayArtworkGrid($('local-art-search').value,$('local-art-grid'),insertLocalArtwork);
  }catch(e){status('Catalogue: '+e.message,true);}
 };
-$('local-add-art').onclick=async()=>{
- const art=artworkById.get($('local-art-choice').value),local=currentLocalRegister();
+$('local-art-search').oninput=e=>displayArtworkGrid(e.target.value,$('local-art-grid'),insertLocalArtwork);
+async function insertLocalArtwork(art){
+ const local=currentLocalRegister();
  if(!art||!local)return;
  const path=localPath.join('/'),identity=doc.id,revision=doc.revision;
  try{
@@ -1895,10 +2018,10 @@ $('local-add-art').onclick=async()=>{
   const index=scope.items.length;
   if(await editLocal({op:'insert_clipart',artwork_id:art.id,embedded,width_mm:width,index,fixed_size:true})){
    const child=currentLocalRegister()?.items[index];
-   if(child?.type==='clipart'){selectLocalItem(child.id);closePanels();}
+   if(child?.type==='clipart'){selectLocalItem(child.id);$('local-art-picker').hidden=true;}
   }
  }catch(e){status('Artwork: '+e.message,true);}
-};
+}
 $('local-image-choose').onclick=()=>$('local-image-file').click();
 $('local-image-file').addEventListener('change',async event=>{
  const file=event.target.files?.[0];event.target.value='';
@@ -1914,7 +2037,7 @@ $('local-image-file').addEventListener('change',async event=>{
   const width=localArtworkWidth(scope,image.pixel_width/image.pixel_height,12);
   if(await editLocal({op:'insert_image',...image,width_mm:width,index,fixed_size:true})){
    const child=currentLocalRegister()?.items[index];
-   if(child?.type==='image'){selectLocalItem(child.id);closePanels();}
+   if(child?.type==='image')selectLocalItem(child.id);
    status('Image added to register');
   }
  }catch(error){status('Image: '+error.message,true);}
@@ -2001,6 +2124,7 @@ function scheduleLinkHandle(){
  if(linkHandleFrame)return;
  linkHandleFrame=requestAnimationFrame(()=>{
   linkHandleFrame=0;
+  positionKeyboardLauncher();
   if(linkDrag)return;
   const handle=$('linked-move-handle'),resize=$('linked-resize-handle'),mode=selectedComposition();
   const source=mode&&linkNode(mode.path,mode.source),target=mode?.target&&linkNode(mode.path,mode.target);
@@ -2125,13 +2249,14 @@ function beginLinkPlacement(path,source){
  if(!relation)return;
  linkPlacement={documentId:doc.id,revision:doc.revision,path:path.slice(),source,target:relation.target_id};
  closePanels();drawSelectionHandles();updateObjectQuickActions();scheduleLinkHandle();
- status('Tap the desired upper-left position of the linked item; Escape cancels');
+ status('Choose the upper-left position of the linked item; Escape cancels');
 }
 $('local-link-place').onclick=()=>beginLinkPlacement(localPath,localSelectedId);
 $('link-place').onclick=()=>beginLinkPlacement([],selectedId);
 $('pages').addEventListener('click',event=>{
  const mode=linkPlacement;if(!mode)return;
  event.preventDefault();event.stopImmediatePropagation();
+ visualPickClickUntil=performance.now()+500;
  linkPlacement=null;drawSelectionHandles();updateObjectQuickActions();
  if(!doc||mode.documentId!==doc.id||mode.revision!==doc.revision){status('Document changed; choose Place again',true);return;}
  const path=JSON.stringify(mode.path);
@@ -2152,6 +2277,11 @@ $('pages').addEventListener('click',event=>{
  const x=(event.clientX-box.left)/box.width,y=(event.clientY-box.top)/box.height;
  if(x< -2||x>3||y< -2||y>3){status('The requested anchor is outside the allowed range',true);return;}
  void commitLinkAnchor(mode,x,y);
+},true);
+$('pages').addEventListener('dblclick',event=>{
+ // Browsers can synthesize a double-click from two separate target picks.
+ // The consumed placement click must not then open the target's inspector.
+ if(performance.now()<visualPickClickUntil){event.preventDefault();event.stopImmediatePropagation();}
 },true);
 document.addEventListener('keydown',event=>{
  if(event.key==='Escape'&&linkPlacement){linkPlacement=null;drawSelectionHandles();updateObjectQuickActions();scheduleLinkHandle();status('Link placement canceled');}
@@ -2236,12 +2366,29 @@ $('relation-unlink').onclick=async()=>{
  if(await (path.length?editLocal(command):apply(command,()=>doc?.id===identity&&doc.revision===revision)))
   status('Relationships removed');
 };
+function displayPercent(value){return Math.round(value*10000)/100;}
+function setRelationOptions(control,item,kind=null){
+ const options=item?.type==='word'?[['label','Label'],['speech','Speech'],['describes','Description']]:
+  [['attached','Attached'],['contained','Contained']];
+ const previous=control.value;
+ control.replaceChildren(...options.map(([value,label])=>new Option(label,value)));
+ control.value=options.some(([value])=>value===(kind||previous))?(kind||previous):options[0][0];
+}
+let relationFieldsKey='';
 function updateLinkControls(){
  if(!linkTarget||!doc||linkTarget.documentId!==doc.id||!objectById(linkTarget.objectId))linkTarget=null;
- const target=linkTarget?objectById(linkTarget.objectId):null;
  const selected=selectedItems();
  const item=selected.length===1?selected[0]:null;
  const existing=item&&(doc?.relations||[]).find(r=>r.source_id===item.id);
+ const key=doc?.id+':'+doc?.revision+':'+item?.id;
+ if(relationFieldsKey!==key){
+  relationFieldsKey=key;
+  setRelationOptions($('link-kind'),item,existing?.kind);
+  $('link-x').value=displayPercent(existing?.anchor.x??.5);
+  $('link-y').value=displayPercent(existing?.anchor.y??0);
+  if(existing)linkTarget={documentId:doc.id,objectId:existing.target_id};
+ }
+ const target=linkTarget?objectById(linkTarget.objectId):null;
  $('link-target-name').textContent=target?(target.type==='clipart'?(target.asset_snapshot?.name||artworkById.get(target.artwork_id)?.name||target.artwork_id):target.name||target.type)+' · '+(logicalIndexById.get(target.id)+1):'No target selected';
  $('link-target').disabled=!item||!['clipart','image','register'].includes(item.type);
  $('graphic-link-pick').disabled=!item||!['clipart','image','register'].includes(item.type)||Boolean(existing)||Boolean(currentLocalRegister());
@@ -2264,7 +2411,7 @@ $('link-load').onclick=()=>{
  const relation=(doc?.relations||[]).find(r=>r.source_id===item?.id);
  if(!relation)return;
  linkTarget={documentId:doc.id,objectId:relation.target_id};
- $('link-kind').value=relation.kind;$('link-x').value=relation.anchor.x*100;$('link-y').value=relation.anchor.y*100;
+ setRelationOptions($('link-kind'),item,relation.kind);$('link-x').value=displayPercent(relation.anchor.x);$('link-y').value=displayPercent(relation.anchor.y);
  updateLinkControls();
 };
 $('link-apply').onclick=async()=>{
@@ -2275,7 +2422,7 @@ $('link-apply').onclick=async()=>{
  const relation={source_id:item.id,target_id:target.id,kind,
   anchor:{x:Number($('link-x').value)/100,y:Number($('link-y').value)/100}};
  const relations=[...(doc.relations||[]).filter(r=>r.source_id!==item.id),relation];
- if(await apply({op:'set_document',relations})){closePanels();status('Link saved');}
+ if(await apply({op:'set_document',relations}))status('Link saved');
 };
 $('link-remove').onclick=async()=>{
  const item=selectedItems()[0];
@@ -2518,6 +2665,9 @@ function nestedDragHorizontalPosition(original,placement,column,deltaX,direction
  return {x_offset_mm:Math.round(Math.max(-2000,Math.min(2000,leading))*10)/10};
 }
 function beginObjectDrag(e,placement,column,page,node){
+ // Local input and link placement own the gesture. Capturing it here used
+ // to select the enclosing register on pointerup and discard its local path.
+ if(linkPlacement||pendingLinkPick||currentLocalRegister()&&localPath[0]===placement.id)return;
  if(e.button!==0||e.target.closest('.art-resize,.table-cell-view'))return;
  const original=objectById(placement.id);
  if(!original||insertDraft)return;
@@ -2717,6 +2867,7 @@ function chooseColour(value){
  const colour=normalizeColour(value);
  if(!colour||!editableStyleWords().length)return false;
  selectedColour=colour;$('color-hex').removeAttribute('aria-invalid');
+ $('color-error').hidden=true;
  refreshColourState();styleSelected({color:colour});return true;
 }
 function setColourMode(mode){
@@ -2728,6 +2879,7 @@ function setColourMode(mode){
 $('color-picker').onclick=()=>{
  if($('color-picker').disabled)return;
  setColourMode('egyptian');setFormatView('colors');refreshColourState();
+ $('color-error').hidden=true;$('color-hex').removeAttribute('aria-invalid');
  $('color-back').focus({preventScroll:true});
 };
 $('color-back').onclick=()=>{setFormatView('main');$('color-picker').focus({preventScroll:true});};
@@ -2736,15 +2888,18 @@ $('color-spectrum').onclick=()=>setColourMode('spectrum');
 $('color-custom').oninput=e=>chooseColour(e.target.value);
 $('color-hex').onchange=e=>{
  const value=normalizeColour(e.target.value);
- if(!value){e.target.setAttribute('aria-invalid','true');return;}
+ if(!value){e.target.setAttribute('aria-invalid','true');$('color-error').hidden=false;return;}
  chooseColour(value);e.target.value=value.toUpperCase();
 };
 $('color-hex').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur();}});
 function status(text,error=false){
- $('state').textContent=text;
- $('state').style.color=error?'#a72828':'#406c68';
- $('library-state').textContent=text;
- $('library-state').classList.toggle('error',error);
+ if(editorScreen.hidden){
+  $('library-state').textContent=text;
+  $('library-state').classList.toggle('error',error);
+ }else{
+  $('state').textContent=text;
+  $('state').style.color=error?'#a72828':'#406c68';
+ }
 }
 function showLibraryError(message=''){
  const el=$('library-error');el.hidden=!message;el.textContent=message;
@@ -2759,11 +2914,14 @@ function showLibrary(){
  selectedId=null;selectionAnchorId=null;selectionFocusId=null;selectedTableCell=null;editingId=null;buffer=[];doc=null;caretIndex=0;layoutCache=null;canUndo=false;canRedo=false;updateHistoryState();
  clearPageVirtualization();$('pages').replaceChildren();closePanels();showLibraryError();
  document.title='MdwNfr — Documents';
+ personalEditingValue=null;
+ status(ready?'Ready':'Preparing editor…');
 }
 function showEditor(){
  if(insertDraft)closeInsertSheet();
  libraryScreen.hidden=true;editorScreen.hidden=false;closePanels();
  document.title='MdwNfr — '+doc.name;
+ personalEditingValue=null;$('composition-result').textContent='';$('color-error').hidden=true;status('Loading document…');setCanvasLoading(true);
  requestAnimationFrame(()=>window.dispatchEvent(new Event('mdwnfr-editor-open')));
 }
 function setLibraryBusy(value){
@@ -3130,7 +3288,7 @@ function resolveZoom(layout){
 function refreshZoomOptions(){
  const selector=$('zoom');
  const options=doc?.surface==='papyrus'
- ?[['fit-height','Fit Height']]
+ ?[['1','100%'],['fit-height','Fit Height'],['fit-width','Fit Width'],['1.5','150%'],['2','200%']]
  :[['fit-page','Fit Page'],['fit-width','Fit Page Width'],['1','100%'],['1.5','150%'],['2','200%']];
  selector.replaceChildren();for(const [value,label] of options){const opt=document.createElement('option');opt.value=value;opt.textContent=label;selector.append(opt);}
  if(!options.some(([value])=>value===zoomChoice))zoomChoice=options[0][0];
@@ -3690,13 +3848,24 @@ function refreshVisualLinkTargets(){
  for(const node of $('pages').querySelectorAll('[data-id],[data-register-path]')){
   const local=Boolean(mode?.path.length);
   const id=local?(node.dataset.registerPath===key?node.dataset.childId:null):node.dataset.id;
-  node.classList.toggle('visual-link-target',Boolean(scope&&id&&ids.has(id)));
+  const eligible=Boolean(scope&&id&&ids.has(id));
+  let distant=false;
+  if(eligible&&!mode.text){
+   const a=linkNode(mode.path,mode.sources[0])?.getBoundingClientRect(),b=node.getBoundingClientRect();
+   const x=a&&b.width?(a.left-b.left)/b.width:Infinity,y=a&&b.height?(a.top-b.top)/b.height:Infinity;
+   distant=x< -2||x>3||y< -2||y>3;
+  }
+  node.classList.toggle('visual-link-target',eligible);
+  node.classList.toggle('link-target-too-far',eligible&&distant);
+  if(eligible)node.title=distant?'Move the source closer before linking':'Choose as link target';
  }
 }
 function cancelSemanticLinkPick(){
  pendingLinkPick=null;
  $('pages').classList.remove('choosing-link-target','committing-link-target');
- for(const node of $('pages').querySelectorAll('.visual-link-target'))node.classList.remove('visual-link-target');
+ for(const node of $('pages').querySelectorAll('.visual-link-target')){
+  node.classList.remove('visual-link-target','link-target-too-far');node.removeAttribute('title');
+ }
  drawSelectionHandles();updateObjectQuickActions();scheduleLinkHandle();
 }
 function beginVisualLinkPick(sources,path=[],retarget=false){
@@ -3710,7 +3879,8 @@ function beginVisualLinkPick(sources,path=[],retarget=false){
  pendingLinkPick={id:doc.id,revision:doc.revision,path:path.slice(),sources:sources.map(w=>w.id),text,retarget};
  $('pages').classList.add('choosing-link-target');
  refreshVisualLinkTargets();drawSelectionHandles();updateObjectQuickActions();scheduleLinkHandle();
- status('Tap an image, artwork or register to link the selection; Escape cancels');
+ status(text?'Choose an image, artwork or register; Adjust will place the text. Escape cancels':
+  'Choose a nearby image, artwork or register. Gray targets are too far away; move the source closer first. Escape cancels');
 }
 function beginSemanticLinkPick(){
  const local=currentLocalRegister();
@@ -3751,6 +3921,7 @@ document.addEventListener('click',async e=>{
  const mode=pendingLinkPick;
  if(!mode||!e.target.closest('#pages'))return;
  e.preventDefault();e.stopImmediatePropagation();
+ visualPickClickUntil=performance.now()+500;
  if(mode.committing)return;
  const valid=()=>pendingLinkPick===mode&&Boolean(visualLinkScope(mode));
  const scope=visualLinkScope(mode);
@@ -3829,11 +4000,14 @@ document.addEventListener('keydown',e=>{
 $('adjust-document').onclick=async()=>{
  if(!doc||insertDraft)return;
  const id=doc.id,revision=doc.revision,button=$('adjust-document');
+ const before=new Map(doc.items.map(item=>[item.id,JSON.stringify(item)]));
  button.disabled=true;
  try{
   if(await apply({op:'adjust_document'},()=>doc?.id===id&&doc.revision===revision)){
-   status('Document composition adjusted');closePanels();
-  }
+   const count=doc.items.filter(item=>before.get(item.id)!==JSON.stringify(item)).length;
+   $('composition-result').textContent=count+' document '+(count===1?'item updated.':'items updated.')+' Review highlighted text conflicts.';
+   status('Adjusted supported figure proportions and linked text. Review any highlighted text conflicts.');
+  }else if(doc?.id===id&&doc.revision===revision)$('composition-result').textContent='No changes needed for the supported figure and text-link constraints. Pure text flows automatically.';
  }finally{button.disabled=false;}
 };
 function updateObjectQuickActions(){
@@ -3977,7 +4151,14 @@ function renderComposer(){
  toggle.setAttribute('aria-pressed',String(wordSuggestionsEnabled));
  $('word-suggestions-state').textContent=wordSuggestionsEnabled?'On':'Off';
  $('backspace').disabled=!buffer.length;
- $('save-personal-word').disabled=!buffer.length;
+ $('save-personal-word').disabled=!personalSpelling();
+ $('keyboard-help').textContent=personalEditingValue?
+  'Edit the spelling with the signs below, then choose a candidate to save it to My Words. Escape cancels.':
+  'Choose signs, then choose a spelling to insert the word. Backspace erases the pending spelling.';
+ $('word-suggestions-toggle').title=wordSuggestionsEnabled?'Dictionary suggestions are on':'Dictionary suggestions are off. Choose your spelling to insert it.';
+ $('backspace').title='Erase one pending sign. Select document text to delete it.';
+ $('candidate-count').textContent=buffer.length?'Your spelling':'';
+ updateEditingContext();
  // The exact spelling is the only draft display and is always first.
  // Prediction never commits a word to the document.
  showSuggestions(buffer.length?[{signs:buffer.slice(),source:'user',direct:!wordSuggestionsEnabled}]:[]);
@@ -3988,6 +4169,7 @@ function renderComposer(){
   if(current!==predVersion||!wordSuggestionsEnabled)return;
   for(const candidate of answer.suggestions)
    if(candidate.source!=='user')strip.append(suggestionButton(candidate));
+  $('candidate-count').textContent=strip.childElementCount+(strip.childElementCount===1?' spelling':' spellings');
  }).catch(e=>{if(current===predVersion)status('Prediction: '+e.message,true);});
 }
 function suggestionButton(candidate){
@@ -4005,6 +4187,18 @@ function suggestionButton(candidate){
   candidate.source_tier==='lemma_linked'?'Use verified lemma-linked spelling ':'Use unverified spelling ';
  button.setAttribute('aria-label',provenance+candidate.signs.join(''));
  button.title=provenance.trim();
+ const detail=document.createElement('small');detail.className='candidate-detail';
+ const reference=candidate.lexicon_ref;
+ const identity=candidate.lemma||'';
+ const source=candidate.source==='user'?'Your spelling':candidate.source==='personal'?'My Words':
+  rtc?'Ramses · unlinked':candidate.lexical_identity_verified&&identity?'Lemma '+identity:
+  candidate.source_tier==='unlinked_attestation'?'Attested · unresolved lemma':'Dictionary';
+ const reading=candidate.signs.map(sign=>{
+  const entry=glyphGroups.unilaterals.find(item=>item.glyph===sign);
+  return entry?UNILITERAL_READINGS[entry.code]||'':'';
+ });
+ detail.textContent=source+(reading.every(Boolean)?' · signs: '+reading.join(''):identity?'':' · '+candidate.signs.length+' signs');
+ button.append(detail);button.title+=' · '+detail.textContent+(typeof reference==='string'?' · '+reference:'');
  button.onclick=()=>commit(candidate);
  return button;
 }
@@ -4026,34 +4220,49 @@ function renderPersonalWords(){
   const editButton=document.createElement('button');editButton.type='button';editButton.textContent='Edit';
   editButton.setAttribute('aria-label','Edit personal word '+entry.signs);
   editButton.onclick=async()=>{
-   const response=await modal({title:'Edit personal word',initialValue:entry.signs,action:'Save word'});
-   if(!response.confirmed)return;
-   if(!/^[\u{13000}-\u{1342F}]+$/u.test(response.value)){
-    status('My Words accepts verified hieroglyphic Unicode only',true);return;
-   }
-   try{await queueProfileChange({op:'replace-word',previous:entry.signs,spelling:response.value});
-    renderPersonalWords();renderComposer();}
-   catch(e){status('My Words: '+e.message,true);}
+   personalEditingValue=entry.signs;buffer=Array.from(entry.signs);
+   switchPanel('keyboard');renderComposer();
   };
   const removeButton=document.createElement('button');removeButton.type='button';removeButton.textContent='Delete';
   removeButton.setAttribute('aria-label','Remove personal word '+entry.signs);
   removeButton.onclick=async()=>{
+   const choice=await modal({title:'Remove personal spelling?',
+    description:'Remove this spelling from My Words on this device? Document text is kept. This dictionary removal has no Undo.',
+    action:'Remove spelling',destructive:true});
+   if(!choice.confirmed)return;
    try{await queueProfileChange({op:'delete-word',spelling:entry.signs});renderPersonalWords();renderComposer();}
    catch(e){status('My Words: '+e.message,true);}
   };
   row.append(spelling,editButton,removeButton);target.append(row);
  }
 }
-$('save-personal-word').onclick=async()=>{
- if(!buffer.length)return;
- const value=buffer.join('');
- try{await queueProfileChange({op:'add-word',spelling:value});}
+function personalSpelling(){
+ if(buffer.length)return buffer.join('');
+ const words=editableStyleWords();
+ return words.length===1?words[0].signs.join(''):'';
+}
+async function savePersonalSpelling(value){
+ if(!value)return;
+ const previous=personalEditingValue;
+ if(!previous&&writingProfile.personal_entries.some(entry=>entry.signs===value)){
+  status('This spelling is already in My Words');return;
+ }
+ try{await queueProfileChange(previous?{op:'replace-word',previous,spelling:value}:{op:'add-word',spelling:value});}
  catch(e){status('Personal word not saved: '+e.message,true);return;}
- status('Saved to My Words');
+ personalEditingValue=null;
+ status(previous?'Personal spelling updated':'Saved to My Words');
  if(!$('personal-words-list').hidden)renderPersonalWords();
  renderComposer();
-};
+ if(previous){buffer=[];renderComposer();switchPanel('format');$('personal-words-list').hidden=false;renderPersonalWords();}
+}
+$('save-personal-word').onclick=()=>savePersonalSpelling(personalSpelling());
+document.addEventListener('keydown',event=>{
+ if(event.key==='Escape'&&personalEditingValue){
+  personalEditingValue=null;buffer=[];renderComposer();status('Personal spelling edit canceled');
+ }
+});
 async function commit(candidate){
+ if(personalEditingValue){await savePersonalSpelling(candidate?.signs?.join(''));return;}
  if(commitPending||!doc||!candidate?.signs?.length)return;
  commitPending=true;
  try{
@@ -4127,10 +4336,11 @@ function headingSelection(){
 function updateHeadingControl(){
  const {words,profile}=headingSelection(),control=$('heading-role');
  const supported=profile?.period==='middle-kingdom';
- const role=words.length&&words.every(w=>(w.heading||'')===(words[0].heading||''))?(words[0].heading||''):'mixed';
+ const role=!words.length?'none':words.every(w=>(w.heading||'')===(words[0].heading||''))?(words[0].heading||''):'mixed';
  control.replaceChildren(new Option('Normal text',''));
  if(supported)control.add(new Option('Rubric — section heading','rubric'));
  if(role==='mixed')control.add(new Option('Mixed selection','mixed'));
+ if(role==='none')control.add(new Option('Select text','none'));
  control.value=role;
  control.disabled=!supported||!words.length;
 }
@@ -4188,14 +4398,14 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden&&doc)flushA
 window.addEventListener('pagehide',()=>{if(doc)flushAutosave().catch(()=>{});});
 
 // All modal completion paths settle the promise; cancel/outside/Escape never mutate the DB.
-function modal({title,description='',action='Continue',initialValue=null,destructive=false}){
+function modal({title,description='',action='Continue',initialValue=null,destructive=false,inputLabel='Document name'}){
  return new Promise(resolve=>{
   const bg=$('dialog-backdrop'),ok=$('dialog-ok'),cancel=$('dialog-cancel'),input=$('dialog-input');
   const previousFocus=document.activeElement;
   $('dialog-title').textContent=title;$('dialog-desc').textContent=description;
   ok.textContent=action;ok.classList.toggle('danger',destructive);
   input.hidden=initialValue===null;input.value=initialValue??'';
-  input.setAttribute('aria-label',title==='Paste'?'Paste hieroglyphic text':'Document name');
+  input.setAttribute('aria-label',title==='Paste'?'Paste hieroglyphic text':inputLabel);
   bg.classList.remove('hidden');
   function finish(confirmed){
    if(confirmed&&initialValue!==null&&!input.value.trim()){
@@ -4320,8 +4530,11 @@ $('library-import-file').onchange=async event=>{
  if(!file||!ready||libraryBusy)return;
  setLibraryBusy(true);showLibraryError();
  try{
+  if(/\.(pdf|docx?)$/i.test(file.name))throw Error('Choose an editable .mdwnfr or .json backup. PDF and Word import are not available.');
   if(file.size>BACKUP_MAX_BYTES)throw Error('Backup exceeds the 120 MiB file limit');
-  const value=JSON.parse(await file.text());
+  let value;
+  try{value=JSON.parse(await file.text());}
+  catch{throw Error('This file is not a readable MdwNfr backup. Export an editable .mdwnfr file and try again.');}
   // The raw form is supported for emergency backups produced by MdwNfr.
   const record=value?.format===BACKUP_FORMAT&&value.schema===1?value.document:value;
   if(record?.schema!==1||!Array.isArray(record?.items))

@@ -72,6 +72,7 @@ jobs:
           # Preserve a nonzero exit code for any failure; report all blockers.
           failed=()
           for script in \
+            qa/test_desktop_qa_browser.mjs \
             qa/test_document_backup.mjs \
             qa/test_object_gestures.mjs \
             qa/test_bird_visual_browser.mjs \

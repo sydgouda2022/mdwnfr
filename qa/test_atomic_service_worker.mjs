@@ -12,11 +12,15 @@ const previous='mdwnfr-offline-1111111111111111';
 const entries=new Map([[previous,new Map([['/index.html','KNOWN_GOOD']])]]);
 const handlers=new Map();
 const dig=b=>createHash('sha256').update(b).digest('hex');
+const publication=JSON.parse(fs.readFileSync(new URL('../dist/offline-assets.json',import.meta.url),'utf8'));
+const publishedPaths=publication.assets.map(record=>record.path);
+assert.equal(new Set(publishedPaths).size,publishedPaths.length,
+ 'The actual packaged inventory must contain each physical path exactly once');
 const assets=[
  {path:'/index.html',bytes:4,sha256:dig('HOME')},
  {path:'/app.js',bytes:3,sha256:dig('APP')}
 ];
-let failSecond=true;
+let failSecond=true,duplicatePath=false;
 const caches={
  async has(k){return entries.has(k)},
  async keys(){return [...entries.keys()]},
@@ -33,7 +37,8 @@ const caches={
 };
 const fetch=async path=>{
  if(path==='/offline-assets.json')return new Response(JSON.stringify({
-  format:'mdwnfr-offline-publication-v1',complete:true,assets
+  format:'mdwnfr-offline-publication-v1',complete:true,
+  assets:duplicatePath?[...assets,assets[0]]:assets
  }),{headers:{'Content-Type':'application/json'}});
  const content=path==='/index.html'?'HOME':path==='/app.js'?'APP':null;
  if(content===null)throw Error('unexpected fetch '+path);
@@ -53,6 +58,11 @@ async function event(name){
  handlers.get(name)({waitUntil(p){promise=p}});
  return promise;
 }
+duplicatePath=true;
+await assert.rejects(event('install'),/Invalid offline publication asset paths/);
+assert.ok(entries.has(previous),'Malformed inventory must retain the previous release');
+assert.ok(!entries.has(current),'Malformed inventory must not create a candidate cache');
+duplicatePath=false;
 await assert.rejects(event('install'),/Incorrect checksum/);
 assert.ok(entries.has(previous),'A failed update must preserve existing release cache');
 assert.equal(entries.get(previous).get('/index.html'),'KNOWN_GOOD');
