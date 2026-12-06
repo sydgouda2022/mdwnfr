@@ -116,7 +116,7 @@ class InkBoundedDividers(unittest.TestCase):
                 page = layout_document(doc)['pages'][0]
                 self.assertTrue(page['dividers'])
                 self.assertTrue(all(d['y2']>d['y1'] for d in page['dividers']))
-                doc['style_profile'] = {**doc['style_profile'],'divider_policy':'none'}
+                doc['style_profile'] = {**handle({'method':'new'})['document']['style_profile'],'divider_policy':'none'}
                 self.assertFalse(layout_document(doc)['pages'][0]['dividers'])
 
     def test_style_owns_automatic_dividers_without_moving_text(self):
