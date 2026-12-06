@@ -475,6 +475,88 @@ def _pack_pages(doc: dict, columns: list[dict], width: float, page_width: float,
                     dividers.append({'x':round(x,5),'y1':round(top,5),
                                      'y2':round(bottom,5),
                                      'thickness_mm':divider_thickness})
+        # Anchored text is still text. It can form columns at physical
+        # origins that do not coincide with the document's global grid.
+        # Derive rules from those origins rather than the composition's
+        # bounding rectangle (which includes both writing and artwork).
+        if ruled_columns:
+            linked_lanes = {}
+            linked_ink = []
+            figure_parts = [a for a in artworks
+                            if a['id'] not in {p['composition_root_id']
+                                for p in positioned if p['kind']=='composition'}]
+            for col in positioned:
+                if col['kind'] != 'composition':
+                    continue
+                for p in col['placements']:
+                    if p['type'] != 'word':
+                        owner = owners[p['id']]
+                        figure_parts.append({
+                            'id':p['id'], 'x':p['x'], 'y':p['y'],
+                            'width_mm':p['width_mm'], 'height':p['height'],
+                            'mask':asset_mask(owner) if p['type'] in ('clipart','image') else solid_object_mask(),
+                            'flip':p.get('resolved_flip','normal'),
+                            'artwork_id':p.get('artwork_id')})
+                        continue
+                    # The physical lane origin is the left edge in both
+                    # reading directions; ink rectangles account for RTL.
+                    x = round(p['x'], 4)
+                    glyphs = p['quadrat']['signs']
+                    rtl = p.get('direction',doc['direction']) == 'rtl'
+                    linked_lanes.setdefault(x, []).extend(
+                        (p['y']+g['y'],p['y']+g['y']+g['height']) for g in glyphs)
+                    linked_ink.extend((
+                        p['x']+(p['width_mm']-g['x']-g['width'] if rtl else g['x']),
+                        p['y']+g['y'],g['width'],g['height']) for g in glyphs)
+            if linked_lanes:
+                all_lanes = {round(margins['left']+i*width,4): list(runs)
+                             for i,runs in word_slots.items()}
+                for x,runs in linked_lanes.items():
+                    all_lanes.setdefault(x, []).extend(runs)
+                xs = sorted(all_lanes)
+                for lx,rx in zip(xs,xs[1:]):
+                    if lx not in linked_lanes and rx not in linked_lanes:
+                        continue
+                    # Only neighboring, non-overlapping column frames.
+                    if not width-0.0002 <= rx-lx <= 1.5*width:
+                        continue
+                    x = (lx+width+rx)/2
+                    spans = _intersect_ink_runs(
+                        divider_ink_runs(all_lanes[lx],width/2),
+                        divider_ink_runs(all_lanes[rx],width/2))
+                    for art in figure_parts:
+                        if not spans:
+                            break
+                        if x < art['x']-clearance or x > art['x']+art['width_mm']+clearance:
+                            continue
+                        spans = [sector for a,b in spans for sector in free_sectors(
+                            art.get('artwork_id'),mask=art.get('mask'),
+                            image_width=art['width_mm'],image_height=art['height'],
+                            x_offset=art['x'],image_top=art['y'],
+                            slot_left=x-divider_thickness/2,
+                            slot_right=x+divider_thickness/2,
+                            top=a,bottom=b,clearance=clearance,flip=art.get('flip','normal'))]
+                    # Unusual manually anchored labels may cross the rule.
+                    # Subtract only their actual ink, not the whole composition.
+                    for gx,gy,gw,gh in linked_ink:
+                        if gx < x+divider_thickness/2 and gx+gw > x-divider_thickness/2:
+                            spans = [(a,b) for lo,hi in spans
+                                     for a,b in ((lo,min(hi,gy)),(max(lo,gy+gh),hi))
+                                     if b>a+1e-6]
+                    for a,b in spans:
+                        if b>a+1e-6:
+                            dividers.append({'x':round(x,5),'y1':round(a,5),
+                                             'y2':round(b,5),'thickness_mm':divider_thickness})
+                # Coalesce shared rules from the ordinary grid and anchored
+                # lanes so their intersections are never painted twice.
+                by_x = {}
+                for line in dividers:
+                    key = round(line['x'],4)
+                    by_x.setdefault(key,[]).append((line['y1'],line['y2']))
+                dividers = [{'x':round(x,5),'y1':round(a,5),'y2':round(b,5),
+                             'thickness_mm':divider_thickness}
+                            for x,runs in sorted(by_x.items())
+                            for a,b in divider_ink_runs(runs,0)]
         pages.append({'index':len(pages),'width':page_w,
                       'height':page_height,'columns':positioned,'dividers':dividers})
     return pages
