@@ -4191,18 +4191,17 @@ function suggestionButton(candidate){
  const provenance=candidate.source==='user'?'Use own spelling ':
   candidate.source==='personal'?'Use personal spelling ':
   rtc?'Use Ramses corpus word-model sequence (unlinked) ':
-  candidate.source_tier==='unlinked_attestation'?'Use attested spelling with unresolved lemma ':
-  candidate.source_tier==='lemma_linked'?'Use verified lemma-linked spelling ':'Use unverified spelling ';
+  candidate.source_tier==='unlinked_attestation'?'Use attested spelling ':
+  candidate.source_tier==='lemma_linked'?'Use verified dictionary spelling ':'Use unverified spelling ';
  button.setAttribute('aria-label',provenance+candidate.signs.join(''));
  button.title=provenance.trim();
- const detail=document.createElement('small');detail.className='candidate-detail';
- const reference=candidate.lexicon_ref;
- const identity=candidate.lemma||'';
- const source=candidate.source==='user'?'Your spelling':candidate.source==='personal'?'My Words':
-  rtc?'Ramses · unlinked':candidate.lexical_identity_verified&&identity?'Lemma '+identity:
-  candidate.source_tier==='unlinked_attestation'?'Attested · unresolved lemma':'Dictionary';
- detail.textContent=source;
- button.append(detail);button.title+=' · '+detail.textContent+(typeof reference==='string'?' · '+reference:'');
+ // Dictionary candidates show the spelling alone; lexical IDs remain in
+ // the candidate data and are saved unchanged by commit(candidate).
+ if(candidate.source==='user'||candidate.source==='personal'){
+  const detail=document.createElement('small');detail.className='candidate-detail';
+  detail.textContent=candidate.source==='user'?'Your spelling':'My Words';
+  button.append(detail);
+ }
  button.onclick=()=>commit(candidate);
  return button;
 }
