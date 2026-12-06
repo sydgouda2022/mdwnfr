@@ -2057,8 +2057,8 @@ async function commitLinkAnchor(mode,x,y){
  if(!Number.isFinite(x)||!Number.isFinite(y)||(graphical&&(x< -2||x>3||y< -2||y>3))){
   status('The requested anchor is outside the allowed range',true);return false;
  }
- if(Math.abs(x-old.anchor.x)<1e-7&&Math.abs(y-old.anchor.y)<1e-7)return false;
- const command={op:'set_document',relations:scope.relations.map(r=>r.source_id===mode.source?{...r,anchor:{x,y}}:r)};
+ if(!old.flow&&Math.abs(x-old.anchor.x)<1e-7&&Math.abs(y-old.anchor.y)<1e-7)return false;
+ const command={op:'set_document',relations:scope.relations.map(r=>r.source_id===mode.source?{...r,anchor:{x,y},...(!graphical?{flow:false}:{})}:r)};
  const action=mode.path.length?{op:'edit_register',id:mode.path[0],path:mode.path,command}:command;
  const done=await apply(action,()=>Boolean(linkScope(mode)));
  if(done)status('Linked position saved');
@@ -2070,11 +2070,11 @@ function selectedComposition(){
  const local=currentLocalRegister(),path=local?localPath.slice():[];
  const source=local?localSelectedId:selectedId,scope=local||doc;
  const item=scope.items.find(i=>i.id===source);
- const linked=scope.relations?.some(r=>!r.pending&&(r.source_id===source||r.target_id===source));
+ const linked=scope.relations?.some(r=>!r.pending&&!r.flow&&(r.source_id===source||r.target_id===source));
  // Root independent objects have their own handles; local independent artwork
  // and registers share the scope-aware composition resize gesture.
  if(!item||(!linked&&!(local&&['clipart','image','register','table','cartouche'].includes(item.type))))return null;
- const relation=scope.relations.find(r=>!r.pending&&r.source_id===source);
+ const relation=scope.relations.find(r=>!r.pending&&!r.flow&&r.source_id===source);
  return {documentId:doc.id,revision:doc.revision,path,source,target:relation?.target_id??null};
 }
 function localFreeMove(mode){
@@ -3973,7 +3973,7 @@ document.addEventListener('click',async e=>{
  let links;
  if(mode.text){
   links=mode.sources.map(source_id=>old.get(source_id)?.target_id===target.id?old.get(source_id):
-    ({source_id,target_id:target.id,kind:old.get(source_id)?.kind||'label',anchor:{x:.5,y:0},pending:true}));
+    ({source_id,target_id:target.id,kind:old.get(source_id)?.kind||'label',anchor:{x:.5,y:0},pending:true,...(mode.sources.length>1?{flow:true}:{})}));
  }else{
   const source=linkNode(mode.path,mode.sources[0]);
   const owner=linkNode(mode.path,target.id);
@@ -4011,7 +4011,7 @@ $('adjust-document').onclick=async()=>{
  const before=new Map(doc.items.map(item=>[item.id,JSON.stringify(item)]));
  button.disabled=true;
  try{
-  if(await apply({op:'adjust_document'},()=>doc?.id===id&&doc.revision===revision)){
+  if(await apply({op:'adjust_document',flow_ranges:true},()=>doc?.id===id&&doc.revision===revision)){
    const count=doc.items.filter(item=>before.get(item.id)!==JSON.stringify(item)).length;
    $('composition-result').textContent=count+' document '+(count===1?'item updated.':'items updated.')+' Review highlighted text conflicts.';
    status('Adjusted supported figure proportions and linked text. Review any highlighted text conflicts.');
