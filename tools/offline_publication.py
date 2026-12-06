@@ -44,8 +44,11 @@ def publish(dist: Path) -> dict:
     paths=list(SHELL+RUNTIME if status['offline_ready'] else SHELL)
     artwork=json.loads((dist/'artwork/catalog.json').read_text(encoding='utf-8'))
     paths.extend('artwork/'+item['file'] for item in artwork['artworks'])
+    # Catalogue identities and physical assets are not one-to-one: multiple
+    # illustrations may deliberately reference the same verified file.
+    # Preserve the deterministic first-seen order and publish each path once.
     records=[]
-    for name in paths:
+    for name in dict.fromkeys(paths):
         if name.startswith('/') or '..' in Path(name).parts:
             raise ValueError('Invalid offline asset path: '+name)
         data=(dist/name).read_bytes()

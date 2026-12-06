@@ -64,8 +64,17 @@ try{
    await page.goto(base+'/');
    await page.waitForFunction(()=>document.getElementById('create-document')?.disabled===false,null,{timeout:180000});
    assert.notEqual(await page.locator('meta[name="mdwnfr-build"]').getAttribute('content'),'old-release');
-   await page.waitForFunction(()=>document.getElementById('offline-notice')?.hidden===true,
-    null,{timeout:90000});
+   try{
+    await page.waitForFunction(()=>document.getElementById('offline-notice')?.hidden===true,
+     null,{timeout:90000});
+   }catch(error){
+    console.error('RELEASE READINESS DIAGNOSTICS',JSON.stringify(await page.evaluate(async()=>({
+     notice:document.getElementById('offline-notice')?.textContent,
+     controller:navigator.serviceWorker.controller?.scriptURL,
+     caches:await caches.keys()
+    }))));
+    throw error;
+   }
    await page.locator('#create-document').click();
    await page.locator('#editor-screen').waitFor({state:'visible'});
    assert.equal(await page.locator('#papyrus-height').inputValue(),'300','The updated editor must expose the actual papyrus default');
