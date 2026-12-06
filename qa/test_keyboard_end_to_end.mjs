@@ -24,9 +24,9 @@ for(const [tab,group] of groups){
 assert.ok(chosen,'Pinned API corpus must provide a verified lemma-linked suggestion');
 
 const provenance=chosen.candidate.lexicalIdentityVerified
-  ? 'Use verified lemma-linked spelling '
+  ? 'Use verified dictionary spelling '
   : chosen.candidate.attested
-    ? 'Use attested spelling with unresolved lemma '
+    ? 'Use attested spelling '
     : 'Use unverified spelling ';
 const expectedLabel=provenance+chosen.candidate.text;
 const base='http://127.0.0.1:8123/';
@@ -82,7 +82,11 @@ for(const [name,engine] of Object.entries({chromium,webkit})){
     const targetIndex=await page.locator('#suggestions button').evaluateAll((buttons,label)=>
       buttons.findIndex(button=>button.getAttribute('aria-label')===label),expectedLabel);
     assert.ok(targetIndex>=0,'The UI must expose the chosen API suggestion with its provenance');
-    await page.locator('#suggestions button').nth(targetIndex).click();
+    const suggestion=page.locator('#suggestions button').nth(targetIndex);
+    assert.equal(await suggestion.locator('.candidate-detail').count(),0,
+      'Dictionary candidates must show the spelling without lexical identifiers');
+    assert.doesNotMatch(await suggestion.getAttribute('title'),/lemma|tla\d*:/i);
+    await suggestion.click();
 
     await page.waitForFunction(()=>document.getElementById('wordcount')?.textContent==='1 word',
       null,{timeout:90000});
