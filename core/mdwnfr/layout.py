@@ -1157,9 +1157,25 @@ def _layout(doc: dict, glyph_metrics: dict | None,
             def choose_anchor():
                 # Skip only ANCHOR CANDIDATES, not readable text columns.
                 # Moving an object in x does not force word flow to skip x.
-                scan=range(slot,(capacity-span+1) if capacity is not None
-                           else slot+max(span,32)+ceil(abs(requested)/width)+2)
                 clearance=gap
+                if capacity is not None:
+                    stop=capacity-span+1
+                else:
+                    # A continuous papyrus cannot run out of horizontal
+                    # space merely because an earlier obstacle is wider
+                    # than a fixed number of slots. Include the full actual
+                    # occupied extent plus the incoming anchor displacement.
+                    # Completed and pending glyphs cannot extend beyond the
+                    # current reading slot; obstacle extents can.
+                    occupied_end=max((px+pw for _,_,pw,_,px,_,_ in obstacles),
+                                     default=0.)
+                    occupied_end=max(occupied_end,(slot+1)*width)
+                    negative_shift=max(0.,-requested,
+                                       -owner_delta if owner_delta is not None else 0.)
+                    safe_slot=ceil((occupied_end+clearance+negative_shift)/width)+1
+                    stop=max(slot+max(span,32)+ceil(abs(requested)/width)+2,
+                             safe_slot+1)
+                scan=range(slot,stop)
                 pending_ink=[(slot*width+glyph.x, _y+glyph.y,
                               glyph.width,glyph.height)
                              for _,quadr,_y in pending for glyph in quadr.signs]
