@@ -1982,7 +1982,7 @@ async function insertChildRegister(){
  const available=localUsableHeight(local);
  if(available<20){status('This register is too short for a child register',true);return;}
  const height=Math.min(30,Math.max(20,Math.floor(available/2*10)/10));
- const index=local.items.length;
+ const index=localEditRange(local)?.start??local.items.length;
  if(await editLocal({op:'insert_register',height_mm:height,width_mm:height,direction:local.direction,border:false,fixed_width:true,index})){
   const child=currentLocalRegister()?.items[index];
   if(child?.type==='register'){selectLocalItem(child.id);closePanels();}
@@ -2301,7 +2301,7 @@ function registerOptions(){
 $('insert-register').onclick=async()=>{
  if(!doc)return;
  if(currentLocalRegister())return insertChildRegister();
- const index=doc.items.length;
+ const index=selectedRange()?.start??caretIndex;
  if(await apply({op:'insert_register',index,...registerOptions(),fixed_width:true})){
   selectWord(doc.items[index].id);closePanels();
  }
@@ -3117,7 +3117,7 @@ function receiveSessionResult(answer){
   if(!Number.isInteger(change.index)||change.index<0||change.index+change.delete_count>items.length)
    throw new Error('Invalid document delta');
   const nextItems=items.slice(0,change.index).concat(change.objects,items.slice(change.index+change.delete_count));
-  doc={...doc,items:nextItems,revision:answer.revision};
+  doc={...doc,...(change.properties||{}),items:nextItems,revision:answer.revision};
  }else if(change.kind==='update'||change.kind==='adjustment'){
   for(const entry of change.updates){
    if(!items[entry.index] || items[entry.index].id!==entry.object.id)
@@ -3637,7 +3637,6 @@ async function copySelection(event=null){
 }
 async function deleteSelection(context=clipboardContext()){
  if(!context.count||context.nestedWrite||!clipboardContextCurrent(context))return false;
- if(protectedClipboardSelection(context)){status('Remove the selected elements’ links before deleting them',true);return false;}
  const success=await scopedClipboardApply(context,[]);
  if(success)finishClipboardEdit(context);
  return success;
