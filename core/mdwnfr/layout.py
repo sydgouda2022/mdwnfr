@@ -661,9 +661,10 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                         len(final_quadrat.rows[-1]))
             target = (max(0.0, bound - final_ink) / eligible
                       if overflow and eligible > 0 else 0.0)
-            # Profile-backed papyri use normal rhythm, not arbitrary page-fill
-            # stretching. Only a small optical correction is allowed.
-            share = min(target,gap*.25) if adaptive else target
+            # A completed column is justified to its legal lower boundary.
+            # Preserve glyph sizes and constrain expansion by the same
+            # silhouette checks; the final incomplete lane stays natural.
+            share = target
             if share > 0 and not sector_safe(project_sector(entries, share), bound):
                 # Artwork collision can be nonuniform by height. Find the
                 # first legal limit without making the whole column rigid.
