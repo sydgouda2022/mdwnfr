@@ -117,5 +117,7 @@ class DocumentSession:
                 index=next(i for i,item in enumerate(before['items']) if item['id']==action['id'])
                 count,added=1,0
             return {'kind':'splice','index':index,'delete_count':count,
-                    'objects':after['items'][index:index+added]}
+                    'objects':after['items'][index:index+added],
+                    **({'properties':{'relations':after.get('relations')}}
+                       if before.get('relations')!=after.get('relations') else {})}
         raise ValueError('No delta encoder for '+op)

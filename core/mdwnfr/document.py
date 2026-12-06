@@ -655,7 +655,18 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
             raise DocumentError("Invalid range replacement")
         prepared = [_copy_object_with_new_ids(obj) if action.get("fresh_ids", True)
                     else deepcopy(obj) for obj in replacements]
+        removed_ids = {obj["id"] for obj in items[index:index + delete_count]}
+        removed_ids.difference_update(obj["id"] for obj in prepared)
         items[index:index + delete_count] = prepared
+        # A link is not ownership. Removing an endpoint detaches surviving
+        # objects, while a removed register takes its own contents with it.
+        if "relations" in action:
+            # History replays the exact relation snapshot atomically.
+            result["relations"] = deepcopy(action["relations"])
+        elif removed_ids and document.get("relations"):
+            result["relations"] = [r for r in document["relations"]
+                                   if r["source_id"] not in removed_ids
+                                   and r["target_id"] not in removed_ids]
     elif op == "set_stage":
         idx=_locate(items,action.get("id",""))
         if idx<0 or items[idx]["type"] not in ("clipart","image"):
@@ -989,7 +1000,11 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
             if "bold" in action:
                 items[idx]["bold"] = bool(action["bold"])
         elif op == "delete":
+            removed_id=items[idx]["id"]
             del items[idx]
+            if document.get("relations"):
+                result["relations"]=[r for r in document["relations"]
+                                     if removed_id not in (r["source_id"],r["target_id"])]
         else:
             index = action.get("index")
             if not isinstance(index, int) or not 0 <= index < len(items):

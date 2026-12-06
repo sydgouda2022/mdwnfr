@@ -28,6 +28,32 @@ class RegisterTests(unittest.TestCase):
         mirrored=LayoutDocumentSession().open(deepcopy(doc))["layout"]
         self.assertEqual(full,mirrored)
 
+    def test_insert_register_between_words_and_delete_container_contents(self):
+        doc=self.doc()
+        first,second=word(["𓅓"]),word(["𓈖"])
+        doc["items"]=[first,second]
+        session=DocumentSession()
+        session.open(doc)
+        session.edit({"op":"insert_register","index":1,"height_mm":80,"width_mm":90,
+                      "fixed_width":True})
+        block=session.document["items"][1]
+        self.assertEqual(session.document["items"],[first,block,second])
+        session.edit({"op":"append_register_word","id":block["id"],"signs":["𓏏"]})
+        filled=deepcopy(session.document["items"][1])
+        session.edit({"op":"set_document","relations":[{
+            "source_id":second["id"],"target_id":block["id"],"kind":"label",
+            "anchor":{"x":.5,"y":0},"pending":True}]})
+        linked=deepcopy(session.document)
+        session.edit({"op":"splice","index":1,"delete_count":1,"objects":[]})
+        self.assertEqual(session.document["items"],[first,second])
+        self.assertEqual(session.document["relations"],[])
+        session.history("undo")
+        self.assertEqual(session.document["items"],[first,filled,second])
+        self.assertEqual(session.document["relations"],linked["relations"])
+        session.history("redo")
+        self.assertEqual(session.document["items"],[first,second])
+        self.assertEqual(session.document["relations"],[])
+
     def test_wrap_and_undo_preserve_all_ids(self):
         doc=self.doc()
         doc["items"]=[word(["𓅓"]),word(["𓏏"]),word(["𓈖"])]
@@ -60,7 +86,7 @@ class RegisterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             assert_document(edited)
 
-    def test_root_links_are_revisioned_and_prevent_dangling_deletion(self):
+    def test_root_linked_artwork_deletion_detaches_and_restores_atomically(self):
         doc=self.doc()
         caption=word(["𓅓"])
         art=clipart(next(iter(artwork_catalog())))
@@ -70,9 +96,25 @@ class RegisterTests(unittest.TestCase):
         s.open(doc)
         result=s.edit({"op":"set_document","relations":[rel]})
         self.assertEqual(result["change"]["properties"]["relations"],[rel])
-        with self.assertRaises(ValueError):
-            s.edit({"op":"delete","id":art["id"]})
-        s.history("undo")
+        linked=deepcopy(s.document)
+        mirror=LayoutDocumentSession()
+        mirror.open(linked)
+        def replay(receipt):
+            rev=receipt["revision"]
+            actual=mirror.sync(linked["id"],rev-1,[{
+                "document_id":linked["id"],"base_revision":rev-1,
+                "revision":rev,"change":receipt["change"]}])
+            self.assertEqual(mirror.document,s.document)
+            self.assertEqual(actual["layout"],layout_document(s.document))
+        receipt=s.edit({"op":"delete","id":art["id"]})
+        self.assertEqual(s.document["items"],[caption])
+        self.assertEqual(s.document["relations"],[])
+        replay(receipt)
+        replay(s.history("undo"))
+        self.assertEqual(s.document["items"],linked["items"])
+        self.assertEqual(s.document["relations"],[rel])
+        replay(s.history("redo"))
+        self.assertEqual(s.document["items"],[caption])
         self.assertEqual(s.document["relations"],[])
 
     def test_plain_paste_assigns_new_ids_without_requiring_existing_id(self):
@@ -323,7 +365,7 @@ class RegisterTests(unittest.TestCase):
         self.assertEqual(session.document['items'][0]['items'],pasted[2:])
         self.assertEqual(layout_document(session.document),LayoutDocumentSession().open(session.document)['layout'])
 
-    def test_local_splice_rejects_dangling_relationship_without_history_change(self):
+    def test_local_splice_detaches_pending_relationship_and_undo_restores_it(self):
         doc=self.doc()
         art=clipart('amun-ra',12)
         caption=word(['𓅓'])
@@ -334,8 +376,11 @@ class RegisterTests(unittest.TestCase):
         session=DocumentSession()
         session.open(doc)
         before=deepcopy(session.document)
-        with self.assertRaises(ValueError):
-            session.edit({'op':'edit_register','id':block['id'],'path':[block['id']],
-                          'command':{'op':'splice','index':1,'delete_count':1,'objects':[]}})
-        self.assertEqual(session.document,before)
-        self.assertFalse(session.undo)
+        session.edit({'op':'edit_register','id':block['id'],'path':[block['id']],
+                      'command':{'op':'splice','index':0,'delete_count':1,'objects':[]}})
+        self.assertEqual(session.document['items'][0]['items'],[caption])
+        self.assertEqual(session.document['items'][0]['relations'],[])
+        session.history('undo')
+        self.assertEqual(session.document['items'],before['items'])
+        session.history('redo')
+        self.assertEqual(session.document['items'][0]['items'],[caption])
