@@ -62,13 +62,31 @@ def fit_initial_artwork(item: dict, doc: dict, *, register_projection: bool = Fa
     return {**item,'width_mm':max(6.,fitted),'fixed_size':True}
 
 
+def artwork_ink_conflict(rectangles, artworks, clearance):
+    """Check glyph rectangles against protected, physically oriented artwork bodies."""
+    for x,y,w,h in rectangles:
+        for art in artworks:
+            ax,ay,aw,ah=(art[k] for k in ('x','y','width','height'))
+            if x>=ax+aw+clearance or x+w<=ax-clearance or y>=ay+ah+clearance or y+h<=ay-clearance:
+                continue
+            free=free_sectors(art.get('artwork_id'),mask=art.get('mask'),
+                image_width=aw,image_height=ah,x_offset=ax,image_top=ay,
+                slot_left=x,slot_right=x+w,top=y,bottom=y+h,
+                clearance=clearance,flip=art.get('flip','normal'))
+            if not any(a<=y+1e-6 and b>=y+h-1e-6 for a,b in free):
+                return True
+    return False
+
+
 def linked_text_conflict(ink: list[dict], cell: float) -> tuple[str, str] | None:
     """First positive intersection of glyph rectangles belonging to distinct linked words.
 
     Exact rectangle tests follow a spatial broad phase in physical coordinates.
-    Image/text and image/image overlap are deliberately not classified here:
-    containment and iconographic overlay may be intentional. No anchor is moved.
+    Figure bodies also exclude linked glyphs; graphical containment remains
+    intentional. No anchor is moved until Adjust is requested.
     """
+    artworks = [part for part in ink if part.get('artwork_body')]
+    glyphs=[]
     bins = {}
     for part in ink:
         owner = part.get('word_id')
@@ -77,6 +95,7 @@ def linked_text_conflict(ink: list[dict], cell: float) -> tuple[str, str] | None
         x, y, w, h = (part[k] for k in ('x','y','width','height'))
         if w <= 0 or h <= 0:
             continue
+        glyphs.append((owner,x,y,w,h))
         keys = [(i,j) for i in range(floor(x/cell),ceil((x+w)/cell))
                      for j in range(floor(y/cell),ceil((y+h)/cell))]
         for key in keys:
@@ -85,6 +104,9 @@ def linked_text_conflict(ink: list[dict], cell: float) -> tuple[str, str] | None
                     return other, owner
         for key in keys:
             bins.setdefault(key,[]).append((owner,x,y,w,h))
+    for owner,x,y,w,h in glyphs:
+        if artwork_ink_conflict([(x,y,w,h)],artworks,gap_for_column(cell)):
+            return owner, owner
     return None
 
 
@@ -914,7 +936,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                     face=_physical_auto_flip(item,0,0,doc['direction'],True)
                     placement.update(artwork_id=item.get('artwork_id'),flip=item['flip'],resolved_flip=face)
                     caption_directions[item['id']]=_linked_word_direction(item,face,doc['direction'])
-                    part.update(artwork_id=item.get('artwork_id'),flip=face)
+                    part.update(artwork_id=item.get('artwork_id'),flip=face,artwork_body=True)
                 else:
                     placement[kind]=geometry
                 ink.append(part)
@@ -1293,8 +1315,6 @@ def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: boo
         for child in children.get(pending.pop(),()):
             ids.add(child)
             pending.append(child)
-        if len(ids)>256:
-            raise DocumentError('Composition exceeds the automatic adjustment limit')
     scoped={**doc,'items':[i for i in doc['items'] if i['id'] in ids],
             'relations':[r for r in relations if r['source_id'] in ids]}
     initial=_layout(scoped,None,None,register_projection=register_projection)[0]
@@ -1302,15 +1322,20 @@ def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: boo
     width=initial['column_width_mm']
     gap=gap_for_column(width)
     labels=[i for i in scoped['items'] if i['type']=='word']
-    # Python's stable sort preserves document order within each priority.
-    labels.sort(key=lambda item:item['id'] not in preserve_ids)
-    if len(labels)>64 or sum(len(i['signs']) for i in labels)>1024:
-        raise DocumentError('Too much linked text for a single automatic adjustment')
     def rects(ident):
         p=pos[ident]
         rtl=p.get('direction',doc['direction'])=='rtl'
         return [(p['x']+(p['width_mm']-g['x']-g['width'] if rtl else g['x']),
                  p['y']+g['y'],g['width'],g['height']) for g in p['quadrat']['signs']]
+    source_by_id={item['id']:item for item in scoped['items']}
+    artworks=[{'x':p['x'],'y':p['y'],'width':p['width_mm'],'height':p['height'],
+              'mask':asset_mask(source_by_id[p['id']]),'artwork_id':p.get('artwork_id'),
+              'flip':p['resolved_flip']} for p in pos.values() if p['type'] in ('clipart','image')]
+    # Valid authored captions stay fixed. A legacy caption violating the new
+    # body protection must be repairable, not permanently frozen.
+    preserve_ids=frozenset(i for i in preserve_ids if i in pos and
+        not artwork_ink_conflict(rects(i),artworks,gap))
+    labels.sort(key=lambda item:item['id'] not in preserve_ids)
     def bounds(rectangles):
         return (min(x for x,y,w,h in rectangles),min(y for x,y,w,h in rectangles),
                 max(x+w for x,y,w,h in rectangles),max(y+h for x,y,w,h in rectangles))
@@ -1338,7 +1363,7 @@ def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: boo
         nonlocal trials
         if limit is None and ident is not None:
             return True
-        if trials>=256:
+        if trials>=max(256,len(labels)*16+1):
             raise DocumentError('Register adjustment reached its bounded search limit')
         trials+=1
         omit=label_ids-set(accepted_ids)-({ident} if ident else set())
@@ -1381,10 +1406,8 @@ def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: boo
         forward=right<=pl+1e-4 if rtl else left>=pr-1e-4
         return (same and top>=pb-1e-4) or forward
 
-    def search(index):
+    def options(index):
         nonlocal attempts
-        if index==len(labels):
-            return fits_trial()
         ident=labels[index]['id']
         ink=rects(ident)
         envelope=bounds(ink)
@@ -1405,6 +1428,15 @@ def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: boo
                                    (b[2]-envelope[0]+gap,0.),
                                    (0.,b[1]-envelope[3]-gap),
                                    (0.,b[3]-envelope[1]+gap)))
+            # Candidate exits around each actual body, not just other words.
+            for art in artworks:
+                ax,ay,aw,ah=(art[k] for k in ('x','y','width','height'))
+                candidates.update(((ax-envelope[2]-gap,0.),(ax+aw-envelope[0]+gap,0.),
+                                   (0.,ay-envelope[3]-gap),(0.,ay+ah-envelope[1]+gap)))
+                candidates.update(((ax-p['width_mm']-gap-p['x'],0.),
+                                   (ax+aw+gap-p['x'],0.),
+                                   (0.,ay-p['height']-gap-p['y']),
+                                   (0.,ay+ah+gap-p['y'])))
             placed=graph_bounds+[r for _,_,r in accepted]
             left=min(b[0] for b in placed)
             right=max(b[2] for b in placed)
@@ -1444,11 +1476,11 @@ def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: boo
         seen=set()
         for dx,dy in sorted(candidates,key=priority):
             attempts+=1
-            if attempts>4096:
+            if attempts>max(4096,len(labels)*512):
                 raise DocumentError('Linked-text adjustment reached its bounded search limit')
             ax=round(anchor['x']+dx/owner['width_mm'],8)
             ay=round(anchor['y']+dy/owner['height'],8)
-            if (ax,ay) in seen or not -2<=ax<=3 or not -2<=ay<=3:
+            if (ax,ay) in seen:
                 continue
             seen.add((ax,ay))
             # Do not round a previously authored anchor when leaving it alone.
@@ -1462,6 +1494,8 @@ def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: boo
                 continue
             if any(intersects(box,b) and collides(shifted,other) for other,b,_ in accepted):
                 continue
+            if artwork_ink_conflict(shifted,artworks,gap):
+                continue
             combined=graph_bounds+[r for _,_,r in accepted]+[rect]
             if max(b[3] for b in combined)-min(b[1] for b in combined)>usable_height+1e-7:
                 continue
@@ -1469,21 +1503,37 @@ def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: boo
                 continue
             if not fits_trial(ident,proposed):
                 continue
-            if proposed!=anchor:
-                changed[ident]=proposed
-            accepted.append((shifted,box,rect))
-            accepted_ids.append(ident)
-            if search(index+1):
-                return True
-            # Roll back the tentative word and try another legal candidate.
-            accepted.pop()
-            accepted_ids.pop()
-            changed.pop(ident,None)
-        if ident in preserve_ids:
-            raise DocumentError('Existing linked caption cannot fit the fixed register without changing its anchor')
-        return False
+            yield ident, proposed, anchor, (shifted,box,rect)
 
-    if not search(0):
+    # Iterative search: no implicit Python recursion/word-count limit.
+    # Search effort scales with input size, not a fixed caption size.
+    stack=[]
+    solved=False
+    while True:
+        depth=len(accepted_ids)
+        if depth==len(labels):
+            if fits_trial():
+                solved=True
+                break
+            if not accepted_ids:
+                break
+            ident=accepted_ids.pop();accepted.pop();changed.pop(ident,None)
+            continue
+        if len(stack)==depth:
+            stack.append(iter(options(depth)))
+        try:
+            ident,proposed,original,entry=next(stack[depth])
+        except StopIteration:
+            stack.pop()
+            if not accepted_ids:
+                break
+            ident=accepted_ids.pop();accepted.pop();changed.pop(ident,None)
+            continue
+        if proposed!=original:
+            changed[ident]=proposed
+        accepted.append(entry)
+        accepted_ids.append(ident)
+    if not solved:
         raise DocumentError('No legal automatic linked-text adjustment; move or resize the composition manually')
     if not changed:
         if limit is not None and activation:
@@ -1508,8 +1558,6 @@ def adjust_pending_links(doc: dict, *, register_projection: bool = False) -> lis
     pending=[r for r in relations if r.get('pending')]
     if not pending:
         raise DocumentError('No text links awaiting adjustment')
-    if len(pending)>64:
-        raise DocumentError('Adjust at most 64 newly linked words per scope')
     # Previously active caption anchors are constraints, not new suggestions.
     preserve_ids=frozenset(r['source_id'] for r in relations if not r.get('pending'))
     revised=[{k:v for k,v in r.items() if k!='pending'} if r.get('pending') else deepcopy(r) for r in relations]

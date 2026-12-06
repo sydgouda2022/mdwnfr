@@ -2052,10 +2052,11 @@ function linkNode(path,id){
 async function commitLinkAnchor(mode,x,y){
  const scope=linkScope(mode);
  if(!scope){status('Document or register changed; select the linked item again',true);return false;}
- if(!Number.isFinite(x)||!Number.isFinite(y)||x< -2||x>3||y< -2||y>3){
+ const old=scope.relations.find(r=>r.source_id===mode.source);
+ const graphical=['attached','contained'].includes(old.kind);
+ if(!Number.isFinite(x)||!Number.isFinite(y)||(graphical&&(x< -2||x>3||y< -2||y>3))){
   status('The requested anchor is outside the allowed range',true);return false;
  }
- const old=scope.relations.find(r=>r.source_id===mode.source);
  if(Math.abs(x-old.anchor.x)<1e-7&&Math.abs(y-old.anchor.y)<1e-7)return false;
  const command={op:'set_document',relations:scope.relations.map(r=>r.source_id===mode.source?{...r,anchor:{x,y}}:r)};
  const action=mode.path.length?{op:'edit_register',id:mode.path[0],path:mode.path,command}:command;
@@ -2267,7 +2268,6 @@ $('pages').addEventListener('click',event=>{
  const box=target.getBoundingClientRect();
  if(!box.width||!box.height)return;
  const x=(event.clientX-box.left)/box.width,y=(event.clientY-box.top)/box.height;
- if(x< -2||x>3||y< -2||y>3){status('The requested anchor is outside the allowed range',true);return;}
  void commitLinkAnchor(mode,x,y);
 },true);
 $('pages').addEventListener('dblclick',event=>{

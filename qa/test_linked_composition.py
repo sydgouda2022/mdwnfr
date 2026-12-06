@@ -64,12 +64,12 @@ class LinkedCompositionTests(unittest.TestCase):
             self.assertAlmostEqual(pos[label['id']]['x']-pos[other['id']]['x'],4,places=4)
             self.assertEqual(layout_document(resized),LayoutDocumentSession().open(resized)['layout'])
 
-    def test_text_conflict_is_derived_without_relocating_intentional_overlays(self):
+    def test_text_conflict_is_derived_without_relocating_authored_anchors(self):
         for direction in ('rtl','ltr'):
             doc,art,label,other=self.fixture(direction)
             second=word(label['signs'])
             doc['items']=[art,label,second,other]
-            doc['relations']=[relation(label,art),relation(second,art),relation(other,art,'contained',.2,.1)]
+            doc['relations']=[relation(label,art,x=1.1),relation(second,art,x=1.1),relation(other,art,'contained',.2,.1)]
             before=deepcopy(doc)
             full=layout_document(doc)
             pos=placements(full)
@@ -81,7 +81,7 @@ class LinkedCompositionTests(unittest.TestCase):
             self.assertEqual(doc,before)
             self.assertEqual(full,LayoutDocumentSession().open(doc)['layout'])
             separated=transaction(doc,{'op':'set_document','relations':[
-                relation(label,art),relation(second,art,x=1.5,y=.1),relation(other,art,'contained',.2,.1)]})
+                relation(label,art,x=1.1),relation(second,art,x=1.5,y=.1),relation(other,art,'contained',.2,.1)]})
             self.assertFalse(any(p.get('linked_text_conflict') for p in placements(layout_document(separated)).values()))
             block=register(180,80,items=doc['items'])
             block['relations']=doc['relations']
@@ -96,7 +96,7 @@ class LinkedCompositionTests(unittest.TestCase):
             second=word(label['signs'])
             third=word(label['signs'])
             doc['items']=[art,label,second,third,other]
-            doc['relations']=[relation(label,art),relation(second,art),relation(third,art),
+            doc['relations']=[relation(label,art,x=1.1),relation(second,art,x=1.1),relation(third,art,x=1.1),
                               relation(other,art,'contained',.2,.1)]
             before=deepcopy(doc)
             s=DocumentSession()
@@ -327,7 +327,7 @@ class LinkedCompositionTests(unittest.TestCase):
         doc,art,first,_=self.fixture()
         second=word(first["signs"])
         doc["items"]=[art,first,second]
-        doc["relations"]=[relation(first,art),relation(second,art)]
+        doc["relations"]=[relation(first,art,x=1.1),relation(second,art,x=1.1)]
         fixed=transaction(doc,{"op":"adjust_document"})
         self.assertEqual(fixed["items"],doc["items"])
         self.assertFalse(any(p.get("linked_text_conflict") for p in placements(layout_document(fixed)).values()))
@@ -341,8 +341,8 @@ class LinkedCompositionTests(unittest.TestCase):
                 doc,art,_,_=self.fixture(direction)
                 new,old=word(['𓅓']),word(['𓅓'])
                 doc['items']=[art,new,old]
-                active=relation(old,art,x=.2,y=.1)
-                pending={**relation(new,art,x=.2,y=.1),'pending':True}
+                active=relation(old,art,x=1.1,y=.1)
+                pending={**relation(new,art,x=1.1,y=.1),'pending':True}
                 doc['relations']=[pending,active]
                 before=deepcopy(doc)
                 session=DocumentSession()
@@ -379,7 +379,7 @@ class LinkedCompositionTests(unittest.TestCase):
         doc,art,_,_=self.fixture()
         old1,old2,new=[word(['𓅓']) for _ in range(3)]
         doc['items']=[art,old1,old2,new]
-        doc['relations']=[relation(old1,art),relation(old2,art),{**relation(new,art),'pending':True}]
+        doc['relations']=[relation(old1,art,x=1.1),relation(old2,art,x=1.1),{**relation(new,art,x=1.1),'pending':True}]
         before=deepcopy(doc)
         session=DocumentSession()
         session.open(doc)
