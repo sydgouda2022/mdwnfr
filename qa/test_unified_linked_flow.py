@@ -3,7 +3,7 @@ import unittest
 from copy import deepcopy
 from mdwnfr.api import handle
 from mdwnfr.document import clipart, word, transaction, asset_mask
-from mdwnfr.layout import layout_document, artwork_ink_conflict
+from mdwnfr.layout import layout_document
 from mdwnfr.layout_sync import LayoutDocumentSession
 
 def words(layout):
@@ -55,7 +55,19 @@ class UnifiedLinkedFlow(unittest.TestCase):
                         q=w['quadrat']
                         rects=[(w['x']+(q['width']-g['x']-g['width'] if direction=='rtl' else g['x']),
                                 w['y']+g['y'],g['width'],g['height']) for g in q['signs']]
-                        self.assertFalse(artwork_ink_conflict(rects,[body],full['column_width_mm']/10))
+                        # Canonical geometry is serialized to five decimals.
+                        # Measure blocked length rather than mistaking boundary
+                        # rounding for meaningful penetration of the silhouette.
+                        from mdwnfr.silhouette import free_sectors
+                        for x,y,gwidth,gheight in rects:
+                            safe=free_sectors(p['artwork_id'],mask=body['mask'],
+                                image_width=body['width'],image_height=body['height'],
+                                x_offset=body['x'],image_top=body['y'],
+                                slot_left=x,slot_right=x+gwidth,top=y,bottom=y+gheight,
+                                clearance=full['column_width_mm']/10,flip=body['flip'])
+                            blocked=gheight-sum(b-a for a,b in safe)
+                            self.assertLessEqual(blocked,.0001,
+                                f"{direction}: artwork width {p['width_mm']}, blocked ink {blocked} mm")
 
     def test_adjust_converts_old_contiguous_range_preserving_manual_caption(self):
         doc=handle({'method':'new'})['document']
