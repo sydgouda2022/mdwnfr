@@ -145,6 +145,31 @@ class RegisterTests(unittest.TestCase):
         self.assertEqual(doc["items"][0]["height_mm"],100)
 
 
+    def test_fixed_register_accepts_artwork_that_exactly_fits_usable_width(self):
+        from mdwnfr.document import register_document
+        from mdwnfr.layout import typeset_register, column_width_mm
+        from mdwnfr.geometry import writing_scale
+        for direction in ("rtl", "ltr"):
+            with self.subTest(direction=direction):
+                doc=self.doc()
+                block=register(100,83,direction=direction,fixed_width=True)
+                local=register_document(block)
+                available=block["width_mm"]-local["margins_mm"]["left"]-local["margins_mm"]["right"]
+                nominal=column_width_mm(local["font_size_pt"])*writing_scale(local)
+                self.assertNotAlmostEqual(available/nominal,round(available/nominal))
+                art=clipart("maat-winged",available,"normal")
+                art["fixed_size"]=True
+                doc["items"]=[block]
+                result=transaction(doc,{"op":"edit_register","id":block["id"],"path":[block["id"]],
+                    "command":{"op":"insert_existing","index":0,"object":art}})
+                edited=result["items"][0]
+                inner=typeset_register(edited)
+                placed=next(p for c in inner["columns"] for p in c["placements"])
+                self.assertAlmostEqual(inner["width"],83)
+                self.assertAlmostEqual(placed["width_mm"],available,places=5)
+                self.assertAlmostEqual(placed["x"],local["margins_mm"]["left"],places=5)
+                self.assertEqual(layout_document(result),LayoutDocumentSession().open(result)["layout"])
+
     def test_fixed_register_rejects_overflow_atomically(self):
         for direction in ("rtl", "ltr"):
             with self.subTest(direction=direction):
