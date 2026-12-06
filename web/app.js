@@ -1950,7 +1950,7 @@ $('local-link-save').onclick=()=>{
  const local=currentLocalRegister(),source=localSelectedId,target=$('local-link-target').value;
  if(!local||!source||!target)return;
  const relation={source_id:source,target_id:target,kind:$('local-link-kind').value,
-  anchor:{x:Number($('local-link-x').value)/100,y:Number($('local-link-y').value)/100}};
+  ...(local.items.find(i=>i.id===source)?.type==='word'?{flow:false}:{}),anchor:{x:Number($('local-link-x').value)/100,y:Number($('local-link-y').value)/100}};
  void editLocal({op:'set_document',relations:[...local.relations.filter(r=>r.source_id!==source),relation]});
 };
 $('local-link-remove').onclick=()=>{
@@ -2428,7 +2428,7 @@ $('link-apply').onclick=async()=>{
  if(!item||!target||item.id===target.id)return;
  const kind=$('link-kind').value;
  const relation={source_id:item.id,target_id:target.id,kind,
-  anchor:{x:Number($('link-x').value)/100,y:Number($('link-y').value)/100}};
+  ...(item.type==='word'?{flow:false}:{}),anchor:{x:Number($('link-x').value)/100,y:Number($('link-y').value)/100}};
  const relations=[...(doc.relations||[]).filter(r=>r.source_id!==item.id),relation];
  if(await apply({op:'set_document',relations}))status('Link saved');
 };
