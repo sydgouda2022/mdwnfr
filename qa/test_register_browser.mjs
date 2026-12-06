@@ -15,7 +15,7 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   async function openGeometry(){
    await openFormat();
    const details=page.locator('#format-panel details.technical-controls');
-   if(!await details.evaluate(node=>node.open))await details.locator('summary').click();
+   if(!await details.evaluate(node=>node.open))await details.locator(':scope > summary').click();
    await details.locator('#register-edit-content').waitFor({state:'visible'});
   }
   await page.goto('http://127.0.0.1:8123/',{waitUntil:'domcontentloaded'});
@@ -191,9 +191,8 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   assert.deepEqual(await child.evaluate(n=>({x:n.style.left,y:n.style.top})),beforeLink);
   assert.equal(await page.locator('#local-link-place').isDisabled(),true);
   await page.locator('#adjust-document').click();
-  // Adjust commits asynchronously and dismisses Format only after the
-  // canonical receipt. Do not reopen the panel while that close is pending.
-  await page.locator('#format-panel').waitFor({state:'hidden',timeout:90000});
+  // Adjust keeps Format open for continuing local edits. Wait for its
+  // canonical receipt through the pending relation's enabled Place action.
   await openGeometry();
   await page.locator('#local-register-editor').waitFor({state:'visible'});
   await page.waitForFunction(()=>document.querySelector('#local-link-place').disabled===false,null,{timeout:90000});
@@ -212,7 +211,15 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   },{imageId,wordId:ids[0],x,y},{timeout:90000});
   await waitLocalAnchor(.2,.2);
   const grip=page.locator('#linked-move-handle');
-  await grip.waitFor({state:'visible'});
+  try{await grip.waitFor({state:'visible'});}catch(error){
+   console.error('LOCAL HANDLE',await page.evaluate(()=>({
+    keyboard:!document.getElementById('keyboard-panel').hidden,format:!document.getElementById('format-panel').hidden,
+    local:!document.getElementById('local-register-editor').hidden,item:document.getElementById('local-object').value,
+    selected:[...document.querySelectorAll('.local-selected')].map(node=>({id:node.dataset.childId,box:node.getBoundingClientRect().toJSON()})),
+    canvas:document.getElementById('canvas-area').getBoundingClientRect().toJSON(),state:document.getElementById('state').textContent
+   })));
+   await page.screenshot({path:'/tmp/mdwnfr-local-handle-failure.png'});throw error;
+  }
   const g=await grip.boundingBox(),owner=await image.boundingBox();
   // Touch-compatible target, real pointer drag. Account for integer pixels.
   const dx=Math.round(owner.width*.5),dy=Math.round(owner.height*.5);
@@ -241,11 +248,11 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await page.locator('#local-write').click();
   await page.locator('#keyboard-panel').waitFor({state:'visible'});
   await page.locator('#word-suggestions-toggle').click();
-  const key=page.locator('#keys .key').first(),typed=await key.textContent();
+  const key=page.locator('#keys .key').first(),typed=await key.locator('.key-glyph').textContent();
   await key.click();await key.click();
   const raw=page.locator('#suggestions button');
   assert.equal(await raw.count(),1);
-  assert.equal(await raw.textContent(),typed.repeat(2));
+  assert.equal(await raw.locator('.facing-sequence').textContent(),typed.repeat(2));
   await raw.click();
   await page.waitForFunction(()=>document.querySelectorAll('.register-word').length===3,null,{timeout:90000});
   assert.equal(await page.locator('#word-suggestions-toggle').getAttribute('aria-pressed'),'false');

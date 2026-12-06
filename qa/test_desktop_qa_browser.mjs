@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import {chromium,webkit} from 'playwright';
+
+for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
+ const browser=await engine.launch({headless:true});
+ const page=await browser.newPage({viewport:{width:1920,height:1080},serviceWorkers:'block'});
+ page.setDefaultTimeout(45000);
+ const errors=[];page.on('pageerror',error=>errors.push(error.message));
+ const format=async()=>{
+  if(!await page.locator('#format-panel').isVisible())await page.locator('#format-toggle').click();
+ };
+ try{
+  await page.goto('http://127.0.0.1:8123/');
+  await page.waitForFunction(()=>!document.getElementById('create-document').disabled,null,{timeout:180000});
+  await page.locator('#library-import-file').setInputFiles({name:'bad.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF')});
+  await page.locator('#library-error').filter({hasText:'PDF and Word import are not available'}).waitFor();
+  await page.locator('#library-import-file').setInputFiles({name:'bad.mdwnfr',mimeType:'application/json',buffer:Buffer.from('{broken')});
+  await page.locator('#library-error').filter({hasText:'not a readable MdwNfr backup'}).waitFor();
+  await page.locator('#create-document').click();
+  await page.locator('.paper').first().waitFor({timeout:90000});
+  await page.locator('#canvas-loading').waitFor({state:'hidden'});
+  await page.locator('#zoom').selectOption('1');
+  await page.locator('#keyboard-toggle').click();
+  await page.locator('#sign-search').fill('G17');
+  assert.equal(await page.locator('#keys button').count(),1,'Code search keeps the curated sign identity');
+  assert.match(await page.locator('#keys button').getAttribute('title'),/m.*owl/);
+  await page.locator('#keys button').click();
+  await page.locator('#suggestions .user-choice').click();
+  await page.waitForFunction(()=>document.getElementById('wordcount').textContent==='1 word');
+  await page.locator('#quick-undo').click();
+  await page.waitForFunction(()=>document.getElementById('wordcount').textContent==='0 words');
+  await page.locator('#quick-redo').click();
+  await page.waitForFunction(()=>document.getElementById('wordcount').textContent==='1 word');
+  await page.locator('.word').press('Space');
+  await format();
+  const bounds=await page.locator('#format-panel').boundingBox();
+  assert.ok(bounds.width>=350,'Desktop Format uses the available width');
+  await page.locator('.personal-word-controls summary').click();
+  await page.locator('#save-personal-word').click();
+  await page.locator('#manage-personal-words').click();
+  await page.locator('.personal-item').waitFor();
+  assert.equal(await page.locator('.personal-item').count(),1,'Selected document word can be saved without recomposing');
+  await page.locator('#save-personal-word').click();
+  assert.match(await page.locator('#state').textContent(),/already in My Words/);
+  await page.locator('.personal-item button[aria-label^="Edit personal"]').click();
+  await page.locator('#keyboard-panel').waitFor();
+  assert.equal(await page.locator('#dialog-backdrop:not(.hidden)').count(),0,'Editing uses the glyph keyboard');
+  await page.locator('#backspace').click();
+  await page.locator('#sign-search').fill('D21');
+  await page.locator('#keys button').click();
+  await page.locator('#suggestions .user-choice').click();
+  await page.locator('#format-panel').waitFor();
+  await page.locator('.personal-item').filter({hasText:'𓂋'}).waitFor();
+  assert.equal(await page.locator('#wordcount').textContent(),'1 word','Editing a spelling does not insert document text');
+  await page.locator('.personal-item button[aria-label^="Remove personal"]').click();
+  await page.locator('#dialog-cancel').click();
+  assert.equal(await page.locator('.personal-item').count(),1);
+  await page.locator('.personal-item button[aria-label^="Remove personal"]').click();
+  await page.locator('#dialog-ok').click();
+  await page.waitForFunction(()=>document.getElementById('personal-words-list').textContent.includes('No saved'));
+  await page.locator('#color-picker').click();
+  await page.locator('#color-hex').fill('wrong');
+  await page.locator('#color-hex').press('Tab');
+  await page.locator('#color-error').waitFor();
+  await page.locator('.egyptian-swatch').first().click();
+  await page.locator('#color-error').waitFor({state:'hidden'});
+  await page.locator('#color-back').click();
+  await page.locator('#insert-table').click();
+  await page.waitForFunction(()=>!document.getElementById('insert-table-cell-input').disabled);
+  assert.ok((await page.locator('#insert-sheet').boundingBox()).width>=500);
+  await page.locator('#insert-glyph-numbers button[aria-label="Egyptian numeral 2"]').click();
+  await page.locator('#insert-table-cell-grid button').nth(1).click();
+  await page.locator('#insert-table-cell-input').fill('=1/0');
+  await page.locator('#table-errors').filter({hasText:'Division by zero'}).waitFor();
+  await page.locator('#insert-table-cell-input').fill('=SUM(A1:A1)');
+  await page.locator('#table-errors').waitFor({state:'hidden'});
+  await page.waitForFunction(()=>!document.getElementById('insert-sheet-confirm').disabled);
+  await page.locator('#insert-sheet-confirm').click();
+  await page.locator('#insert-dialog-backdrop').waitFor({state:'hidden'});
+  const cell=page.locator('.table-cell-view').first();
+  await cell.click();
+  await page.locator('#context-edit').filter({hasText:'Table settings'}).click();
+  await page.locator('#insert-dialog-backdrop').waitFor();
+  await page.locator('#insert-sheet-cancel').click();
+  await format();
+  await page.locator('#insert-clipart').click();
+  await page.locator('#artwork-search').fill('does-not-exist-qa');
+  await page.locator('#artwork-grid').filter({hasText:'No artwork matches'}).waitFor();
+  await page.locator('#insert-sheet-cancel').click();
+  await format();
+  await page.locator('#insert-register').click();
+  await page.locator('#context-edit').filter({hasText:'Register contents'}).click();
+  await page.locator('#local-load-art').click();
+  await page.locator('#local-art-search').fill('Horus Falcon');
+  await page.locator('#local-art-grid').getByRole('button',{name:'Preview Horus Falcon',exact:true}).click();
+  await page.locator('#local-object option').filter({hasText:'Horus Falcon'}).waitFor({state:'attached'});
+  assert.ok(await page.locator('#format-panel').isVisible(),'Local artwork insertion keeps the inspector available');
+  assert.match(await page.locator('#editing-scope').textContent(),/Register/);
+  await page.locator('#keyboard-toggle').click();
+  const clearance=await page.evaluate(()=>({
+   canvas:document.getElementById('canvas-area').getBoundingClientRect().bottom,
+   keyboard:document.getElementById('keyboard-panel').getBoundingClientRect().top
+  }));
+  assert.ok(clearance.canvas<=clearance.keyboard+2,'Desktop keyboard reserves writing space');
+  await page.screenshot({path:'/tmp/mdwnfr-desktop-qa-'+name+'.png'});
+  await page.locator('#library').click();
+  await page.locator('#library-screen').waitFor();
+  assert.equal(await page.locator('#library-state').textContent(),'Ready','Library does not inherit document status');
+  assert.deepEqual(errors,[]);
+  console.log('PASS '+name+' desktop QA: import errors, sign lookup, history, personal spellings, colors, formulas, context and panel clearance');
+ }catch(error){
+  console.error(name,await page.locator('#state').textContent(),await page.locator('#insert-preview-status').textContent());
+  await page.screenshot({path:'/tmp/mdwnfr-desktop-qa-failure-'+name+'.png'});throw error;
+ }finally{await browser.close();}
+}

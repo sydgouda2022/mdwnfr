@@ -85,7 +85,7 @@ try{
   await reed.click();
    assert.equal(await page.locator('#quadrat-preview').count(),0,
      'The unrequested secondary preview should not exist');
-   assert.equal(await page.locator('#suggestions .user-choice').textContent(),'𓇋𓇋',
+   assert.equal(await page.locator('#suggestions .user-choice .facing-sequence').textContent(),'𓇋𓇋',
      'The sole candidate strip shows exactly the sequence entered');
    assert.equal(await page.locator('#composer,#composer-title,#clear,#keyboard-close,#expand-predictions,#color-close').count(),0);
    assert.equal(await page.locator('#wordcount').textContent(),'0 words','Typing is not insertion');
@@ -111,7 +111,7 @@ try{
   assert.equal(await page.locator('#keys button').count(),818,
     'Other page exposes every remaining installed-font glyph');
   await page.locator('#keys button').first().click();
-  assert.equal(await page.locator('#suggestions .user-choice').textContent(),'𓀀',
+  assert.equal(await page.locator('#suggestions .user-choice .facing-sequence').textContent(),'𓀀',
     'An uncatalogued but font-verified glyph is directly insertable');
   await page.locator('#backspace').click();
   await page.locator('.tab[data-tab="unilaterals"]').click();
@@ -127,6 +127,7 @@ try{
   await ownSaved.waitFor({state:'visible'});
   assert.equal(await ownSaved.count(),1);
   await ownSaved.locator('button[aria-label^="Remove personal word"]').click();
+  await page.locator('#dialog-ok').click();
   await page.waitForFunction(()=>document.getElementById('personal-words-list')?.textContent.includes('No saved'));
   await page.locator('#manage-personal-words').click();
   await page.locator('#keyboard-toggle').click();

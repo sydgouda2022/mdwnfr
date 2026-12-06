@@ -29,3 +29,27 @@ export function buildEgyptianPalette(container,onChoose) {
   }
   container.replaceChildren(fragment);
 }
+
+// Conventional uniliteral readings for display and catalogue lookup.
+// Gardiner's alphabet chart is reproduced in Unicode L2/06-355, page 9.
+// These labels do not participate in prediction or alter logical sign data.
+export const UNILITERAL_READINGS = Object.freeze({
+  G1:'ꜣ',M17:'i',M17A:'y',Z4:'y',D36:'ꜥ',G43:'w',Z7:'w',
+  D58:'b',Q3:'p',I9:'f',G17:'m',N35:'n',D21:'r',O4:'h',V28:'ḥ',
+  Aa1:'ḫ',F32:'ẖ',S29:'s',O34:'z',N37:'š',N29:'q',V31:'k',W11:'g',
+  X1:'t',V13:'ṯ',D46:'d',I10:'ḏ'
+});
+
+export function keyboardSignLabel(sign) {
+  const reading=UNILITERAL_READINGS[sign.code];
+  const identity=sign.unicode_name?.replace('EGYPTIAN HIEROGLYPH ','').replace(/([A-Z]+)0+(\d+)/g,'$1$2')||sign.code;
+  return [identity,reading,sign.name,identity!==sign.code?sign.code:null].filter(Boolean).join(' · ');
+}
+
+export function findKeyboardSigns(groups,group,query='') {
+  const term=query.trim().toLocaleLowerCase();
+  if(!term)return groups[group];
+  const seen=new Set();
+  const signs=Object.values(groups).flat().filter(sign=>!seen.has(sign.glyph)&&seen.add(sign.glyph));
+  return signs.filter(sign=>keyboardSignLabel(sign).toLocaleLowerCase().includes(term));
+}
