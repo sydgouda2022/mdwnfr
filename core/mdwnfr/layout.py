@@ -634,10 +634,37 @@ def _layout(doc: dict, glyph_metrics: dict | None,
     obstacles = [] if reserved_objects is None else list(reserved_objects['obstacles'])
     relations = [r for r in doc.get('relations') or [] if not r.get('pending')]
     objects = {obj['id']:obj for obj in doc['items']}
-    linked_sources = {r['source_id'] for r in relations}
+    # Flow links preserve semantic ownership without allocating a second
+    # writing system. Only explicitly positioned labels are geometric children.
+    flow_links = {r['source_id']:r['target_id'] for r in relations if r.get('flow')}
+    anchored = [r for r in relations if not r.get('flow')]
+    linked_sources = {r['source_id'] for r in anchored}
     children = {}
-    for relation in relations:
+    for relation in anchored:
         children.setdefault(relation['target_id'], []).append(relation)
+    stream = doc['items']
+    if flow_links:
+        # Schedule a linked figure no later than the first word of its range.
+        # Keep every word in its original reading order. A nested graphical
+        # owner travels with its root, rather than being drawn twice.
+        parents = {r['source_id']:r['target_id'] for r in anchored}
+        def root_of(ident):
+            while ident in parents:
+                ident = parents[ident]
+            return ident
+        index = {item['id']:i for i,item in enumerate(stream)}
+        first = {}
+        for source,target in flow_links.items():
+            root = root_of(target)
+            first[root] = min(first.get(root,index[root]),index[source],index[root])
+        scheduled = {}
+        for root,at in first.items():
+            if at < index[root]:
+                scheduled.setdefault(at,[]).append(root)
+        moved = {ident for roots in scheduled.values() for ident in roots}
+        stream = [item for i,obj in enumerate(stream)
+                  for item in ([objects[ident] for ident in sorted(scheduled.get(i,()),key=index.get)]
+                               + ([] if obj['id'] in moved else [obj]))]
     # Completed word ink is indexed by reading slot. Artwork anchor trials
     # consult only slots touching its horizontal footprint, without changing
     # any silhouette/collision checks or persisted geometry.
@@ -1230,7 +1257,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
             # Keep pending quadrats, current slot and their natural y cursor.
             # Their column can continue once the object occupies its contour.
 
-    for item in doc['items'][start_index:]:
+    for item in stream[start_index:]:
         if item['id'] in linked_sources:
             continue
         if item['type']=='word':
@@ -1251,6 +1278,20 @@ def _layout(doc: dict, glyph_metrics: dict | None,
         final_stats['mode']='protected_object_reflow'
         return result, final_stats
     pages = _pack_pages(doc,columns,width,page_width,page_height,capacity,compact,nested_masks)
+    # The same column records are used by editing, compact rendering and print.
+    for page in pages:
+        for column in page['columns']:
+            if column['kind']!='words' or not flow_links:
+                continue
+            links = {}
+            for p in column['placements']:
+                ident = p[0] if compact else p['id']
+                if ident in flow_links:
+                    links[ident] = flow_links[ident]
+                    if not compact:
+                        p['linked_to'] = flow_links[ident]
+            if links:
+                column['flow_links'] = links
     result = {'document_id':doc['id'],'revision':doc['revision'],
               'font_size_pt':doc['font_size_pt'],'direction':doc['direction'],
               'column_width_mm':width,'surface':surface,
@@ -1382,7 +1423,7 @@ def resolve_linked_text(doc: dict, selected_id: str, *, register_projection: boo
     activation=preserve_ids is not None
     preserve_ids=preserve_ids or frozenset()
     all_relations=doc.get('relations') or []
-    relations=[r for r in all_relations if not r.get('pending')]
+    relations=[r for r in all_relations if not r.get('pending') and not r.get('flow')]
     parents={r['source_id']:r for r in relations}
     children={}
     for relation in relations:
@@ -1642,11 +1683,13 @@ def adjust_pending_links(doc: dict, *, register_projection: bool = False) -> lis
     if not pending:
         raise DocumentError('No text links awaiting adjustment')
     # Previously active caption anchors are constraints, not new suggestions.
-    preserve_ids=frozenset(r['source_id'] for r in relations if not r.get('pending'))
+    preserve_ids=frozenset(r['source_id'] for r in relations if not r.get('pending') and not r.get('flow'))
     revised=[{k:v for k,v in r.items() if k!='pending'} if r.get('pending') else deepcopy(r) for r in relations]
-    parents={r['source_id']:r['target_id'] for r in revised}
+    parents={r['source_id']:r['target_id'] for r in revised if not r.get('flow')}
     pending_by_root={}
     for r in pending:
+        if r.get('flow'):
+            continue
         root=r['target_id']
         while root in parents:
             root=parents[root]
@@ -1656,7 +1699,7 @@ def adjust_pending_links(doc: dict, *, register_projection: bool = False) -> lis
     # for the current tree: their provisional anchors are not constraints.
     # They remain in the original document until the atomic final commit.
     roots=[item['id'] for item in doc['items'] if item['id'] in pending_by_root]
-    remaining={r['source_id'] for r in pending}
+    remaining={r['source_id'] for r in pending if not r.get('flow')}
     by_source={r['source_id']:r for r in revised}
     for root in roots:
         remaining.difference_update(pending_by_root[root])
@@ -1683,7 +1726,8 @@ def adjust_pending_links(doc: dict, *, register_projection: bool = False) -> lis
     return candidate['relations']
 
 
-def adjust_document(doc: dict, *, register_projection: bool = False) -> dict:
+def adjust_document(doc: dict, *, register_projection: bool = False,
+                    flow_ranges: bool = False) -> dict:
     """One bottom-up constraint pass; no mutation of the input document.
 
     Each register owns its geometry and relation graph. Activate deferred
@@ -1694,12 +1738,37 @@ def adjust_document(doc: dict, *, register_projection: bool = False) -> dict:
     items=[]
     for obj in doc['items']:
         if obj['type']=='register':
-            child=adjust_document(register_document(obj),register_projection=True)
+            child=adjust_document(register_document(obj),register_projection=True,
+                                  flow_ranges=flow_ranges)
             if child['items']!=obj['items'] or child['relations']!=obj['relations']:
                 obj={**obj,'items':child['items'],'relations':child['relations']}
         items.append(obj)
     candidate={**doc,'items':items}
     relations=doc.get('relations') or []
+    if flow_ranges:
+        # Adjust converts contiguous legacy multiword ranges, not isolated
+        # captions or words explicitly positioned by the author (flow=False).
+        by_source={r['source_id']:r for r in relations}
+        runs=[]; run=[]; target=None
+        for obj in items:
+            rel=by_source.get(obj['id'])
+            eligible=(obj['type']=='word' and rel is not None
+                      and rel.get('flow') is not False)
+            key=(rel['target_id'],rel['kind']) if eligible else None
+            if key!=target or key is None:
+                if len(run)>1:
+                    runs.extend(run)
+                run=[]
+            if eligible:
+                run.append(obj['id'])
+            target=key
+        if len(run)>1:
+            runs.extend(run)
+        selected=set(runs)
+        if selected:
+            relations=[{**r,'flow':True} if r['source_id'] in selected else r
+                       for r in relations]
+            candidate['relations']=relations
     if any(r.get('pending') for r in relations):
         candidate['relations']=adjust_pending_links(candidate,register_projection=register_projection)
     if candidate.get('relations'):
@@ -2045,7 +2114,9 @@ def expand_compact_page(page: dict, document_by_id: dict[str, dict],
                                'bold': obj.get('bold', False),
                                'y': y, 'height': height,
                                 'quadrat': _quadrat_object_payload(obj,quadrat),
-                               'x': column['x']})
+                               'x': column['x'],
+                               **({'linked_to':column['flow_links'][ident]}
+                                  if ident in column.get('flow_links',{}) else {})})
         detailed_columns.append({**column, 'placements': placements})
     return {**page, 'columns': detailed_columns}
 
