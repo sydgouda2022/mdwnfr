@@ -120,9 +120,14 @@ def asset_for(item: dict) -> dict:
 
 
 def asset_mask(item: dict):
-    if item.get("type")=="clipart" and "asset_snapshot" in item:
-        return item["asset_snapshot"]["mask"]
-    return item.get("mask")
+    """Canonical occupied body for layout; do not mutate saved alpha masks."""
+    from .silhouette import occupied_body_mask, _profiles
+    if item.get("type")=="clipart":
+        raw = (item["asset_snapshot"]["mask"] if "asset_snapshot" in item
+               else _profiles()[item["artwork_id"]]["mask"])
+    else:
+        raw = item.get("mask")
+    return occupied_body_mask(raw) if raw is not None else None
 
 
 @lru_cache(maxsize=16)

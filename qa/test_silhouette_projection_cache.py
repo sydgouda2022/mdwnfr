@@ -9,7 +9,7 @@ from copy import deepcopy
 
 from mdwnfr.silhouette import (
     SIZE, _profiles, _mask_rows, _free_from_blocks, free_sectors,
-    _occupied_mask_row_runs,
+    _occupied_mask_row_runs, occupied_body_mask,
 )
 from mdwnfr.document import new_document, word, clipart
 from mdwnfr.layout import layout_document, incremental_layout_document
@@ -50,7 +50,7 @@ class SilhouetteProjectionParity(unittest.TestCase):
         rng = random.Random(773)
         profiles = _profiles()
         for art in ('bennu', 'horus-falcon-raster', 'amun-ra'):
-            mask = profiles[art]['mask']
+            mask = occupied_body_mask(profiles[art]['mask'])
             for flip in ('normal', 'mirror', 'auto'):
                 for _ in range(110):
                     image_width = rng.uniform(15, 120)
