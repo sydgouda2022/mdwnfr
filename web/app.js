@@ -1688,14 +1688,21 @@ function scopedEditItems(){
  const range=localEditRange(local);
  return range?local.items.slice(range.start,range.end):[];
 }
-function clipboardContext(){
+function clipboardContext(forPaste=false){
  const local=currentLocalRegister(),range=local?localEditRange(local):selectedRange();
+ // A selected register is a writing destination, like the keyboard's
+ // register destination. Paste must not replace the container itself.
+ // Other commands (copy, cut and delete) still select the container.
+ const target=forPaste?(local?local.items.find(i=>i.id===localSelectedId&&i.type==='register'):selectedRegister()):null;
+ if(target&&!localNestedWrite)return {id:doc?.id,revision:doc?.revision,
+  path:[...(local?localPath:[]),target.id],ids:[],index:target.items.length,
+  count:0,nestedWrite:false,forPaste:true};
  return {id:doc?.id,revision:doc?.revision,path:local?localPath.slice():[],
   ids:scopedEditItems().map(i=>i.id),index:range?.start??(local?local.items.length:caretIndex),
-  count:range?range.end-range.start:0,nestedWrite:Boolean(local&&localNestedWrite)};
+  count:range?range.end-range.start:0,nestedWrite:Boolean(local&&localNestedWrite),forPaste};
 }
 function clipboardContextCurrent(context){
- return JSON.stringify(context)===JSON.stringify(clipboardContext());
+ return JSON.stringify(context)===JSON.stringify(clipboardContext(context.forPaste));
 }
 function scopedClipboardApply(context,objects){
  const command={op:'splice',index:context.index,delete_count:context.count,objects};
@@ -1708,7 +1715,16 @@ function protectedClipboardSelection(context){
  return (scope?.relations||[]).some(r=>ids.has(r.source_id)||ids.has(r.target_id));
 }
 function finishClipboardEdit(context,inserted=0){
- if(context.path.length){selectLocalItem(null);return;}
+ if(context.path.length){
+  // An implicit paste target becomes the active local writing scope only
+  // after the authoritative edit succeeds. Failed fits keep prior focus.
+  if(context.forPaste&&JSON.stringify(localPath)!==JSON.stringify(context.path)){
+   resetLocalEditor();
+   localDocumentId=doc.id;localPath=context.path.slice();
+   selectedId=localPath[0];selectionAnchorId=selectedId;selectionFocusId=selectedId;
+  }
+  selectLocalItem(null);return;
+ }
  clearSelection();editingId=null;buffer=[];caretIndex=context.index+inserted;updateSelection();renderComposer();
 }
 function localLinkSources(scope=currentLocalRegister()){
@@ -3655,7 +3671,7 @@ async function cutSelection(event=null){
 }
 async function pasteSelection(event=null){
  if(!doc)return;
- const context=clipboardContext();
+ const context=clipboardContext(true);
  if(context.nestedWrite){if(event)event.preventDefault();status('Exit cell or cartouche writing to paste into this register',true);return false;}
  let textValue=event?.clipboardData?.getData('text/plain')??null;
  let richValue=event?.clipboardData?.getData(RICH_MIME)||null;
