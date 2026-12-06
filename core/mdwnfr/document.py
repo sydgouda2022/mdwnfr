@@ -395,8 +395,10 @@ def validate_relations(items: list[dict], relations: list) -> None:
     seen = set()
     for relation in relations:
         required = {"source_id", "target_id", "kind", "anchor"}
-        if (not isinstance(relation, dict) or set(relation) not in (required, required | {"pending"})
-                or ("pending" in relation and relation["pending"] is not True)):
+        if (not isinstance(relation, dict) or not required <= set(relation)
+                or set(relation)-required-{"pending","flow"}
+                or ("pending" in relation and relation["pending"] is not True)
+                or ("flow" in relation and type(relation["flow"]) is not bool)):
             raise DocumentError("Invalid semantic relationship record")
         source, target = relation["source_id"], relation["target_id"]
         if not isinstance(source, str) or not isinstance(target, str) or source == target or source not in by_id or target not in by_id:
@@ -407,7 +409,7 @@ def validate_relations(items: list[dict], relations: list) -> None:
             raise DocumentError("Linked members use relative anchors; set independent alignment to Free first")
         if kind not in ("label", "speech", "describes", "attached", "contained"):
             raise DocumentError("Invalid relationship kind")
-        if relation.get("pending") and kind not in ("label", "speech", "describes"):
+        if (relation.get("pending") or "flow" in relation) and kind not in ("label", "speech", "describes"):
             raise DocumentError("Only text relationships can await adjustment")
         if kind in ("label", "speech", "describes"):
             if by_id[source]["type"] != "word" or by_id[target]["type"] not in ("clipart", "image", "register"):
@@ -1002,7 +1004,8 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
         result['relations']=adjust_pending_links(document,register_projection=register_projection)
     elif op == "adjust_document":
         from .layout import adjust_document
-        result=adjust_document(document,register_projection=register_projection)
+        result=adjust_document(document,register_projection=register_projection,
+                               flow_ranges=action.get("flow_ranges") is True)
         if result==document:
             return document
     elif op == "restore_adjustment":
