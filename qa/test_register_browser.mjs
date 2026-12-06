@@ -35,7 +35,23 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await page.locator('.register-object').waitFor({state:'visible',timeout:90000});
   assert.equal(await page.locator('.register-word').count(),0);
   assert.equal(await page.locator('.word').count(),2);
+  const levelId=await page.locator('.register-object').getAttribute('data-id');
+  // Immediately paste without entering a technical inspector or keyboard.
+  await page.evaluate(()=>{
+   const data=new DataTransfer();data.setData('text/plain','𓅓 𓈖');
+   document.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+  });
+  await page.waitForFunction(()=>document.querySelectorAll('.register-word').length===2,null,{timeout:90000});
+  assert.equal(await page.locator('.word').count(),2);
+  assert.equal(await page.locator('.register-object').getAttribute('data-id'),levelId);
   await openFormat();
+  await page.locator('#undo').click();
+  await page.waitForFunction(()=>document.querySelectorAll('.register-word').length===0,null,{timeout:90000});
+  assert.equal(await page.locator('.register-object').getAttribute('data-id'),levelId);
+  await page.locator('#redo').click();
+  await page.waitForFunction(()=>document.querySelectorAll('.register-word').length===2,null,{timeout:90000});
+  await page.locator('#undo').click();
+  await page.waitForFunction(()=>document.querySelectorAll('.register-word').length===0,null,{timeout:90000});
   await page.locator('#undo').click();
   await page.locator('.register-object').waitFor({state:'detached',timeout:90000});
   await page.locator('#wordcount').click();
@@ -280,6 +296,18 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   const nested=page.locator('.register-object[data-child-id]');
   await nested.waitFor({state:'visible',timeout:90000});
   const nestedId=await nested.getAttribute('data-child-id');
+  // Paste into the newly selected child, not its parent register.
+  await page.evaluate(()=>{
+   const data=new DataTransfer();data.setData('text/plain','𓅓');
+   document.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+  });
+  await nested.locator('.register-word').waitFor({state:'visible',timeout:90000});
+  assert.equal(await page.locator('.register-word').count(),4);
+  await openGeometry();
+  await page.locator('#undo').click();
+  await nested.locator('.register-word').waitFor({state:'detached',timeout:90000});
+  assert.equal(await page.locator('.register-word').count(),3);
+  await page.locator('#local-up').click();
   await openGeometry();
   await page.locator('#local-object').selectOption(nestedId);
   await page.locator('#wordcount').click();
