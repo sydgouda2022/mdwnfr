@@ -43,10 +43,10 @@ class OccupiedArtworkBody(unittest.TestCase):
         self.assertFalse(covered(raw,120,70),'Saved alpha remains untouched')
         for flip in ('normal','mirror'):
             self.assertEqual(free_sectors(None,mask=body,image_width=256,image_height=256,
-                x_offset=0,slot_left=120,slot_right=121,top=40,bottom=104,
+                x_offset=0,image_top=0,slot_left=120,slot_right=121,top=40,bottom=104,
                 clearance=0,flip=flip),[])
             self.assertEqual(free_sectors(None,mask=body,image_width=256,image_height=256,
-                x_offset=0,slot_left=120,slot_right=121,top=110,bottom=200,
+                x_offset=0,image_top=0,slot_left=120,slot_right=121,top=110,bottom=200,
                 clearance=0,flip=flip),[(110,200)])
         self.assertTrue(silhouettes_collide(
             {'x':0,'y':0,'width':256,'height':256,'mask':body},
