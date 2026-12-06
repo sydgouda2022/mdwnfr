@@ -12,6 +12,24 @@ class RegisterTests(unittest.TestCase):
     def doc(self):
         return handle({"method":"new"})["document"]
 
+    def test_continuous_papyrus_finds_anchors_after_many_floating_registers(self):
+        for direction in ("rtl", "ltr"):
+            with self.subTest(direction=direction):
+                doc=self.doc()
+                doc["direction"]=direction
+                blocks=[register(100,100,direction=direction,fixed_width=True)
+                        for _ in range(12)]
+                doc["items"]=[*blocks,word(["𓅓"])]
+                full=layout_document(doc)
+                page=full["pages"][0]
+                placed={p["id"]:p for c in page["columns"] for p in c["placements"]}
+                self.assertTrue(all(b["id"] in placed for b in blocks))
+                self.assertGreater(page["width"],32*full["column_width_mm"])
+                ordered=sorted((placed[b["id"]] for b in blocks),key=lambda p:p["x"])
+                for a,b in zip(ordered,ordered[1:]):
+                    self.assertLessEqual(a["x"]+a["width_mm"],b["x"]+1e-5)
+                self.assertEqual(full,LayoutDocumentSession().open(deepcopy(doc))["layout"])
+
     def test_nested_register_geometry_and_compact_parity(self):
         doc=self.doc()
         inside=word(["𓅓","𓏏"])
