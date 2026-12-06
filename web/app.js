@@ -2936,7 +2936,7 @@ function setLibraryBusy(value){
 worker.onmessage=async ev=>{
  const m=ev.data;
  if(m.type==='fatal'){ready=false;setLibraryBusy(true);$('library-state').textContent='Editor unavailable';showLibraryError('Python runtime could not start: '+m.error);status('Python runtime unavailable',true);return;}
- if(m.type==='ready') {ready=true;$('library-state').textContent='Ready';status('Python '+m.python+' · Ready');setLibraryBusy(false);await initialize();return;}
+ if(m.type==='ready') {ready=true;status('Ready');setLibraryBusy(false);await initialize();return;}
  if(m.id!==undefined&&pending.has(m.id)) {const {resolve,reject}=pending.get(m.id);pending.delete(m.id);m.ok?resolve(m):reject(new Error(m.error));}
 };
 worker.onerror=e=>{ready=false;setLibraryBusy(true);showLibraryError('Python runtime error: '+e.message);status('Python runtime unavailable',true);};
