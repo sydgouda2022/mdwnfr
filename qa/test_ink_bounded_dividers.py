@@ -99,6 +99,26 @@ class InkBoundedDividers(unittest.TestCase):
                         tested += 1
                 self.assertGreater(tested, 0)
 
+    def test_linked_words_in_adjacent_physical_columns_receive_a_rule(self):
+        for direction in ('ltr','rtl'):
+            with self.subTest(direction=direction):
+                doc = new_document('Linked rules', direction=direction,
+                                   surface='papyrus', font_size_pt=10)
+                width = layout_document(doc)['column_width_mm']
+                art = clipart('bennu',40,'normal')
+                a,b = word(['𓅓']),word(['𓅓'])
+                doc['items'] = [art,a,b]
+                doc['relations'] = [
+                    {'source_id':a['id'],'target_id':art['id'],'kind':'label',
+                     'anchor':{'x':1.5,'y':.2}},
+                    {'source_id':b['id'],'target_id':art['id'],'kind':'label',
+                     'anchor':{'x':1.5+1.1*width/40,'y':.2}}]
+                page = layout_document(doc)['pages'][0]
+                self.assertTrue(page['dividers'])
+                self.assertTrue(all(d['y2']>d['y1'] for d in page['dividers']))
+                doc['style_profile'] = {**handle({'method':'new'})['document']['style_profile'],'divider_policy':'none'}
+                self.assertFalse(layout_document(doc)['pages'][0]['dividers'])
+
     def test_style_owns_automatic_dividers_without_moving_text(self):
         doc=handle({"method":"new"})["document"]
         doc["items"]=[word(["𓅓","𓏏"]) for _ in range(100)]

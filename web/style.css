@@ -763,7 +763,9 @@ button:disabled{opacity:.42;cursor:not-allowed}
 
 /* Desktop QA: keep editing context and common history actions within reach. */
 .editing-context{flex:0 0 auto;display:flex;align-items:center;gap:10px;min-height:34px;padding:4px 16px;border-bottom:1px solid #d6dfe7;background:#f8fafc;color:#4c657b;font-size:12px}
-.editing-context output{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.editing-context output{display:none}
+.editing-context{justify-content:flex-end}
+.editing-context:not(:has(button:not([hidden]))){display:none}
 .editing-context button{min-height:28px;border:1px solid #cbd9e3;border-radius:6px;background:white;color:#204a71;font-size:12px}
 .canvas-loading{position:absolute;z-index:20;inset:0;display:grid;place-items:center;background:#e8eef2e8;color:#34536c;font-size:15px;pointer-events:none}
 .import-formats,.composition-help{font:12px/1.5 system-ui;color:#526a80}

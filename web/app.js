@@ -2105,6 +2105,22 @@ async function commitLocalPosition(mode,delta,geometry){
  if(done)status('Local position saved');
  scheduleLinkHandle();return done;
 }
+// Bound artwork drags to the same physical writing frame as Python.
+// The papyrus width is elastic; a fixed sheet or register is not.
+function artworkDragLimit(aspect,parent=null){
+ if(!(aspect>0))return 300;
+ const page=layoutCache?.pages?.[0];
+ const height=parent?.height_mm??page?.height??doc.papyrus_height_mm;
+ const margin=parent?Math.min(80,height/parent.style_profile.grid_rows):null;
+ const m=doc.margins_mm||{top:18,bottom:18,left:18,right:18};
+ const usableHeight=parent?height-2*margin:height-m.top-m.bottom;
+ let usableWidth=Infinity;
+ if(parent?.fixed_width)usableWidth=parent.width_mm-2*margin;
+ else if(!parent&&doc.surface!=='papyrus'&&page)
+  usableWidth=page.width-m.left-m.right;
+ // Round down, never round a physically valid limit above its frame.
+ return Math.max(6,Math.floor(Math.min(300,usableHeight*aspect,usableWidth)*10+1e-7)/10);
+}
 function resizeScope(mode){
  if(!doc||doc.id!==mode.documentId||doc.revision!==mode.revision)return null;
  const local=currentLocalRegister();
@@ -2210,7 +2226,7 @@ $('linked-resize-handle').addEventListener('pointerdown',event=>{
    return {width:Math.max(0,Math.min(30,Math.round((initial+delta/2)*10)/10))};
   }
   const sx=dx/b.width,sy=dy/b.height;
-  return {width:Math.max(6,Math.min(300,Math.round(initial*(1+(Math.abs(sx)>=Math.abs(sy)?sx:sy))*10)/10))};
+  return {width:Math.max(6,Math.min(artworkDragLimit(b.width/b.height,parent),Math.round(initial*(1+(Math.abs(sx)>=Math.abs(sy)?sx:sy))*10)/10))};
  };
  const update=delta=>{
   const size=proposed(delta);
@@ -2810,7 +2826,7 @@ function beginObjectResize(e,placement,node,edge){
     value=Math.min(30,Math.max(0,Math.round((baseline+delta/2)*10)/10));
     draft.object.enclosure_padding_mm=value;
    }else{
-    value=Math.min(isTable?500:300,Math.max(isTable?15:6,
+    value=Math.min(isTable?500:artworkDragLimit(aspect),Math.max(isTable?15:6,
       Math.round((baseline+delta)*10)/10));
     draft.object.width_mm=value;
    }
