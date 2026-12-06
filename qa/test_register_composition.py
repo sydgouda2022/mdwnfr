@@ -28,6 +28,31 @@ class RegisterTests(unittest.TestCase):
         mirrored=LayoutDocumentSession().open(deepcopy(doc))["layout"]
         self.assertEqual(full,mirrored)
 
+    def test_register_insertion_after_wide_obstacle_uses_actual_extent(self):
+        for direction in ("rtl", "ltr"):
+            with self.subTest(direction=direction):
+                doc=self.doc()
+                doc["direction"]=direction
+                first=register(100,1500,direction=direction,fixed_width=True)
+                tail=word(["𓅓"])
+                doc["items"]=[first,tail]
+                result=transaction(doc,{"op":"insert_register","index":1,
+                    "height_mm":100,"width_mm":100,"direction":direction,
+                    "fixed_width":True})
+                second=result["items"][1]
+                full=layout_document(result)
+                self.assertGreater(first["width_mm"],40*full["column_width_mm"])
+                placements={p["id"]:p for col in full["pages"][0]["columns"]
+                            for p in col["placements"]}
+                a,b=placements[first["id"]],placements[second["id"]]
+                self.assertEqual(a["width_mm"],1500)
+                self.assertEqual(b["width_mm"],100)
+                self.assertGreaterEqual(max(a["x"],b["x"]),
+                    min(a["x"]+a["width_mm"],b["x"]+b["width_mm"])-1e-5)
+                self.assertIn(tail["id"],placements)
+                self.assertEqual(result["items"],[first,second,tail])
+                self.assertEqual(full,LayoutDocumentSession().open(result)["layout"])
+
     def test_insert_register_between_words_and_delete_container_contents(self):
         doc=self.doc()
         first,second=word(["𓅓"]),word(["𓈖"])
