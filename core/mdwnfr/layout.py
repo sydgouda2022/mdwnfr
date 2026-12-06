@@ -1157,20 +1157,32 @@ def _layout(doc: dict, glyph_metrics: dict | None,
             def choose_anchor():
                 # Skip only ANCHOR CANDIDATES, not readable text columns.
                 # Moving an object in x does not force word flow to skip x.
-                scan=range(slot,(capacity-span+1) if capacity is not None
-                           else slot+max(span,32)+ceil(abs(requested)/width)+2)
                 clearance=gap
                 pending_ink=[(slot*width+glyph.x, _y+glyph.y,
                               glyph.width,glyph.height)
                              for _,quadr,_y in pending for glyph in quadr.signs]
-                for candidate in scan:
-                    free_band=span*width-iw
-                    align=item.get('x_align',0. if item['type'] in ('table','cartouche','register') else .5)
-                    delta=(-abs(requested) if requested<0
-                           else min(requested,max(0.,free_band)) if requested>0
-                           else free_band*((1-align) if doc['direction']=='rtl' else align))
-                    if owner_delta is not None:
-                        delta=owner_delta
+                free_band=span*width-iw
+                align=item.get('x_align',0. if item['type'] in ('table','cartouche','register') else .5)
+                delta=(-abs(requested) if requested<0
+                       else min(requested,max(0.,free_band)) if requested>0
+                       else free_band*((1-align) if doc['direction']=='rtl' else align))
+                if owner_delta is not None:
+                    delta=owner_delta
+                if capacity is not None:
+                    stop=capacity-span+1
+                else:
+                    # Papyrus is continuous. Previous floating objects may
+                    # occupy arbitrarily many columns without advancing slot.
+                    # Search through their measured extent, including the
+                    # actual anchor delta (not just the requested offset).
+                    # Beyond this boundary there is a guaranteed empty lane.
+                    right=max([0.,(slot+1)*width,
+                               *(px+pw for _,_,pw,_,px,_,_ in obstacles),
+                               *(px+pw for ink in word_ink_by_slot.values()
+                                 for px,_,pw,_ in ink),
+                               *(px+pw for px,_,pw,_ in pending_ink)])
+                    stop=max(slot+1,ceil((right+clearance-delta)/width)+2)
+                for candidate in range(slot,stop):
                     x=candidate*width+delta
                     if x < -1e-7 or (capacity is not None and x+iw>capacity*width+1e-7):
                         continue
