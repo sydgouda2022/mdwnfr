@@ -97,6 +97,29 @@ for(const [label,engine] of [['chromium-phone',chromium],['webkit-ipad',webkit]]
   await page.locator('#library-trash-close').click();
   assert.equal(await page.locator('#library-trash-dialog').isVisible(),false);
 
+  for(const remaining of [1,0]){
+   await page.locator('#doc-list .document-more').first().click();
+   await page.locator('#doc-list .document-menu:not([hidden]) .delete-action').click();
+   await page.locator('#dialog-ok').click();
+   await page.waitForFunction(n=>document.querySelectorAll('#doc-list .document-card').length===n,remaining);
+  }
+  await page.locator('#library-trash').click();
+  const selectAll=page.locator('#trash-select-all');
+  for(const count of [2,0,2]){
+   await selectAll.click();
+   assert.equal(await page.locator('.trash-entry input:checked').count(),count);
+  }
+  await page.locator('#trash-empty').click();
+  await page.locator('#dialog-cancel').waitFor({state:'visible'});
+  await page.keyboard.press('Escape');
+  await page.locator('#library-trash-dialog').waitFor({state:'visible'});
+  assert.equal(await page.locator('.trash-entry input:checked').count(),2);
+  await page.locator('#trash-restore-selected').click();
+  await page.waitForFunction(()=>document.querySelector('#library-trash-items').textContent==='Trash is empty.');
+  assert.equal(await page.locator('#doc-list .document-card').count(),2);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'library-trash');
+
   const nestedCount=await page.evaluate(async()=>{
    const {countWords}=await import('/storage.js');
    return countWords([{type:'word'},

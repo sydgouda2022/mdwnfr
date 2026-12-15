@@ -314,7 +314,11 @@ async function changeTrash(id,expectedRevision,deleted){
    if(++done!==2)return;
    const doc=docReq.result,summary=indexReq.result;
    if(!doc||!summary||doc.revision!==expectedRevision||!!summary.deleted_at===deleted){tx.abort();return;}
-   if(deleted)summary.deleted_at=new Date().toISOString();
+   if(deleted){
+    // Restoring and deleting again need not change the document revision.
+    summary.trash_generation=(summary.trash_generation??0)+1;
+    summary.deleted_at=new Date().toISOString();
+   }
    else delete summary.deleted_at;
    index.put(summary);
   }
@@ -336,13 +340,18 @@ async function activeMetadata(id,change){
 export async function markOpened(id){return activeMetadata(id,{last_opened_at:new Date().toISOString()});}
 export async function setPinned(id,pinned){return activeMetadata(id,{pinned:!!pinned});}
 export async function restoreFromTrash(id,revision){return restoreSelected([{id,revision}]);}
+function sameTrashEntry(current,expected){
+ return !!current?.deleted_at&&current.revision===expected?.revision&&
+  (!('deleted_at' in expected)||(current.deleted_at===expected.deleted_at&&
+    current.trash_generation===expected.trash_generation));
+}
 export async function restoreSelected(entries){
  const db=await database();
  return new Promise((resolve,reject)=>{
   const tx=db.transaction(INDEX,'readwrite'),store=tx.objectStore(INDEX),req=store.getAll();
   req.onsuccess=()=>{
    const all=req.result,byId=new Map(all.map(e=>[e.id,e])),chosen=entries.map(e=>byId.get(e.id));
-   if(chosen.some((e,i)=>!e?.deleted_at||e.revision!==entries[i].revision)){tx.abort();return;}
+   if(chosen.some((e,i)=>!sameTrashEntry(e,entries[i]))){tx.abort();return;}
    try{for(const e of chosen)assertUniqueName(e.name,e.id,all);}catch(e){tx.abort();return;}
    for(const e of chosen){delete e.deleted_at;store.put(e);}
   };
@@ -356,8 +365,8 @@ export async function emptyTrash(entries){
   const docs=tx.objectStore(STORE),index=tx.objectStore(INDEX),snapshots=tx.objectStore(SNAPSHOTS),metas=tx.objectStore(SNAPSHOT_META);
   const req=index.getAll();
   req.onsuccess=()=>{
-   const current=req.result.filter(e=>e.deleted_at),expected=new Map(entries.map(e=>[e.id,e.revision]));
-   if(current.length!==expected.size||current.some(e=>expected.get(e.id)!==e.revision)){tx.abort();return;}
+   const current=req.result.filter(e=>e.deleted_at),expected=new Map(entries.map(e=>[e.id,e]));
+   if(current.length!==expected.size||current.some(e=>!expected.get(e.id)?.deleted_at||!sameTrashEntry(e,expected.get(e.id)))){tx.abort();return;}
    for(const e of current){
     docs.delete(e.id);index.delete(e.id);
     const history=metas.index('by_document').getAll(IDBKeyRange.only(e.id));

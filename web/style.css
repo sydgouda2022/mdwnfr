@@ -830,3 +830,47 @@ button:disabled{opacity:.42;cursor:not-allowed}
 #composition-result{overflow-wrap:anywhere;white-space:normal}
 .editor-screen .format-panel[data-art-side=left]{right:auto;left:max(12px,env(safe-area-inset-left))}
 .editor-screen .format-panel[data-art-side=right]{left:auto;right:max(12px,env(safe-area-inset-right))}
+
+/* Selection remains reachable without resizing the papyrus on keyboard open. */
+.editor-screen[data-panel=keyboard] .canvas-area::after{content:"";display:block;height:var(--keyboard-overlap,0px)}
+.keyboard-panel .key-row{flex-shrink:0}
+.keyboard-panel .suggestions button{padding-block:1px;gap:1px}
+.keyboard-panel .key:focus-visible,.keyboard-panel .numkey:focus-visible,
+.keyboard-panel .tab:focus-visible,.keyboard-panel .suggestions button:focus-visible{
+ outline:3px solid #246397;outline-offset:-3px
+}
+.keyboard-panel .suggestions-toggle[aria-pressed=false]{background:#fff8e8;border-color:#ba995d;color:#664306}
+.trash-pick{display:grid;place-items:center;min-width:44px;min-height:44px;cursor:pointer}
+.trash-actions{justify-content:space-between;gap:4px;flex-wrap:wrap}
+#trash-select-all{min-height:44px;border:0;padding:8px;color:var(--lib-accent);background:transparent;font:inherit}
+@media(max-width:400px){
+ .trash-entry{gap:4px}
+ .trash-entry button,#trash-restore-selected{padding-inline:8px}
+ .trash-pick{margin-left:-8px}
+}
+@media(min-width:1100px){
+ .keyboard-panel .keyboard-tabs .tab,.keyboard-panel .numkey{min-height:44px}
+}
+@media(max-height:520px) and (min-width:480px){
+ .editor-screen .keyboard-panel:not([hidden]){
+  display:grid;grid-template-columns:minmax(0,42fr) minmax(0,58fr);
+  grid-template-rows:52px 46px minmax(48px,1fr);gap:4px 8px;
+  height:clamp(170px,55dvh,242px);padding:5px 8px;overflow:hidden;
+  bottom:calc(34px + env(safe-area-inset-bottom));
+  left:max(6px,env(safe-area-inset-left));right:max(6px,env(safe-area-inset-right))
+ }
+ .keyboard-panel .keyboard-help{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .keyboard-candidate-row{grid-column:1/-1;grid-row:1}
+ .keyboard-panel .suggestions,.keyboard-panel .suggestions-toggle,.keyboard-panel .keyboard-backspace{
+  min-height:52px;max-height:52px;height:52px
+ }
+ .keyboard-panel .suggestions{padding-block:2px}
+ .keyboard-panel .suggestions button{min-height:44px;font-size:24px}
+ .keyboard-panel .keyboard-tabs{grid-area:2/1;min-width:0;gap:3px}
+ .keyboard-panel .tab{font-size:clamp(9px,1.3vw,12px);padding:2px 0}
+ .keyboard-panel .numbers{grid-area:2/2;min-width:0;min-height:46px;max-height:46px;padding:1px 0}
+ .keyboard-panel .numkey{width:44px;height:44px;min-height:44px;flex-basis:44px}
+ .keyboard-panel .keys{grid-area:3/1/4/-1;min-height:0;gap:3px;padding:1px 0}
+ .keyboard-panel .key{height:44px;max-width:56px;aspect-ratio:auto}
+ .keyboard-panel .key-glyph{font-size:27px}
+}

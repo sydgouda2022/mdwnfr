@@ -1,5 +1,6 @@
+import {installStripNavigation} from './keyboard_navigation.mjs';
 import {createLayoutDetailGuard} from './layout_detail.mjs';
-import {save,load,list,listTrash,moveToTrash,restoreFromTrash,restoreSelected,emptyTrash,markOpened,setPinned,checkName,nextUntitled,loadProfile,updateProfile,countWords} from './storage.js';
+import {save,load,list,listTrash,moveToTrash,restoreSelected,emptyTrash,markOpened,setPinned,checkName,nextUntitled,loadProfile,updateProfile,countWords} from './storage.js';
 import {createKeyboardFromData} from './vendor/hieroglyphic/keyboard_api.mjs';
 import {OTHER_SIGNS} from './keyboard_extra.mjs';
 import {NO_MIRROR_HIEROGLYPHS,mirrorSign,reverseVisualQuadrat} from './hieroglyph_facing.mjs';
@@ -678,6 +679,9 @@ function closePanels(){if(activePanel)switchPanel(null);}
 function keepWritingTargetVisible(){
  if(activePanel!=='keyboard'||editorScreen.hidden)return;
  const canvas=$('canvas-area'),panel=$('keyboard-panel');
+ // Give even a short, fit-height page enough scroll room above the keyboard.
+ const overlap=Math.max(0,canvas.getBoundingClientRect().bottom-panel.getBoundingClientRect().top);
+ canvas.style.setProperty('--keyboard-overlap',overlap+'px');
  const local=currentLocalRegister();
  const localTarget=local&&localSelectedId?linkNode(localPath,localSelectedId):null;
  const target=localTarget?.querySelector('.table-cell-view.active')||localTarget||
@@ -709,8 +713,26 @@ function textForSharing(items){
   return '';
  }).filter(Boolean).join(' ');
 }
-$('share-copy').onclick=async()=>{if(!doc)return;try{await navigator.clipboard.writeText(textForSharing(doc.items));status('Text copied');closePanels();}catch(e){status('Copy failed: '+e.message,true);}};
-$('share-native').onclick=async()=>{if(!doc)return;try{const text=textForSharing(doc.items);if(navigator.share)await navigator.share({title:doc.name,text});else{await navigator.clipboard.writeText(text);status('Sharing unavailable: text copied');}closePanels();}catch(e){if(e.name!=='AbortError')status('Share failed: '+e.message,true);}};
+async function shareText(native){
+ if(!doc)return;
+ const text=textForSharing(doc.items);
+ if(!text.trim()){
+  status('No text to share. Export the editable file to keep artwork.',true);
+  return;
+ }
+ try{
+  if(native&&navigator.share)await navigator.share({title:doc.name,text});
+  else{
+   await navigator.clipboard.writeText(text);
+   status(native?'Sharing unavailable: text copied':'Text copied');
+  }
+  closePanels();
+ }catch(e){
+  if(e.name!=='AbortError')status((native?'Share':'Copy')+' failed: '+e.message,true);
+ }
+}
+$('share-copy').onclick=()=>shareText(false);
+$('share-native').onclick=()=>shareText(true);
 let printBusy=false;
 function clearPrintProjection(){
  $('print-projection').replaceChildren();
@@ -787,7 +809,9 @@ document.addEventListener('keydown',e=>{
   if(!$('edit-menu').hidden){hideEditMenu();e.preventDefault();return;}
   if(activePanel==='format'&&$('format-panel').dataset.view==='colors'){
    setFormatView('main');$('color-picker').focus();e.preventDefault();
-  }else if(activePanel==='share')closePanels();
+  }else if(activePanel==='share'||activePanel==='format'){
+   const trigger=$(TRIGGERS[activePanel]);closePanels();trigger.focus();
+  }
  }
 });
 // Physical key codes keep commands usable with Arabic, Coptic, or other
@@ -799,7 +823,9 @@ document.addEventListener('keydown',e=>{
  if(mod&&e.shiftKey&&['Digit1','Digit2','Numpad1','Numpad2'].includes(code)){
   e.preventDefault();
   const panel=code.endsWith('1')?'keyboard':'format';
-  switchPanel(panel);return;
+  switchPanel(panel);
+  $(PANELS[panel]).querySelector(panel==='keyboard'?'.tab.active':'button:not(:disabled)')?.focus({preventScroll:true});
+  return;
  }
 });
 let keyboardWasDragged=false;
@@ -1447,6 +1473,7 @@ function glyphKeyRows(container,group,columns,accept){
   const row=document.createElement('div');row.className='key-row';
   for(const sign of signs.slice(i,i+columns)){
    const key=document.createElement('button');key.type='button';key.className='key';
+   if(container.id==='keys')key.tabIndex=i===0&&!row.children.length?0:-1;
    key.append(facingSignNode(sign.glyph,'key-glyph'));
    key.title=sign.code;key.setAttribute('aria-label',sign.code+' '+sign.glyph);
    key.onclick=()=>accept(sign.glyph);row.append(key);
@@ -1458,6 +1485,7 @@ function numeralKeyRow(container,accept){
  container.replaceChildren();
  for(const n of numerals){
   const key=document.createElement('button');key.type='button';key.className='numkey';
+  if(container.id==='numbers')key.tabIndex=container.children.length?-1:0;
   key.append(facingSignNode(n.sign,'glyph'));key.title='Egyptian numeral '+n.value;
   key.setAttribute('aria-label','Egyptian numeral '+n.value);
   key.onclick=()=>accept(n.sign);container.append(key);
@@ -3289,6 +3317,11 @@ document.addEventListener('keydown',e=>{
  if(editorScreen.hidden||!doc||e.isComposing||e.altKey||editingField(e.target))return;
  const mod=e.ctrlKey||e.metaKey;
  const code=e.code||'';
+ if(!mod&&!e.shiftKey&&activePanel==='keyboard'&&e.key==='Backspace'){
+  e.preventDefault();
+  if(buffer.length)$('backspace').click();
+  return;
+ }
  if(!mod&&!e.shiftKey&&['Delete','Backspace'].includes(code||e.key)&&scopedEditItems().length){
   e.preventDefault();hideEditMenu();deleteSelection();return;
  }
@@ -4205,6 +4238,10 @@ function facingSequenceNode(signs){
 }
 
 let keyboardColumns=0;
+installStripNavigation($('keys'),()=>keyboardColumns);
+installStripNavigation($('numbers'));
+installStripNavigation($('suggestions'));
+installStripNavigation($('keyboard-panel').querySelector('.keyboard-tabs'));
 function columnCount(){
  const w=Math.min(window.innerWidth,document.documentElement.clientWidth);
  return w<360?6:w<600?7:w<850?10:w<1180?13:14;
@@ -4217,12 +4254,30 @@ function drawKeys(){
  numeralKeyRow($('numbers'),sign=>typeSign(sign));
  for(const tab of document.querySelectorAll('.tab')){
   const active=tab.dataset.tab===activeGroup;
+  tab.tabIndex=active?0:-1;
   tab.classList.toggle('active',active);
   tab.setAttribute('aria-pressed',String(active));
  }
  keys.scrollTop=0;
 }
-window.addEventListener('resize',()=>{if(!editorScreen.hidden&&keyboardColumns&&columnCount()!==keyboardColumns)drawKeys();});
+window.addEventListener('resize',()=>{
+ if(editorScreen.hidden||!keyboardColumns)return;
+ if(columnCount()!==keyboardColumns){
+  const strip=$('keys'),first=strip.querySelector('button');
+  const step=first?.parentElement.nextElementSibling?.offsetTop-first?.parentElement.offsetTop;
+  const start=step?Math.floor(strip.scrollTop/step)*keyboardColumns:0;
+  const focused=document.activeElement;
+  const index=strip.contains(focused)||$('numbers').contains(focused)?focused.getAttribute('aria-label'):null;
+  drawKeys();
+  const button=strip.querySelectorAll('button')[start];
+  if(button)strip.scrollTop=button.parentElement.offsetTop-strip.firstElementChild.offsetTop;
+  if(index){
+   const target=$('keyboard-panel').querySelector('button[aria-label="'+CSS.escape(index)+'"]');
+   target?.focus({preventScroll:true});target?.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
+ }
+ if(activePanel==='keyboard')requestAnimationFrame(keepWritingTargetVisible);
+});
 
 function typeSign(sign){if(commitPending)return;buffer.push(sign);renderComposer();}
 let predVersion=0,commitPending=false;
@@ -4249,31 +4304,39 @@ function renderComposer(){
  strip.setAttribute('aria-label',context+' — choose a spelling to insert');
  const toggle=$('word-suggestions-toggle');
  toggle.setAttribute('aria-pressed',String(wordSuggestionsEnabled));
- $('word-suggestions-state').textContent=wordSuggestionsEnabled?'On':'Off';
+ $('word-suggestions-state').textContent=wordSuggestionsEnabled?'On':'Locked';
+ toggle.setAttribute('aria-label',wordSuggestionsEnabled?'Word suggestions. Lock to your spelling':'Word suggestions locked to your spelling. Unlock suggestions');
  $('backspace').disabled=!buffer.length;
  $('save-personal-word').disabled=!personalSpelling();
  $('keyboard-help').textContent=personalEditingValue?
   'Edit the spelling with the signs below, then choose a candidate to save it to My Words. Escape cancels.':
-  'Choose signs, then choose a spelling to insert the word. Backspace erases the pending spelling.';
- $('word-suggestions-toggle').title=wordSuggestionsEnabled?'Dictionary suggestions are on':'Dictionary suggestions are off. Choose your spelling to insert it.';
+  wordSuggestionsEnabled?'Tap a spelling to insert. Swipe for more.':'Locked to your spelling. Tap it to insert.';
+ toggle.title=wordSuggestionsEnabled?'Lock suggestions to your spelling':'Unlock dictionary suggestions';
  $('backspace').title='Erase one pending sign. Select document text to delete it.';
 
  updateEditingContext();
  // The exact spelling is the only draft display and is always first.
  // Prediction never commits a word to the document.
  showSuggestions(buffer.length?[{signs:buffer.slice(),source:'user',direct:!wordSuggestionsEnabled}]:[]);
+ strip.setAttribute('aria-busy',String(Boolean(buffer.length&&wordSuggestionsEnabled)));
  const current=++predVersion;
  if(!buffer.length||!wordSuggestionsEnabled)return;
  // All bounded API results share the same horizontal candidate strip.
  keyboardSuggest(0,80).then(answer=>{
   if(current!==predVersion||!wordSuggestionsEnabled)return;
+  strip.setAttribute('aria-busy','false');
   for(const candidate of answer.suggestions)
    if(candidate.source!=='user')strip.append(suggestionButton(candidate));
 
- }).catch(e=>{if(current===predVersion)status('Prediction: '+e.message,true);});
+ }).catch(e=>{
+  if(current!==predVersion)return;
+  strip.setAttribute('aria-busy','false');
+  status('Prediction: '+e.message,true);
+ });
 }
 function suggestionButton(candidate){
  const button=document.createElement('button');button.type='button';button.append(facingSequenceNode(candidate.signs));
+ button.tabIndex=candidate.source==='user'?0:-1;
  if(candidate.source==='user')button.classList.add('user-choice');
  if(candidate.source==='personal')button.classList.add('personal-choice');
   if(candidate.source_tier==='ramses_corpus')button.classList.add('ramses-choice');
@@ -4493,6 +4556,19 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden&&doc)flushA
 window.addEventListener('pagehide',()=>{if(doc)flushAutosave().catch(()=>{});});
 
 // All modal completion paths settle the promise; cancel/outside/Escape never mutate the DB.
+// Keep keyboard navigation inside the active confirmation or recovery sheet.
+document.addEventListener('keydown',e=>{
+ if(e.key!=='Tab')return;
+ const dialog=document.querySelector('#dialog-backdrop:not(.hidden) .dialog')||
+  (!$('library-trash-dialog').hidden?$('library-trash-dialog'):null);
+ if(!dialog)return;
+ const controls=[...dialog.querySelectorAll('button:enabled,input:enabled')].filter(node=>node.getClientRects().length);
+ if(!controls.length){e.preventDefault();return;}
+ const first=controls[0],last=controls.at(-1);
+ if(!dialog.contains(document.activeElement)||document.activeElement===(e.shiftKey?first:last)){
+  e.preventDefault();(e.shiftKey?last:first).focus();
+ }
+});
 function modal({title,description='',action='Continue',initialValue=null,destructive=false,inputLabel='Document name'}){
  return new Promise(resolve=>{
   const bg=$('dialog-backdrop'),ok=$('dialog-ok'),cancel=$('dialog-cancel'),input=$('dialog-input');
@@ -4534,6 +4610,7 @@ async function renameDocument(id){
   // Rename through the authoritative Python transaction engine.
   const latest=await load(id);
   if(!latest)throw new Error('Document no longer exists');
+  if(latest.revision!==entry.revision)throw new Error('This document changed in another tab. Reopen it before renaming.');
   const result=await rpc('transact',{document:latest,action:{op:'set_document',name:decision.value,base_revision:latest.revision}});
   await save(result.document,latest.revision);
   await renderDocList();
@@ -4656,38 +4733,61 @@ async function showTrash(){
  const entries=(await listTrash()).sort((a,b)=>(b.deleted_at||'').localeCompare(a.deleted_at||'')||a.name.localeCompare(b.name));
  root.replaceChildren();error.hidden=true;
  const selected=new Set(),restoreButton=$('trash-restore-selected'),emptyButton=$('trash-empty');
- function refresh(){restoreButton.disabled=trashBusy||!selected.size;restoreButton.textContent=selected.size?'Restore selected ('+selected.size+')':'Restore selected';emptyButton.disabled=trashBusy||!entries.length;}
+ function refresh(){
+  selectAll.textContent=entries.length&&selected.size===entries.length?'Deselect all':'Select all';
+  selectAll.disabled=trashBusy;
+  for(const node of root.querySelectorAll('button,input'))node.disabled=trashBusy;
+  restoreButton.disabled=trashBusy||!selected.size;
+  restoreButton.textContent=selected.size?'Restore selected ('+selected.size+')':'Restore selected';
+  emptyButton.disabled=trashBusy||!entries.length;
+ }
  async function perform(action){
   if(trashBusy)return;trashBusy=true;refresh();
-  try{await action();await renderDocList();trashBusy=false;await showTrash();}
+  try{await action();showLibraryError();await renderDocList();trashBusy=false;await showTrash();}
   catch(e){trashBusy=false;error.textContent=e.message;error.hidden=false;refresh();}
  }
+ const selectAll=$('trash-select-all');
+ selectAll.hidden=!entries.length;
+ selectAll.onclick=()=>{
+  if(trashBusy)return;
+  const checked=selected.size!==entries.length;
+  selected.clear();
+  if(checked)for(const entry of entries)selected.add(entry.id);
+  for(const box of root.querySelectorAll('input'))box.checked=checked;
+  refresh();
+ };
  if(!entries.length)root.textContent='Trash is empty.';
  for(const entry of entries){
   const row=document.createElement('div');row.className='trash-entry';
   const check=document.createElement('input');check.type='checkbox';check.setAttribute('aria-label','Select '+entry.name);
   check.onchange=()=>{if(check.checked)selected.add(entry.id);else selected.delete(entry.id);refresh();};
+  const pick=document.createElement('label');pick.className='trash-pick';pick.append(check);
   const thumbnail=document.createElement('span');thumbnail.className='trash-thumbnail';thumbnail.textContent='𓏞';thumbnail.setAttribute('aria-hidden','true');
   const details=document.createElement('div');details.className='trash-details';
   const title=document.createElement('strong');title.textContent=entry.name;
   const date=document.createElement('span');date.className='document-date';date.textContent='Deleted '+new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',year:'numeric'}).format(new Date(entry.deleted_at));details.append(title,date);
   const restore=document.createElement('button');restore.type='button';restore.textContent='Restore';
-  restore.onclick=()=>perform(()=>restoreFromTrash(entry.id,entry.revision));
-  row.append(check,thumbnail,details,restore);root.append(row);
+  restore.onclick=()=>perform(()=>restoreSelected([entry]));
+  row.append(pick,thumbnail,details,restore);root.append(row);
  }
  restoreButton.onclick=()=>perform(()=>restoreSelected(entries.filter(e=>selected.has(e.id))));
  emptyButton.onclick=async()=>{
   if(trashBusy||!entries.length)return;
   trashBusy=true;refresh();panel.hidden=true;
   const decision=await modal({title:'Empty Trash?',description:'Permanently delete all '+entries.length+' documents and their local checkpoints? This cannot be undone.',action:'Empty Trash',destructive:true});
-  panel.hidden=false;trashBusy=false;refresh();
+  panel.hidden=false;trashBusy=false;refresh();emptyButton.focus();
   if(decision.confirmed)await perform(()=>emptyTrash(entries));
  };
  refresh();panel.hidden=false;$('library-trash-close').focus();
 }
 $('library-trash').onclick=()=>{void showTrash().catch(e=>showLibraryError('Trash unavailable: '+e.message));};
-$('library-trash-close').onclick=()=>{if(!trashBusy)$('library-trash-dialog').hidden=true;};
-$('library-trash-dialog').addEventListener('click',e=>{if(!trashBusy&&e.target===$('library-trash-dialog'))$('library-trash-dialog').hidden=true;});
+function closeTrash(){
+ if(trashBusy)return;
+ $('library-trash-dialog').hidden=true;
+ $('library-trash').focus();
+}
+$('library-trash-close').onclick=closeTrash;
+$('library-trash-dialog').addEventListener('click',e=>{if(e.target===$('library-trash-dialog'))closeTrash();});
 $('library-sort').onchange=e=>{libraryPrefs.sort=e.target.value;libraryPreferencesChanged();};
 $('library-view-list').onclick=()=>{libraryPrefs.view='list';libraryPreferencesChanged();};
 $('library-view-grid').onclick=()=>{libraryPrefs.view='grid';libraryPreferencesChanged();};
@@ -4708,11 +4808,20 @@ $('library-menu-shade').addEventListener('click',closeLibraryMenus);
 document.addEventListener('pointerdown',e=>{
  if(!libraryScreen.hidden&&!e.target.closest('#doc-list .document-actions')&&e.target!==$('library-menu-shade'))closeLibraryMenus();
 });
-document.addEventListener('keydown',e=>{if(!libraryScreen.hidden&&e.key==='Escape')closeLibraryMenus();});
+document.addEventListener('keydown',e=>{
+ if(libraryScreen.hidden||e.key!=='Escape'||!$('dialog-backdrop').classList.contains('hidden'))return;
+ if(!$('library-trash-dialog').hidden){closeTrash();return;}
+ const trigger=$('doc-list').querySelector('.document-more[aria-expanded=true]');
+ closeLibraryMenus();trigger?.focus();
+});
+let libraryRender=0;
 async function renderDocList(){
- closeLibraryMenus();const root=$('doc-list');root.replaceChildren();
+ const generation=++libraryRender;
+ closeLibraryMenus();const root=$('doc-list');
  const byName=(a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:'base'})||a.name.localeCompare(b.name)||a.id.localeCompare(b.id);
  const entries=(await list()).sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)||(a.pinned||libraryPrefs.sort==='name'?byName(a,b):(b.last_opened_at||'').localeCompare(a.last_opened_at||'')||byName(a,b)));
+ if(generation!==libraryRender)return;
+ root.replaceChildren();
  const view=libraryView();root.dataset.view=view;$('library-sort').value=libraryPrefs.sort;$('library-sort-label').textContent=libraryPrefs.sort==='name'?'Name (A–Z)':'Last opened';
  $('library-view-list').setAttribute('aria-pressed',String(view==='list'));$('library-view-grid').setAttribute('aria-pressed',String(view==='grid'));
  $('library-empty').hidden=entries.length>0;
@@ -4762,7 +4871,7 @@ async function renderDocList(){
   const del=document.createElement('button');del.type='button';del.className='document-action delete-action';decorateLibraryAction(del,'trash','Move to Trash');del.setAttribute('role','menuitem');
   del.onclick=()=>{closeLibraryMenus();void deleteDocument(entry.id);};
   const pin=document.createElement('button');pin.type='button';pin.className='document-action';decorateLibraryAction(pin,entry.pinned?'unpin':'pin',entry.pinned?'Unpin':'Pin');pin.setAttribute('role','menuitem');
-  pin.onclick=async()=>{closeLibraryMenus();if(libraryBusy)return;try{await setPinned(entry.id,!entry.pinned);await renderDocList();}catch(e){showLibraryError(e.message);}};
+  pin.onclick=async()=>{closeLibraryMenus();if(libraryBusy)return;try{await setPinned(entry.id,!entry.pinned);showLibraryError();await renderDocList();}catch(e){showLibraryError(e.message);}};
   menu.append(pin,rename,exportBtn,del);controls.append(more,menu);card.append(open,controls);root.append(card);
  }
  setLibraryBusy(libraryBusy);

@@ -43,7 +43,7 @@
  <div id="library-trash-dialog" class="library-trash-dialog" role="dialog" aria-modal="true" aria-label="Recently deleted documents" hidden>
   <section class="library-trash-sheet"><header><button id="library-trash-close" type="button" aria-label="Back to Documents" title="Back to Documents"><svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m14 5-7 7 7 7M7 12h14"/></svg></button><h2>Trash</h2><button id="trash-empty" type="button" class="trash-danger">Empty Trash</button></header>
   <p>These documents remain on this device until permanently removed. Clearing site data also clears Trash.</p>
-  <p id="trash-error" role="alert" hidden></p><div id="library-trash-items" aria-live="polite"></div><div class="trash-actions"><button id="trash-restore-selected" type="button" disabled>Restore selected</button></div></section>
+  <p id="trash-error" role="alert" hidden></p><div id="library-trash-items" aria-live="polite"></div><div class="trash-actions"><button id="trash-select-all" type="button" hidden>Select all</button><button id="trash-restore-selected" type="button" disabled>Restore selected</button></div></section>
  </div>
  <button id="library-trash" class="library-trash-fab" type="button" aria-label="Trash" title="Trash"><svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6"/></svg></button>
  <button id="create-document" type="button" class="create-document library-create-fab" disabled aria-label="New document" title="New document"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -71,7 +71,7 @@
     <!-- Panels float above the document. Exactly one panel can be open. -->
     
 
-    <aside id="share-panel" class="floating-panel share-panel" aria-label="Share and print" hidden><div class="floating-panel-heading"><strong>Share</strong><span>On this device</span></div><button id="share-native" type="button" class="share-action">Share text</button><button id="share-copy" type="button" class="share-action">Copy text</button><div class="print-settings" role="group" aria-label="Print media"><label for="print-paper">Paper</label><select id="print-paper"><option>A4</option><option>A3</option><option>A2</option></select><label for="print-orientation">Orientation</label><select id="print-orientation"><option value="landscape">Landscape</option><option value="portrait">Portrait</option></select></div><button id="share-print" type="button" class="share-action">Print document</button><button id="share-backup" type="button" class="share-action">Export editable file</button><p class="share-note">Your documents remain on this device unless you choose to share.</p></aside>
+    <aside id="share-panel" class="floating-panel share-panel" aria-label="Share and print" hidden><div class="floating-panel-heading"><strong>Share</strong><span>On this device</span></div><button id="share-native" type="button" class="share-action">Share text</button><button id="share-copy" type="button" class="share-action">Copy text</button><div class="print-settings" role="group" aria-label="Print media"><label for="print-paper">Paper</label><select id="print-paper"><option>A4</option><option>A3</option><option>A2</option></select><label for="print-orientation">Orientation</label><select id="print-orientation"><option value="landscape">Landscape</option><option value="portrait">Portrait</option></select></div><button id="share-print" type="button" class="share-action">Print document</button><button id="share-backup" type="button" class="share-action">Export editable file</button><p class="share-note">Share and Copy send text only. Export a .mdwnfr file to keep artwork, levels and formatting.</p></aside>
     <aside id="format-panel" class="floating-panel format-panel" aria-label="Format" data-view="main" hidden>
       <div id="format-main">
         <div class="format-group format-colour-row" role="group" aria-label="Font colors" data-format-group="colors">
@@ -230,13 +230,13 @@
     <aside class="composer-section keyboard-panel" id="keyboard-panel" aria-label="Hieroglyphic keyboard" hidden>
       <p id="keyboard-help" class="keyboard-help">Choose signs, then choose a spelling above to insert the word. Backspace erases the pending spelling.</p>
       <div class="keyboard-candidate-row">
-        <div class="suggestions" id="suggestions" role="group" aria-label="Choose a spelling to insert"></div>
+        <div class="suggestions" id="suggestions" role="group" aria-describedby="keyboard-help" aria-label="Choose a spelling to insert"></div>
         <button id="word-suggestions-toggle" class="suggestions-toggle" type="button" aria-label="Word suggestions" aria-pressed="true" title="Toggle dictionary suggestions"><span>Suggestions</span><span id="word-suggestions-state">On</span></button>
         <button id="backspace" type="button" class="keyboard-backspace" aria-label="Backspace" title="Erase one sign" disabled>⌫</button>
       </div>
-      <div class="keyboard-tabs"><button class="tab active" data-tab="unilaterals">Unilaterals</button><button class="tab" data-tab="bilaterals">Bilaterals</button><button class="tab" data-tab="trilaterals">Trilaterals</button><button class="tab" data-tab="others">Other</button></div>
+      <div class="keyboard-tabs" role="group" aria-label="Sign groups"><button class="tab active" data-tab="unilaterals">Unilaterals</button><button class="tab" data-tab="bilaterals">Bilaterals</button><button class="tab" data-tab="trilaterals">Trilaterals</button><button class="tab" data-tab="others">Other</button></div>
       <div id="numbers" class="numbers" role="group" aria-label="Egyptian numerals"></div>
-      <div id="keys" class="keys"></div>
+      <div id="keys" class="keys" role="group" aria-label="Sign keys"></div>
     </aside>
     <footer class="bottom-bar"><span id="wordcount">0 words</span><span id="revision">Revision 0</span><div class="zoom-control"><label for="zoom">Zoom</label><select id="zoom"><option value="fit-page">Fit Page</option><option value="fit-width">Fit Page Width</option><option value="1">100%</option><option value="1.5">150%</option><option value="2">200%</option></select></div></footer>
   </section>

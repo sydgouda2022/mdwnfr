@@ -62,7 +62,7 @@ visual issue on every device. This table supersedes earlier feature choices.
 | F21 | Undo and Redo belong in Format. Desktop QA rejects extra header buttons. |
 | F22–F24 | Retain explicit spelling commit and pending Backspace. Test direct mode persistence in keyboard end-to-end. |
 | F25–F28 | Search, printed readings and visible dictionary IDs were withdrawn. Preserve glyph-only choices and source provenance in data. Review installed sign identities separately. |
-| F29 | Long candidate navigation remains a keyboard design task. |
+| F29 | Swipe the spelling strip or use arrows, Home, End and Page keys. Keyboard navigation QA exercises long lists and rotation. |
 | F30–F33 | Test My Words save, edit, duplicates and labels in desktop QA and touch review. |
 | F34–F37 | Shared artwork, nested scope paths and keyboard groups belong to register and touch acceptance. |
 | F38–F40 | Keep color validation and empty-selection feedback. Check native picker behavior on physical devices. |
