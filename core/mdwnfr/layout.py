@@ -198,6 +198,26 @@ def column_width_mm(font_size_pt: float) -> float:
     return float(font_size_pt) * PT_TO_MM * 2.0
 
 
+def _table_width(item: dict, width: float, capacity: int | None) -> float:
+    """Resolve the same physical table width for layout and visible detail.
+
+    Paper is bounded by whole lanes. A continuous papyrus can have a table
+    that ends between lanes, including the default three-column width.
+    """
+    ncols = len(item["rows"][0])
+    desired = item.get("width_mm")
+    if desired is None:
+        target = 10 * width if capacity is None else min(capacity * width * .40, 14 * width)
+        desired = max(ncols * max(width * 3.5, 14.0), target)
+    maximum = desired if capacity is None else capacity * width
+    if ncols * 6 > maximum + 1e-8:
+        raise TableError("Too many table columns for this writing frame")
+    if capacity is None:
+        return desired
+    lanes = ceil((min(max(ncols * 6, desired), maximum) - 1e-8) / width)
+    return min(maximum, lanes * width)
+
+
 def _art_x(column_x: float, column_width: float, image_width: float,
            owner: dict, direction: str, offset_override: float | None = None) -> float:
     """Page-local position, derived from the logical anchor and facing direction.
@@ -985,23 +1005,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                                          geometry['terminal_end'],geometry['stroke_mm'])
             return [(iw,ih,{'mask':mask},geometry)]
         if kind=='table':
-            ncols = len(item['rows'][0])
-            # A table must occupy a usable portion of the writing frame.
-            # Continuous papyrus has no fixed horizontal capacity, but its
-            # default table must still provide the established ten-lane
-            # readable minimum. Explicit user widths remain unchanged.
-            if item.get('width_mm') is None:
-                minimum = ncols * max(width*3.5, 14.0)
-                target = (min(capacity*width*.40, 14*width)
-                          if capacity is not None else 10*width)
-                desired = max(minimum, target)
-            else:
-                desired = item['width_mm']
-            maximum = capacity*width if capacity is not None else desired
-            if ncols*6 > maximum+1e-8:
-                raise TableError('Too many table columns for this writing frame')
-            iw = min(max(ncols*6, min(desired, maximum)), maximum)
-            iw = min(maximum, ceil((iw-1e-8)/width)*width)
+            iw = _table_width(item, width, capacity)
             try:
                 geo = typeset_table(item,width,iw,None,metrics,doc['direction'])
                 fragments = paginate_table(geo,usable_height)
@@ -2097,8 +2101,12 @@ def expand_compact_page(page: dict, document_by_id: dict[str, dict],
                 continue
             if obj['type']=='table':
                 sign_width=width if width is not None else column['width']/max(1,column['span'])
-                geometry=typeset_table(obj,sign_width,
-                    max(1,round(extra/sign_width))*sign_width,None,glyph_metrics,direction)
+                if surface == "papyrus":
+                    table_width = _table_width(obj, sign_width, None)
+                else:
+                    # On fixed sheets the stored width covers whole lanes.
+                    table_width = max(1, round(extra / sign_width)) * sign_width
+                geometry=typeset_table(obj,sign_width,table_width,None,glyph_metrics,direction)
                 fragments=paginate_table(geometry,page['height']-margins_mm['top']-margins_mm['bottom'])
                 fi=column.get('table_fragment_index',0)
                 if fi>=len(fragments):raise DocumentError('Outdated table fragment revision')

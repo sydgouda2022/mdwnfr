@@ -4,9 +4,29 @@ from copy import deepcopy
 from mdwnfr.document import new_document, transaction
 from mdwnfr.tables import table
 from mdwnfr.layout import layout_document
+from mdwnfr.layout_sync import LayoutDocumentSession
 
 
 class AtomicTableSpecification(unittest.TestCase):
+    def test_table_width_matches_in_full_page_and_visible_window(self):
+        for direction in ("rtl", "ltr"):
+            for surface in ("papyrus", "A4"):
+                for width in (None, 79.125):
+                    with self.subTest(direction=direction, surface=surface, width=width):
+                        doc = new_document("Three columns", direction, surface)
+                        doc["items"] = [table(2, 3, width)]
+                        full = layout_document(doc)
+                        mirror = LayoutDocumentSession()
+                        self.assertEqual(mirror.open(doc)["layout"], full)
+                        page = full["pages"][0]
+                        self.assertEqual(mirror.page(doc["id"], 0, 0)["page"], page)
+                        window = mirror.columns(doc["id"], 0, 0, 0, 1)["page"]
+                        self.assertEqual(window["columns"][0], page["columns"][0])
+                        placement = page["columns"][0]["placements"][0]
+                        self.assertEqual(placement["width_mm"], placement["table"]["width_mm"])
+                        if surface == "papyrus" and width is not None:
+                            self.assertEqual(placement["width_mm"], width)
+
     def setUp(self):
         self.doc=new_document('table spec atomic',direction='rtl',surface='A3')
         self.table=table(2,2)
