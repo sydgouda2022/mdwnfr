@@ -98,6 +98,9 @@ def print_plan(layout: dict, paper: str = "A4", orientation: str = "landscape",
     for page,bounds,runs,_ in prepared:
         width=page["width"]
         ranges = _slices(width, usable_w/scale, runs) if papyrus else [(0.0,width)]
+        # A protected run may fill the printable width by itself. In that
+        # case a cut can isolate a leading or trailing source margin.
+        has_content = any(c["placements"] for c in page["columns"]) or bool(page["dividers"])
         # Assign every whole column to exactly one sheet, using its extent.
         for start,end in ranges:
             left,right = (width-end,width-start) if rtl else (start,end)
@@ -118,6 +121,8 @@ def print_plan(layout: dict, paper: str = "A4", orientation: str = "landscape",
                 cols.append(out)
             dividers=[{**d,"x":d["x"]-left} for d in page["dividers"]
                       if left+EPS < d["x"] < right-EPS]
+            if papyrus and has_content and not dividers and not any(c["placements"] for c in cols):
+                continue
             geometry={"index":len(sheets),"width":right-left,"height":page["height"],
                       "columns":cols,"dividers":dividers}
             sheets.append({"page":geometry,
