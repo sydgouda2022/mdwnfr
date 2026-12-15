@@ -123,7 +123,8 @@ def _edit_register(items: list[dict], action: dict) -> None:
 
 def _restore_adjustment(result: dict, action: dict) -> None:
     items = result["items"]
-    # History replays only changed register records and the root relation
+    from .figures import valid_adjustment
+    # History replays only changed artwork and register records and the root relation
     # list. Stable top-level identities and order are mandatory.
     updates = action.get("updates")
     if not isinstance(updates, list):
@@ -139,8 +140,7 @@ def _restore_adjustment(result: dict, action: dict) -> None:
             or not 0 <= idx < len(items)
             or idx in seen
             or not isinstance(obj, dict)
-            or obj.get("type") != "register"
-            or items[idx]["type"] != "register"
+            or not valid_adjustment(items[idx], obj)
             or obj.get("id") != items[idx]["id"]
         ):
             raise DocumentError("Invalid adjustment register identity")

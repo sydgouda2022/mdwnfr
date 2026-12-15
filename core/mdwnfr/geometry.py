@@ -65,6 +65,13 @@ def default_style_profile() -> dict:
             "divider_policy": "occupied-columns"}
 
 
+def draft_styles() -> list[dict]:
+    """Two reversible ruling choices on the same provisional writing grid."""
+    ruled = default_style_profile()
+    return [ruled, {**ruled, "id": "middle-kingdom-unruled-draft-v1",
+                    "name": "Middle Kingdom (draft, unruled)", "divider_policy": "none"}]
+
+
 def validate_style_profile(profile: dict) -> None:
     required = set(default_style_profile()) - {"divider_policy"}
     if not isinstance(profile, dict) or set(profile) not in (required, required | {"divider_policy"}):

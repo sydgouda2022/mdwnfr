@@ -17,6 +17,7 @@ from .document_types import (
     DocumentError,
     _locate,
 )
+from .figures import configure
 from .stage import adjust_items, validate_stage
 
 
@@ -95,15 +96,26 @@ def insert_clipart(
     items.insert(index, obj)
 
 
+def _manual_placement(updated: dict, action: dict) -> None:
+    stage = updated.get("stage", {})
+    if "y_align" in action and "adjust" in stage:
+        updated["stage"] = {**stage, "alignment": "free", "line": 1, "elevation_units": 0,
+                            "adjust": {**stage["adjust"], "placement": "free"}}
+
+
 def set_artwork(items: list[dict], action: dict) -> None:
     op = action["op"]
     idx = _locate(items, action.get("id", ""))
     if idx < 0 or items[idx]["type"] != ("image" if op == "set_image" else "clipart"):
         raise DocumentError("Selected artwork type mismatch")
     updated = items[idx].copy()
+    _manual_placement(updated, action)
+    if "figure_units" in action:
+        configure(updated, action["figure_units"], action.get("placement", "free"))
     if "width_mm" in action:
         updated["width_mm"] = action["width_mm"]
         if updated.get("stage") and action["width_mm"] != items[idx]["width_mm"]:
+            configure(updated, None, "free")
             updated["stage"] = {**updated["stage"], "reference_units": None}
     if "stage" in action:
         if action["stage"] is None:
@@ -129,6 +141,9 @@ def relocate_artwork(items: list[dict], action: dict) -> None:
     if type(target) is not int or not 0 <= target < len(items):
         raise DocumentError("Invalid destination index")
     updated = items[idx].copy()
+    _manual_placement(updated, action)
+    if "stage" in action:
+        updated["stage"] = deepcopy(action["stage"])
     for prop in ("x_align", "y_align", "x_offset_mm"):
         if prop in action:
             updated[prop] = action[prop]

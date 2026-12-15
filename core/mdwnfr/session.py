@@ -38,8 +38,12 @@ class DocumentSession:
         before = self.document
         record = recorded_transaction(before, action)
         after = record['document']
+        extra = {}
+        if action['op']=='adjust_document':
+            from .figures import adjustment_report
+            extra['adjustment_report'] = adjustment_report(before, after)
         if after is before:
-            return self._receipt(None)
+            return {**self._receipt(None), **extra}
         # Commit only after the entire transaction has passed validation.
         change = self._difference(before, after, action)
         self.document = after
@@ -47,7 +51,7 @@ class DocumentSession:
         if len(self.undo) > HISTORY_LIMIT:
             self.undo.pop(0)
         self.redo.clear()
-        return self._receipt(change)
+        return {**self._receipt(change), **extra}
 
     def history(self, direction):
         if direction not in ('undo','redo'):

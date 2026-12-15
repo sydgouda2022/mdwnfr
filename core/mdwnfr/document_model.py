@@ -33,6 +33,7 @@ from .geometry import (
     validate_style_profile,
 )
 from .stage import validate_stage
+from .figures import validate_policy
 from .tables import validate_table
 
 
@@ -302,10 +303,12 @@ def assert_document(doc: dict, *, register_projection: bool = False) -> None:
                 validate_clipart(obj)
                 if "stage" in obj:
                     validate_stage(obj["stage"])
+                    validate_policy(obj)
             elif obj["type"] == "image":
                 validate_image(obj)
                 if "stage" in obj:
                     validate_stage(obj["stage"])
+                    validate_policy(obj)
             elif obj["type"] == "register":
                 validate_register(obj)
                 if available_height is not None and obj["height_mm"] > available_height + 1e-8:

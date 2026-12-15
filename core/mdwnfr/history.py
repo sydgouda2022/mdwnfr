@@ -150,6 +150,9 @@ def recorded_transaction(document: dict, action: dict) -> dict:
         redo = {'op':op,'id':action['id'],'index':dest,
                 'x_align':updated.get('x_align',0.5),'y_align':updated.get('y_align',0.5),
                 'x_offset_mm':updated.get('x_offset_mm',0.0)}
+        if original.get('stage')!=updated.get('stage'):
+            undo['stage']=original['stage']
+            redo['stage']=updated['stage']
     elif op in TABLE_EDITS:
         old = next(item for item in before if item['id']==action['id'])
         updated = next(item for item in after if item['id']==action['id'])

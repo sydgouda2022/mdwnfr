@@ -405,8 +405,21 @@ def adjust_document(doc: dict, *, register_projection: bool = False,
     Each register owns its geometry and relation graph. Activate deferred
     links, repair active text conflicts and validate each affected scope
     using the same compositor. Unchanged objects retain their identity.
-    This does not perform stage calibration or alter author-defined sizes.
+    Only explicitly scheduled figures can resize. Each child reports its
+    own failing scope, even when a sibling was already solved.
     """
+    try:
+        return _adjust_scope(doc, register_projection, flow_ranges)
+    except DocumentError as error:
+        scope = doc['id'] if register_projection else 'Document'
+        ids = [o['id'] for o in doc['items'] if o['type']=='clipart' and o.get('stage',{}).get('adjust')]
+        ids.extend(r['source_id'] for r in doc.get('relations') or [])
+        detail = f" ({', '.join(ids[:8])})" if ids else ''
+        raise DocumentError(f"{scope}{detail} / {error}") from error
+
+
+def _adjust_scope(doc, register_projection, flow_ranges):
+    from .figures import plan_figures
     items=[]
     for obj in doc['items']:
         if obj['type']=='register':
@@ -416,6 +429,7 @@ def adjust_document(doc: dict, *, register_projection: bool = False,
                 obj={**obj,'items':child['items'],'relations':child['relations']}
         items.append(obj)
     candidate={**doc,'items':items}
+    plan_figures(candidate)
     relations=doc.get('relations') or []
     if flow_ranges:
         # Adjust converts contiguous legacy multiword ranges, not isolated
@@ -454,6 +468,8 @@ def adjust_document(doc: dict, *, register_projection: bool = False,
     # a revision, run aesthetic redesign or resize objects just to Adjust.
     if candidate['items']!=doc['items'] or candidate.get('relations')!=doc.get('relations'):
         verified=_layout(candidate,None,None,register_projection=register_projection)[0]
+        if not _fits_register_width(verified,_register_width_limit(candidate,register_projection)):
+            raise DocumentError('Adjusted scene exceeds the level width')
         if any(p.get('linked_text_conflict') for page in verified['pages']
                for col in page['columns'] for p in col['placements']):
             raise DocumentError('Unresolved linked text constraint')
