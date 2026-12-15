@@ -1,3 +1,4 @@
+import {createLayoutDetailGuard} from './layout_detail.mjs';
 import {save,load,list,listTrash,moveToTrash,restoreFromTrash,restoreSelected,emptyTrash,markOpened,setPinned,checkName,nextUntitled,loadProfile,updateProfile,countWords} from './storage.js';
 import {createKeyboardFromData} from './vendor/hieroglyphic/keyboard_api.mjs';
 import {OTHER_SIGNS} from './keyboard_extra.mjs';
@@ -133,26 +134,10 @@ function objectById(id){
 let pageSlots=[],pageObserver=null;
 const MAX_DETAILED_PAGES=7;
 let pageUsageClock=0;
-// A detail request is valid only for the exact published document revision.
-// At most one forced worker resynchronization is attempted per revision.
-const repairedDetailRevisions=new Set();
-function layoutDetailIsCurrent(documentId,revision,generation){
- return Boolean(!editorScreen.hidden && doc && layoutCache &&
-   doc.id===documentId && doc.revision===revision &&
-   layoutCache.document_id===documentId && layoutCache.revision===revision &&
-   layoutVersion===generation);
-}
-function recoverLayoutDetailRevision(documentId,revision,generation,error){
- if(error?.code!=='LayoutRevisionConflict'||!layoutDetailIsCurrent(documentId,revision,generation))return false;
- const key=documentId+':'+revision;
- if(repairedDetailRevisions.has(key))return false;
- repairedDetailRevisions.add(key);
- // No document mutation: reopen the layout mirror from the authoritative
- // editor snapshot, then replace page slots together after a full reflow.
- resetLayoutSynchronization();
- void reflow();
- return true;
-}
+const detailGuard=createLayoutDetailGuard(
+ ()=>({visible:!editorScreen.hidden,document:doc,layout:layoutCache,generation:layoutVersion}),
+ ()=>{resetLayoutSynchronization();void reflow();}
+);
 const VIRTUALIZE_ABOVE_PAGES=10;
 $('canvas-area').addEventListener('scroll',()=>{if(doc?.surface==='papyrus')schedulePapyrusWindow();},{passive:true});
 function clearPageVirtualization(){
@@ -175,12 +160,12 @@ async function renderPageDetails(index){
  const generation=layoutVersion;
  // An edit can be queued while the previous page is still visible. Never
  // dispatch detail RPCs for a revision already superseded by that edit.
- if(!layoutDetailIsCurrent(documentId,revision,generation))return;
+ if(!detailGuard.current(documentId,revision,generation))return;
  const task=(async()=>{
   let p=slot.page;
   if(!p){
    const response=await layoutRpc('layout_page',{document_id:documentId,revision,index});
-   if(pageSlots[index]!==slot||!layoutDetailIsCurrent(documentId,revision,generation))return;
+   if(pageSlots[index]!==slot||!detailGuard.current(documentId,revision,generation))return;
    p=response.page;
    slot.page=p;
    for(const col of p.columns)for(const placement of col.placements)
@@ -205,8 +190,8 @@ async function renderPageDetails(index){
  })();
  slot.pending=task;
  try{await task;}catch(err){
-  if(!recoverLayoutDetailRevision(documentId,revision,generation,err)&&
-     layoutDetailIsCurrent(documentId,revision,generation))status('Page loading: '+err.message,true);
+  if(!detailGuard.recover(documentId,revision,generation,err)&&
+     detailGuard.current(documentId,revision,generation))status('Page loading: '+err.message,true);
  }
  finally{if(pageSlots[index]===slot)slot.pending=null;}
 }
@@ -268,14 +253,14 @@ async function renderPapyrusWindow(){
  if(slot.page&&slot.windowKey===windowKey)return;
  if(slot.pending)return slot.pending;
  const documentId=layoutCache.document_id,revision=layoutCache.revision,generation=layoutVersion;
- if(!layoutDetailIsCurrent(documentId,revision,generation))return;
+ if(!detailGuard.current(documentId,revision,generation))return;
  let succeeded=false;
  const task=(async()=>{
   // The Python server applies a strict cap; for unusually zoomed-out views,
   // request the first 256 columns and continue shifting as users scroll.
   const response=await layoutRpc('layout_columns',{
    document_id:documentId,revision,index:0,start,limit:Math.min(256,end-start)});
-  if(pageSlots[0]!==slot||!layoutDetailIsCurrent(documentId,revision,generation))return;
+  if(pageSlots[0]!==slot||!detailGuard.current(documentId,revision,generation))return;
   const old=slot.page;
   if(old)for(const c of old.columns)for(const p of c.placements)placementById.delete(p.id);
   const page=response.page;
@@ -289,8 +274,8 @@ async function renderPapyrusWindow(){
  })();
  slot.pending=task;
  try{await task;}catch(e){
-  if(!recoverLayoutDetailRevision(documentId,revision,generation,e)&&
-     layoutDetailIsCurrent(documentId,revision,generation))status('Papyrus columns: '+e.message,true);
+  if(!detailGuard.recover(documentId,revision,generation,e)&&
+     detailGuard.current(documentId,revision,generation))status('Papyrus columns: '+e.message,true);
  }
  finally{
   if(pageSlots[0]===slot){slot.pending=null;if(succeeded&&slot.wantWindow!==slot.windowKey)schedulePapyrusWindow();}
@@ -2930,7 +2915,7 @@ function showLibraryError(message=''){
 }
 function showLibrary(){
  if(insertDraft)closeInsertSheet();
- ++layoutVersion;queuedLayout=null;repairedDetailRevisions.clear();libraryScreen.hidden=false;editorScreen.hidden=true;
+ ++layoutVersion;queuedLayout=null;detailGuard.clear();libraryScreen.hidden=false;editorScreen.hidden=true;
  releaseLayoutWorker();
  for(const job of layoutPending.values())job.reject(new Error('Editor closed'));
  layoutPending.clear();
@@ -3071,7 +3056,7 @@ async function openDocument(id){
   if(entry&&unembeddedArtwork(entry.items).size)await ensureArtworkCatalog();
   if(!entry)throw new Error('Document not found. It may have been deleted.');
   await rpc('session_open',{document:entry});
-  resetLayoutSynchronization();repairedDetailRevisions.clear();doc=entry;
+  resetLayoutSynchronization();detailGuard.clear();doc=entry;
   persistedDocumentId=entry.id;persistedRevision=entry.revision;selectedTableCell=null;selectedId=null;selectionAnchorId=null;selectionFocusId=null;editingId=null;buffer=[];canUndo=false;canRedo=false;layoutCache=null;
   caretIndex=doc.items.length;
   showEditor();alignInitialWritingSurface=true;refreshZoomOptions();setUiFromDoc();drawKeys();renderComposer();
