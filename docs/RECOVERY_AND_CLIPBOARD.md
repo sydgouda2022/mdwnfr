@@ -6,7 +6,7 @@ MdwNfr stores documents locally in IndexedDB, not in a remote account. The Docum
 
 Document saves, renames, deletes, and internal restore transactions compare exact persisted revisions inside IndexedDB readwrite transactions. Stale tabs cannot overwrite newer committed content. Spelling preferences and My Words instead use atomic intent-based profile updates so a second tab cannot erase a first tab's new choices. Preference maps retain the highest-weighted 2048 spellings; My Words supports up to 5000 entries.
 
-Uncommitted editor changes trigger a before-unload warning, and a failed autosave exposes an emergency **Export unsaved** button. Use it before closing or reloading and keep the downloaded copy safely; the Documents library can import that copy through the same strict Python validation used for ordinary backups. The emergency copy has a fresh document ID to avoid overwriting the original if a validated importer is introduced in the future.
+Uncommitted editor changes trigger a before-unload warning, and a failed autosave exposes an emergency **Export unsaved** button. Use it before closing or reloading and keep the downloaded copy safely; the Documents library can import that copy through the same strict Python validation used for ordinary backups. Import assigns a fresh document ID and asks for a unique name when needed. The last saved copy stays in the library.
 
 ## Internal recovery checkpoints for large documents
 

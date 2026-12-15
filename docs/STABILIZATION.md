@@ -28,8 +28,11 @@ A source archive alone cannot recreate the byte-identical live font.
   Future proportional adjustment needs calibrated assets, explicit eligibility,
   one history entry and no changes to protected artwork. Keep fixed and
   intentionally scaled objects distinguishable.
-- Open work includes forced quota failure with emergency export and reimport,
-  physical iPad and iPhone Safari, signed-off historical profiles, complete
+- test_unsaved_recovery.mjs injects a QuotaExceededError in a disposable tab
+  after the document write is queued. Check that both stores roll back and
+  that the emergency download opens under a fresh ID with embedded artwork.
+  This simulates a failed write. Actual OS storage pressure remains a device test.
+- Open work includes physical iPad and iPhone Safari, signed-off historical profiles, complete
   reference scenes, print review and a rollback rehearsal. Browser emulation
   alone cannot certify these.
 

@@ -180,9 +180,9 @@ async function mutateDocument(id,doc,expectedRevision=undefined){
     };
    }else{
     const oldReq=docs.get(id),summaryReq=index.get(id),namesReq=index.getAll();
-    let previous,oldIndex,loaded=0;
-    const ready=()=>{
-     if(++loaded!==3)return;
+    let loaded=0;
+    const write=()=>{
+     const previous=oldReq.result,oldIndex=summaryReq.result;
      const now=Date.now();
      // Compare the exact stored revision, not just whether it is lower
      // than the editor's revision. Several local edits may be coalesced.
@@ -219,8 +219,13 @@ async function mutateDocument(id,doc,expectedRevision=undefined){
      }
      index.put(updatedIndex);
     };
-    oldReq.onsuccess=()=>{previous=oldReq.result;ready();};
-    summaryReq.onsuccess=()=>{oldIndex=summaryReq.result;ready();};namesReq.onsuccess=ready;
+    // These callbacks run after the transaction setup try block has returned.
+    // Abort pending writes even if a store throws before returning a request.
+    const ready=()=>{
+     if(++loaded!==3)return;
+     try{write();}catch(error){fail(error);}
+    };
+    oldReq.onsuccess=summaryReq.onsuccess=namesReq.onsuccess=ready;
    }
   }catch(e){fail(e);return;}
   tx.oncomplete=()=>{
