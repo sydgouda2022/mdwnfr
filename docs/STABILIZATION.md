@@ -24,10 +24,9 @@ A source archive alone cannot recreate the byte-identical live font.
   fixed-paper records and malformed imports. test_document_backup.mjs checks
   native backup and Trash in browser storage. Do not use personal documents
   as committed fixtures.
-- The current Adjust operation applies captions and preserves figure sizes.
-  Future proportional adjustment needs calibrated assets, explicit eligibility,
-  one history entry and no changes to protected artwork. Keep fixed and
-  intentionally scaled objects distinguishable.
+- [Figure composition](FIGURE_COMPOSITION.md) covers provisional measurements,
+  fixed artwork, local grids and one-step caption and figure adjustment.
+  Keep the historical review separate from geometry tests.
 - test_unsaved_recovery.mjs injects a QuotaExceededError in a disposable tab
   after the document write is queued. Check that both stores roll back and
   that the emergency download opens under a fresh ID with embedded artwork.
@@ -69,5 +68,5 @@ visual issue on every device. This table supersedes earlier feature choices.
 | F38–F40 | Keep color validation and empty-selection feedback. Check native picker behavior on physical devices. |
 | F41–F42 | Keep provisional style status and derived direction. Review period rules before adding selectors. |
 | F43–F44 | Confirm distinct insertion icons and input-neutral empty-state text in visual review. |
-| F45 | Linked browser acceptance checks changed and no-op feedback. Figure calibration remains open. |
+| F45 | Linked browser acceptance checks changed and no-op feedback. Eight drawings have provisional measurements. Review the remaining artwork and reference scenes. |
 | F46–F48 | Verify personal deletion, empty artwork results and loading feedback in desktop and tablet review. |

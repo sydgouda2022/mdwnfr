@@ -103,7 +103,20 @@
           <button id="insert-cartouche" type="button" class="format-control" aria-label="Insert cartouche" title="Insert cartouche"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="18" rx="6"/><path d="M5 22h14M10 6h4M10 10h4m-4 4 1 1 1-1 1 1 1-1"/></svg></button>
           <button id="insert-register" type="button" class="format-control" aria-label="Insert register" title="Insert register"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="1" stroke-dasharray="3 2"/></svg></button>
         </div>
-        <p class="composition-help">Adjust places linked text and resolves caption overlaps across levels. Figure sizes stay fixed. Ordinary text flows automatically.</p><button id="adjust-document" class="format-control" type="button" aria-label="Adjust document composition">Adjust</button><output id="composition-result" class="composition-help" aria-live="polite"></output>
+        <div id="figure-options" hidden>
+          <div id="figure-measured">
+            <div class="format-line"><label for="figure-units">Body scale</label><select id="figure-units">
+              <option value="">Keep size</option><option value="4">4 squares</option>
+              <option value="6">6 squares</option><option value="8">8 squares</option>
+            </select></div>
+            <div class="format-line"><label for="figure-placement">Placement</label><select id="figure-placement">
+              <option value="free">Free</option><option value="ground">Ground</option>
+              <option value="platform">Raised platform</option><option value="eyes">Eye line</option>
+            </select></div>
+          </div>
+          <p id="figure-note" class="composition-help"></p>
+        </div>
+        <p class="composition-help">Adjust applies your figure choices and places linked text across all levels. Artwork keeps its size unless you choose a body scale.</p><button id="adjust-document" class="format-control" type="button" aria-label="Adjust document composition">Adjust</button><output id="composition-result" class="composition-help" aria-live="polite"></output>
         <details class="personal-word-controls"><summary>My Words</summary><div class="personal-word-actions"><button type="button" id="save-personal-word" disabled>Save current spelling</button><button type="button" id="manage-personal-words">Manage words</button></div><div id="personal-words-list" hidden aria-label="Manage My Words"></div></details>
         <div id="shared-relation-controls" class="format-line" hidden><label for="relation-kind">Relationship</label><select id="relation-kind" aria-label="Relationship kind"></select><button type="button" id="relation-new">Link</button><button type="button" id="relation-retarget">Change target</button><button type="button" id="relation-place">Place</button><button type="button" id="relation-unlink">Unlink</button></div><div class="object-inspector">
 <div id="clipart-controls" class="clipart-controls" hidden>

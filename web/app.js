@@ -43,6 +43,7 @@ function getLayoutWorker(){
 let nextLayoutReq=0;const layoutPending=new Map();
 let nextReq=0;const pending=new Map();
 let ready=false,doc=null,selectedId=null,editingId=null,caretIndex=0;
+let figureDigests={},draftStyles=[];
 let artworkEntries=null,artworkById=new Map();
 let insertDraft=null; // Python-projected temporary object; only Confirm may persist it.
 let linkTarget=null; // {documentId,objectId}; UI choice, not persisted geometry
@@ -927,6 +928,7 @@ function updateFormatState(){
  const clip=['clipart','image'].includes(focused?.type)?focused:null;
  $('clipart-controls').hidden=!clip;
  if(clip)$('clipart-flip').value=clip.flip;
+ updateFigureOptions(clip,local);
 
  const words=editableStyleWords(selection);
  updateHeadingControl();
@@ -1726,9 +1728,27 @@ function markLocalInputTarget(node){
  node.classList.toggle('local-word-hit',Boolean(active&&node.classList.contains('register-word')));
  node.classList.toggle('local-writing-hit',Boolean(active&&(node.classList.contains('table-object')||node.classList.contains('cartouche-object'))));
 }
+function updateDocumentStyle(local){
+ const profile=$('document-style'),snapshot=(local||doc)?.style_profile;
+ // Keep custom and old snapshots intact, even if they share a draft ID.
+ const current=draftStyles.find(style=>snapshot&&Object.keys(style).every(key=>style[key]===snapshot[key]));
+ const available=current?draftStyles:[snapshot];
+ profile.replaceChildren(...available.map(style=>new Option(style?.name||'Unprofiled document',style?.id||'unprofiled')));
+ profile.value=snapshot?.id||'unprofiled';
+ profile.disabled=!current||(!local&&doc?.surface!=='papyrus');
+ profile.labels[0].textContent=local?'Level style':'Current style';
+}
+$('document-style').onchange=async e=>{
+ const local=currentLocalRegister();
+ const style=draftStyles.find(style=>style.id===e.target.value);
+ if(!style)return;
+ const command={op:'set_document',style_profile:style};
+ if(!await (local?editLocal(command):apply(command)))updateDocumentStyle(currentLocalRegister());
+};
 function refreshLocalEditor(){
  scheduleLinkHandle();
  const local=currentLocalRegister();
+ updateDocumentStyle(local);
  for(const node of $('pages').querySelectorAll('.register-object[data-id]'))
   node.classList.toggle('editing-local-scope',Boolean(local&&node.dataset.id===localPath[0]));
  updateHeadingControl();
@@ -2464,6 +2484,31 @@ function selectTableCell(tableId,row,column){
  }
 }
 $('insert-image').onclick=()=>beginInsertSheet('image');
+function updateFigureOptions(clip,local){
+ $('figure-options').hidden=!clip;
+ if(!clip)return;
+ const digest=clip.asset_snapshot?.sha256||artworkById.get(clip.artwork_id)?.sha256;
+ const measured=clip.type==='clipart'&&digest&&figureDigests[clip.artwork_id]===digest;
+ $('figure-measured').hidden=!measured;
+ const policy=clip.stage?.adjust;
+ $('figure-units').value=policy?.units??'';
+ $('figure-placement').value=policy?.placement??'free';
+ $('figure-placement').disabled=!policy;
+ $('figure-note').textContent=measured
+  ? 'Body scale excludes crowns and uses '+(local?'this level’s':'the document’s')+' grid. Manual resizing returns to Keep size.'
+  : 'No body measurements available. This artwork keeps its size.';
+}
+async function chooseFigureOptions(){
+ const local=currentLocalRegister(),selection=selectedItems();
+ const item=local?local.items.find(i=>i.id===localSelectedId):selection.length===1?selection[0]:null;
+ if(item?.type!=='clipart')return;
+ const command={op:'set_clipart',id:item.id,figure_units:Number($('figure-units').value)||null,
+  placement:$('figure-placement').value};
+ if(!await (local?editLocal(command):apply(command)))updateFormatState();
+ $('composition-result').textContent='';
+}
+$('figure-units').onchange=chooseFigureOptions;
+$('figure-placement').onchange=chooseFigureOptions;
 $('clipart-flip').onchange=async e=>{
  const local=currentLocalRegister(),selection=selectedItems();
  const item=local?local.items.find(i=>i.id===localSelectedId):selection.length===1?selection[0]:null;
@@ -3024,8 +3069,6 @@ function setUiFromDoc(){
  if(oldFacing&&oldFacing!==doc.direction){drawKeys();renderComposer();}
  $('papyrus-height').value=doc.papyrus_height_mm;
  $('papyrus-height').disabled=doc.surface!=='papyrus';
- const profile=$('document-style'),snapshot=doc.style_profile;
- profile.replaceChildren(new Option(snapshot?.name||'Unprofiled document',snapshot?.id||'unprofiled'));
  const totalWords=countWords(doc.items);
  $('wordcount').textContent=totalWords+' '+(totalWords===1?'word':'words');
  $('revision').textContent='Revision '+doc.revision;
@@ -3055,7 +3098,9 @@ async function openDocument(id){
   const entry=await load(id);
   if(entry&&unembeddedArtwork(entry.items).size)await ensureArtworkCatalog();
   if(!entry)throw new Error('Document not found. It may have been deleted.');
-  await rpc('session_open',{document:entry});
+  const opened=await rpc('session_open',{document:entry});
+  figureDigests=opened.figure_digests;
+  draftStyles=opened.draft_styles;
   resetLayoutSynchronization();detailGuard.clear();doc=entry;
   persistedDocumentId=entry.id;persistedRevision=entry.revision;selectedTableCell=null;selectedId=null;selectionAnchorId=null;selectionFocusId=null;editingId=null;buffer=[];canUndo=false;canRedo=false;layoutCache=null;
   caretIndex=doc.items.length;
@@ -3106,6 +3151,7 @@ function finishDocumentChange(updated){
 // The browser maintains only a read-only *mirror* of the Python session.
 // Deltas below are canonical results returned by Python; no edit policy lives here.
 function receiveSessionResult(answer){
+ $('composition-result').textContent='';
  if(!doc || answer.document_id!==doc.id || answer.revision!==doc.revision+1)
   throw new Error('Document session out of sync; reopen the document');
  const change=answer.change;
@@ -3191,14 +3237,16 @@ function apply(action,guard=null){
   try{
    const answer=await rpc('session_edit',{action:{...action,base_revision:doc.revision}});
    if(action.op==='adjust_document'&&answer.document_id===doc.id&&answer.revision===doc.revision&&answer.change===null){
-    $('composition-result').textContent='No linked text needs adjustment.';
-    status('No linked text needs adjustment.');
+    showAdjustment(answer);
     return false;
    }
    receiveSessionResult(answer);
-   
+   if(action.op==='adjust_document')showAdjustment(answer);
    scheduleAutosave();reflow();return true;
-  }catch(e){status('Edit failed: '+e.message,true);return false;}
+  }catch(e){
+   if(action.op==='adjust_document')$('composition-result').textContent='Could not adjust. '+e.message;
+   status('Edit failed: '+e.message,true);return false;
+  }
  });
  txQueue=task.then(()=>undefined,()=>undefined);
  return task;
@@ -4006,6 +4054,33 @@ document.addEventListener('keydown',e=>{
   if(!pendingLinkPick.committing){cancelSemanticLinkPick();status('Link canceled');}
  }
 },true);
+function showAdjustment(answer){
+ const scopes=answer.adjustment_report;
+ const count=key=>scopes.reduce((sum,scope)=>sum+scope[key].length,0);
+ const figures=count('figures'),links=count('links'),followers=count('followers');
+ const changed=scopes.filter(s=>s.links.length||s.figures.length||s.followers.length);
+ const lines=[];
+ if(figures)lines.push('Figures adjusted ('+figures+').');
+ if(followers)lines.push('Attachments resized ('+followers+').');
+ if(links)lines.push('Linked text adjusted ('+links+').');
+ if(!answer.change)lines.push('No linked text needs adjustment. Figure sizes are unchanged.');
+ if(count('unavailable'))lines.push('Kept original size for unmeasured artwork ('+count('unavailable')+').');
+ if(count('fixed'))lines.push('Kept fixed size ('+count('fixed')+').');
+ if(changed.some(s=>s.path.length)){
+  for(const scope of changed){
+   let parent=doc;
+   const location=scope.path.map(id=>{
+    const levels=parent.items.filter(item=>item.type==='register');
+    const index=levels.findIndex(item=>item.id===id);
+    parent=levels[index];
+    return index+1;
+   });
+   lines.push((location.length?'Level '+location.join('.'):'Document')+' — '+scope.figures.length+' figures, '+scope.links.length+' links, '+scope.followers.length+' attachments.');
+  }
+ }
+ $('composition-result').textContent=lines.join(' ');
+ status(lines[0]);
+}
 $('adjust-document').onclick=async()=>{
  if(!doc||insertDraft)return;
  const id=doc.id,revision=doc.revision,button=$('adjust-document');
@@ -4013,12 +4088,8 @@ $('adjust-document').onclick=async()=>{
  result.textContent='';
  button.disabled=true;
  try{
-  const changed=await apply({op:'adjust_document',flow_ranges:true},
+  await apply({op:'adjust_document',flow_ranges:true},
     ()=>doc?.id===id&&doc.revision===revision);
-  if(changed&&doc?.id===id&&doc.revision===revision+1){
-   result.textContent='Linked text adjusted. Figure sizes are unchanged.';
-   status(result.textContent);
-  }
  }finally{button.disabled=false;}
 };
 function updateObjectQuickActions(){

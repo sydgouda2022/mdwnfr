@@ -822,3 +822,9 @@ button:disabled{opacity:.42;cursor:not-allowed}
 }
 
 #local-art-search{min-width:0;max-width:100%;width:100%;min-height:34px;padding:7px 10px;border:1px solid #cbd9e3;border-radius:8px;background:white;color:#204a71;font:13px system-ui}
+
+#figure-options{width:100%;min-width:0;padding:8px 0;border-block:1px solid #d7e1ea}
+#figure-measured .format-line{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#figure-measured select{min-width:0;min-height:44px;max-width:60%;font:inherit}
+#figure-note{margin:6px 0 0}
+#composition-result{overflow-wrap:anywhere;white-space:normal}
