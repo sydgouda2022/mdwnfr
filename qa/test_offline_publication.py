@@ -12,6 +12,20 @@ from offline_publication import SHELL, RUNTIME, publish
 
 
 class OfflinePublicationTests(unittest.TestCase):
+    def test_relative_command_modules_must_ship_with_the_worker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp)
+            (package / "data").mkdir()
+            for key in DATA:
+                (package / "data" / (key + ".json")).write_text("{}")
+            (package / "__init__.py").touch()
+            (package / "api.py").write_text("from . import stream, nested as commands")
+            (package / "stream.py").touch()
+            with self.assertRaisesRegex(ValueError, r"nested\.py"):
+                python_inventory(package)
+            (package / "nested.py").touch()
+            self.assertIn("nested.py", python_inventory(package))
+
     def test_shared_artwork_path_is_published_once_in_each_release_mode(self):
         for ready in (True, False):
             with self.subTest(offline_ready=ready), tempfile.TemporaryDirectory() as tmp:

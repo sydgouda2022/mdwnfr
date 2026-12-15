@@ -22,9 +22,14 @@ def python_inventory(package: Path) -> list[str]:
     for name in modules:
         tree = ast.parse((package / name).read_text(encoding="utf-8"), filename=name)
         for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.level and node.module:
-                base = Path(name).parents[node.level - 1]
-                target = base.joinpath(*node.module.split("."))
+            if not isinstance(node, ast.ImportFrom) or not node.level:
+                continue
+            base = Path(name).parents[node.level - 1]
+            # In the editor package, bare relative imports name sibling modules.
+            # For "from .module import member" only module needs a file.
+            imports = [node.module] if node.module else [alias.name for alias in node.names]
+            for module in imports:
+                target = base.joinpath(*module.split("."))
                 if (target / "__init__.py").as_posix() not in modules:
                     required.add(target.with_suffix(".py").as_posix())
     if missing := required - modules:

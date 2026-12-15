@@ -30,7 +30,7 @@ def validate_cartouche(obj: dict, check_word=None) -> None:
 
 
 def _tag_quadrat(q,item):
-    from .document import symbol_ids_for_word
+    from .document_types import symbol_ids_for_word
     payload=q.payload()
     for glyph,uid in zip(payload['signs'],symbol_ids_for_word(item)):
         glyph['id']=uid

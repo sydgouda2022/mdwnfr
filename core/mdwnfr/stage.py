@@ -27,7 +27,7 @@ def default_stage(asset=None):
 
 
 def validate_stage(stage):
-    from .document import DocumentError
+    from .document_types import DocumentError
     if not isinstance(stage,dict) or set(stage)!=set(default_stage()):
         raise DocumentError("Invalid stage metadata")
     def number(value,lo,hi):
@@ -53,7 +53,7 @@ def validate_stage(stage):
 
 def asset_ratio(obj):
     """Full artwork height / width, not its anatomical body span."""
-    from .document import asset_for
+    from .document_media import asset_for
     if obj["type"]=="image":
         return obj["pixel_height"]/obj["pixel_width"]
     asset=asset_for(obj)
@@ -67,7 +67,7 @@ def stage_active(obj):
 
 def aligned_top(stage, *, anchor_offset, anchor_height, group_height, top, bottom, unit):
     """Align the real owner anchor, not the surrounding composite rectangle."""
-    from .document import DocumentError
+    from .document_types import DocumentError
     if not stage or stage["alignment"]=="free":
         return None
     anchor=stage["ground_y"] if stage["alignment"]=="ground" else stage["eye_y"]
@@ -86,7 +86,7 @@ def adjust_items(scope, index, count, reference_units):
     Selected attached props/animals may explicitly follow an owner's size
     factor; independently scaled animals and all text retain their dimensions.
     """
-    from .document import DocumentError
+    from .document_types import DocumentError
     items=scope["items"]
     if type(index) is not int or type(count) is not int or count<1 or index<0 or index+count>len(items):
         raise DocumentError("Invalid scene selection")

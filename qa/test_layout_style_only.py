@@ -2,7 +2,7 @@
 from copy import deepcopy
 import unittest
 
-from mdwnfr.document import new_document, word, clipart, cartouche, assert_document
+from mdwnfr.document import new_document, word, clipart, cartouche, assert_document, transaction, DocumentError
 from mdwnfr.tables import table
 from mdwnfr.layout import (
     layout_document, incremental_layout_document,
@@ -32,6 +32,23 @@ def make_document(surface, direction):
 
 
 class StyleOnlyLayoutTests(unittest.TestCase):
+    def test_one_word_and_selection_styles_share_validation_and_keep_identities(self):
+        doc = new_document()
+        doc["items"] = [word(["𓅓"]), word(["𓏏"])]
+        original = deepcopy(doc)
+        change = {"id": doc["items"][0]["id"], "color": "#A23", "bold": True}
+        individual = transaction(doc, {"op": "set_word_style", **change})
+        selection = transaction(doc, {"op": "set_styles", "styles": [change]})
+        self.assertEqual(individual, selection)
+        self.assertEqual(selection["items"][0], {**original["items"][0], **change})
+        invalid = {"id": doc["items"][1]["id"], "color": "#XYZ"}
+        for action in ({"op": "set_word_style", **invalid},
+                       {"op": "set_styles", "styles": [change, invalid]}):
+            with self.assertRaises(DocumentError):
+                transaction(doc, action)
+        self.assertEqual(doc, original)
+
+
     def test_colors_preserve_exact_geometry_for_paper_and_papyrus(self):
         for surface in ('A4', 'A3', 'papyrus'):
             for direction in ('ltr', 'rtl'):

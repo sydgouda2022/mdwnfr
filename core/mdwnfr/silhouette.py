@@ -29,7 +29,8 @@ def validate_mask(mask: str) -> bool:
 
 @lru_cache(maxsize=1)
 def _profiles():
-    from .document import artwork_catalog, DocumentError
+    from .document_media import artwork_catalog
+    from .document_types import DocumentError
     data=json.loads((Path(__file__).parent/'data/artwork_silhouettes.json').read_text('utf-8'))
     if data.get('format')!='mdwnfr-silhouette-v2' or data.get('rows')!=SIZE or data.get('columns')!=SIZE:
         raise DocumentError('Invalid two-dimensional silhouette library')

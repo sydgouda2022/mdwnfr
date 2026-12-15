@@ -167,7 +167,6 @@ def _layout(doc: dict, glyph_metrics: dict | None,
     variants={}              # chosen row plans for this lane only
     lane_start = top
     lane_cursor = top
-    overlay = None            # [base_slot, object_span, current_slot_index]
     warnings = []
 
     def quadrat_for(item):

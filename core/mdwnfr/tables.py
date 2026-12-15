@@ -192,7 +192,7 @@ def typeset_table(obj:dict, sign_width:float, width_mm:float, usable_height:floa
                   metrics:dict|None=None, direction:str='rtl') -> dict:
     """One authoritative nested compositor, using the normal word quadrats."""
     from .quadrat import compose, _shape_ratio
-    from .document import symbol_ids_for_word
+    from .document_types import symbol_ids_for_word
     values=evaluate_table(obj)
     ncols=len(obj['rows'][0]); nrows=len(obj['rows'])
     style=obj.get('style',{})

@@ -35,7 +35,7 @@ class PortableArtworkTests(unittest.TestCase):
         self.assertEqual(doc,before)
         self.assertEqual(layout_document(portable),layout)
         self.assertEqual(portable['items'][0]['asset_snapshot'],portable['items'][1]['items'][0]['asset_snapshot'])
-        with patch('mdwnfr.document.artwork_catalog',side_effect=AssertionError('catalogue not available')), patch('mdwnfr.silhouette._profiles',side_effect=AssertionError('mask library not available')):
+        with patch('mdwnfr.document_media.artwork_catalog',side_effect=AssertionError('catalogue not available')), patch('mdwnfr.silhouette._profiles',side_effect=AssertionError('mask library not available')):
             assert_document(portable)
             self.assertEqual(layout_document(portable),layout)
             self.assertGreater(asset_ratio(portable['items'][0]),0)
