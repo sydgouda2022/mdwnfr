@@ -3206,7 +3206,8 @@ function apply(action,guard=null){
   try{
    const answer=await rpc('session_edit',{action:{...action,base_revision:doc.revision}});
    if(action.op==='adjust_document'&&answer.document_id===doc.id&&answer.revision===doc.revision&&answer.change===null){
-    status('Composition already satisfies the supported constraints');
+    $('composition-result').textContent='No linked text needs adjustment.';
+    status('No linked text needs adjustment.');
     return false;
    }
    receiveSessionResult(answer);
@@ -4023,14 +4024,16 @@ document.addEventListener('keydown',e=>{
 $('adjust-document').onclick=async()=>{
  if(!doc||insertDraft)return;
  const id=doc.id,revision=doc.revision,button=$('adjust-document');
- const before=new Map(doc.items.map(item=>[item.id,JSON.stringify(item)]));
+ const result=$('composition-result');
+ result.textContent='';
  button.disabled=true;
  try{
-  if(await apply({op:'adjust_document',flow_ranges:true},()=>doc?.id===id&&doc.revision===revision)){
-   const count=doc.items.filter(item=>before.get(item.id)!==JSON.stringify(item)).length;
-   $('composition-result').textContent=count+' document '+(count===1?'item updated.':'items updated.')+' Review highlighted text conflicts.';
-   status('Adjusted supported figure proportions and linked text. Review any highlighted text conflicts.');
-  }else if(doc?.id===id&&doc.revision===revision)$('composition-result').textContent='No changes needed for the supported figure and text-link constraints. Pure text flows automatically.';
+  const changed=await apply({op:'adjust_document',flow_ranges:true},
+    ()=>doc?.id===id&&doc.revision===revision);
+  if(changed&&doc?.id===id&&doc.revision===revision+1){
+   result.textContent='Linked text adjusted. Figure sizes are unchanged.';
+   status(result.textContent);
+  }
  }finally{button.disabled=false;}
 };
 function updateObjectQuickActions(){
