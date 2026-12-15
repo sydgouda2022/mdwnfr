@@ -642,6 +642,21 @@ function positionKeyboardLauncher(){
  owl.style.setProperty('--launcher-clear-x',(x-box.left)+'px');
  owl.style.setProperty('--launcher-clear-y',(y-box.top)+'px');
 }
+function placeArtworkInspector(){
+ // Choose once on open so controls never move under the user's finger.
+ const panel=$('format-panel');
+ delete panel.dataset.artSide;
+ if($('figure-options').hidden)return;
+ const local=currentLocalRegister();
+ const target=local?linkNode(localPath,localSelectedId):$('pages').querySelector('.clipart-object.selected');
+ if(!target)return;
+ const art=target.getBoundingClientRect(),box=panel.getBoundingClientRect();
+ if(!art.width||!art.height||art.bottom<=box.top||art.top>=box.bottom)return;
+ const covered=r=>Math.max(0,Math.min(art.right,r.right)-Math.max(art.left,r.left));
+ if(!covered(box))return;
+ panel.dataset.artSide=box.left<innerWidth-box.right?'right':'left';
+ if(covered(panel.getBoundingClientRect())>=covered(box))delete panel.dataset.artSide;
+}
 function switchPanel(name=null){
  if(activePanel===name)return;
  hideEditMenu();
@@ -653,7 +668,7 @@ function switchPanel(name=null){
   $(TRIGGERS[kind]).setAttribute('aria-expanded',String(opened));
   $(TRIGGERS[kind]).classList.toggle('is-active',opened);
  }
- if(activePanel==='format')updateFormatState();
+ if(activePanel==='format'){updateFormatState();placeArtworkInspector();}
  if(activePanel==='keyboard')requestAnimationFrame(keepWritingTargetVisible);
  editorScreen.dataset.panel=activePanel||'';
  positionKeyboardLauncher();
@@ -4075,7 +4090,10 @@ function showAdjustment(answer){
     parent=levels[index];
     return index+1;
    });
-   lines.push((location.length?'Level '+location.join('.'):'Document')+' — '+scope.figures.length+' figures, '+scope.links.length+' links, '+scope.followers.length+' attachments.');
+   const counts=[['figures','figure'],['links','link'],['followers','attachment']]
+    .filter(([key])=>scope[key].length)
+    .map(([key,label])=>scope[key].length+' '+label+(scope[key].length===1?'':'s'));
+   lines.push((location.length?'Level '+location.join('.'):'Document')+' — '+counts.join(', ')+'.');
   }
  }
  $('composition-result').textContent=lines.join(' ');

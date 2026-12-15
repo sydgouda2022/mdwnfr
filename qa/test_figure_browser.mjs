@@ -46,6 +46,10 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await page.waitForFunction(w=>document.querySelector('.paper .clipart-object')?.style.width!==w,initial[0]);
   const adjusted=await geometry(),after=await revision();
   assert.notEqual(initial[1],adjusted[1]);
+  if(width>=720){
+   const panel=await page.locator('#format-panel').boundingBox(),box=await art.boundingBox();
+   assert.ok(panel.x+panel.width<=box.x||box.x+box.width<=panel.x,'Format obscures the figure');
+  }
   await adjust.click();
   await result.filter({hasText:'unchanged'}).waitFor({state:'visible'});
   assert.equal(await revision(),after);
@@ -54,6 +58,27 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
    await page.waitForFunction(w=>document.querySelector('.paper .clipart-object')?.style.width===w,expected[0]);
    assert.deepEqual(await geometry(),expected);
   }
+  // A subsequent local edit must not rescale the existing root figure.
+  await page.locator('#insert-register').click();
+  await page.locator('.register-object').waitFor({state:'visible'});
+  if(!await page.locator('#format-panel').isVisible())await page.locator('#format-toggle').click();
+  const details=page.locator('#format-panel details.technical-controls');
+  if(!await details.evaluate(node=>node.open))await details.locator(':scope > summary').click();
+  if(await page.locator('#register-edit-content').isEnabled())await page.locator('#register-edit-content').click();
+  await page.locator('#local-load-art').click();
+  await page.locator('#local-art-grid [aria-label="Preview Amun"]').click();
+  await units.waitFor({state:'visible'});
+  await units.selectOption('6');
+  await page.waitForFunction(()=>!document.getElementById('figure-placement').disabled);
+  const localBefore=await revision();
+  await placement.selectOption('eyes');
+  await page.waitForFunction(old=>document.getElementById('revision').textContent!==old,localBefore);
+  await adjust.click();
+  await result.filter({hasText:'Level 1 — 1 figure.'}).waitFor();
+  const localAfter=await revision();
+  await adjust.click();
+  await result.filter({hasText:'unchanged'}).waitFor();
+  assert.equal(await revision(),localAfter);
   assert.deepEqual(errors,[]);
   console.log(name,'PASS figure options, deferred sizing, placement, repeat and history');
  }finally{await browser.close();}
