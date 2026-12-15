@@ -1,7 +1,7 @@
 import unittest
 from copy import deepcopy
 from mdwnfr.api import handle
-from mdwnfr.document import register, word, transaction, assert_document, clipart, artwork_catalog
+from mdwnfr.document import DocumentError, register, word, transaction, assert_document, clipart, artwork_catalog
 from mdwnfr.layout import layout_document
 from mdwnfr.layout_sync import LayoutDocumentSession
 from mdwnfr.session import DocumentSession
@@ -27,6 +27,45 @@ class RegisterTests(unittest.TestCase):
         self.assertTrue(any(p["id"]==inside["id"] for c in nested["register"]["columns"] for p in c["placements"]))
         mirrored=LayoutDocumentSession().open(deepcopy(doc))["layout"]
         self.assertEqual(full,mirrored)
+
+    def test_register_anchor_follows_actual_obstacle_extent(self):
+        for direction in ("rtl", "ltr"):
+            for width in (100, 500, 1000, 1500):
+                with self.subTest(direction=direction, width=width):
+                    doc = self.doc()
+                    doc["direction"] = direction
+                    first = register(100, width, direction=direction, fixed_width=True)
+                    tail = word(["𓅓"])
+                    doc["items"] = [first, tail]
+                    result = transaction(doc, {"op": "insert_register", "index": 1,
+                        "height_mm": 100, "width_mm": 100, "direction": direction,
+                        "fixed_width": True})
+                    second = result["items"][1]
+                    self.assertEqual(result["items"], [first, second, tail])
+                    for shift in (0, -120):
+                        second["x_offset_mm"] = shift
+                        full = layout_document(result)
+                        placements = {p["id"]: p for col in full["pages"][0]["columns"]
+                                      for p in col["placements"]}
+                        a, b = placements[first["id"]], placements[second["id"]]
+                        self.assertEqual((a["width_mm"], b["width_mm"]), (width, 100))
+                        left, right = (a, b) if direction == "ltr" else (b, a)
+                        self.assertLess(left["x"] + left["width_mm"], right["x"])
+                        self.assertIn(tail["id"], placements)
+                        self.assertEqual(full, LayoutDocumentSession().open(result)["layout"])
+
+    def test_wide_obstacle_cannot_expand_fixed_parent(self):
+        doc = self.doc()
+        outer = register(180, 600, fixed_width=True,
+                         items=[register(100, 500, fixed_width=True)])
+        doc["items"] = [outer]
+        layout_document(doc)
+        before = deepcopy(doc)
+        with self.assertRaisesRegex(DocumentError, "fixed width"):
+            transaction(doc, {"op": "edit_register", "path": [outer["id"]], "id": outer["id"],
+                "command": {"op": "insert_register", "index": 1,
+                           "height_mm": 100, "width_mm": 150, "fixed_width": True}})
+        self.assertEqual(doc, before)
 
     def test_insert_register_between_words_and_delete_container_contents(self):
         doc=self.doc()

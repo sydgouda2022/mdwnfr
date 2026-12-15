@@ -1157,20 +1157,29 @@ def _layout(doc: dict, glyph_metrics: dict | None,
             def choose_anchor():
                 # Skip only ANCHOR CANDIDATES, not readable text columns.
                 # Moving an object in x does not force word flow to skip x.
-                scan=range(slot,(capacity-span+1) if capacity is not None
-                           else slot+max(span,32)+ceil(abs(requested)/width)+2)
+                free_band=span*width-iw
+                align=item.get('x_align',0. if item['type'] in ('table','cartouche','register') else .5)
+                delta=(-abs(requested) if requested<0
+                       else min(requested,max(0.,free_band)) if requested>0
+                       else free_band*((1-align) if doc['direction']=='rtl' else align))
+                if owner_delta is not None:
+                    delta=owner_delta
                 clearance=gap
+                if capacity is not None:
+                    stop=capacity-span+1
+                else:
+                    # An earlier float can extend far beyond the writing lane.
+                    # Try every nearer slot first, including gaps in the artwork,
+                    # then include a candidate beyond all ink even with a
+                    # negative shift from a linked owner or a manual offset.
+                    occupied_end=max((px+pw for _,_,pw,_,px,_,_ in obstacles),
+                                     default=0.)
+                    occupied_end=max(occupied_end,(slot+1)*width)
+                    stop=max(slot,ceil((occupied_end+clearance-delta)/width))+2
                 pending_ink=[(slot*width+glyph.x, _y+glyph.y,
                               glyph.width,glyph.height)
                              for _,quadr,_y in pending for glyph in quadr.signs]
-                for candidate in scan:
-                    free_band=span*width-iw
-                    align=item.get('x_align',0. if item['type'] in ('table','cartouche','register') else .5)
-                    delta=(-abs(requested) if requested<0
-                           else min(requested,max(0.,free_band)) if requested>0
-                           else free_band*((1-align) if doc['direction']=='rtl' else align))
-                    if owner_delta is not None:
-                        delta=owner_delta
+                for candidate in range(slot,stop):
                     x=candidate*width+delta
                     if x < -1e-7 or (capacity is not None and x+iw>capacity*width+1e-7):
                         continue
