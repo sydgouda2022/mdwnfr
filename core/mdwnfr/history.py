@@ -5,10 +5,18 @@ properties); there are no full-document snapshots for ordinary edits. The
 Python session owns both undo/redo stacks and authoritative edit validation.
 """
 from __future__ import annotations
-from copy import deepcopy
-from .document import transaction, validated_margins, symbol_ids_for_word
 
-DOCUMENT_PROPERTIES = ('name', 'direction', 'surface', 'font_size_pt', 'papyrus_height_mm', 'margins_mm', 'style_profile', 'relations')
+from copy import deepcopy
+
+from .commands import (
+    CARTOUCHE_EDITS,
+    DOCUMENT_PROPERTIES,
+    INSERTIONS,
+    PROPERTY_EDITS,
+    REGISTER_EDITS,
+    TABLE_EDITS,
+)
+from .document import symbol_ids_for_word, transaction, validated_margins
 
 
 def recorded_transaction(document: dict, action: dict) -> dict:
@@ -54,22 +62,30 @@ def recorded_transaction(document: dict, action: dict) -> dict:
                 'objects':before[index:index+count],'fresh_ids':False}
         redo = {'op':'splice','index':index,'delete_count':count,
                 'objects':[after[index]],'fresh_ids':False}
-    elif op in ('replace_register','append_register_word','edit_register'):
+    elif op in REGISTER_EDITS:
         old = next(item for item in before if item['id']==action['id'])
         updated = next(item for item in after if item['id']==action['id'])
         undo = {'op':'replace_register','id':old['id'],'object':deepcopy(old)}
         redo = {'op':'replace_register','id':updated['id'],'object':deepcopy(updated)}
     elif op == 'set_styles':
-        ids = {change['id'] for change in action['styles']}
-        original = {item['id']:item for item in before if item['id'] in ids}
-        final = {item['id']:item for item in after if item['id'] in ids}
-        undo = {'op':'set_styles','styles':[{'id':ident,'color':original[ident]['color'],
-                                          'bold':original[ident]['bold'],
-                                          **({'heading':original[ident].get('heading')} if any(c['id']==ident and 'heading' in c for c in action['styles']) else {})} for ident in sorted(ids)]}
-        redo = {'op':'set_styles','styles':[{'id':ident,'color':final[ident]['color'],
-                                          'bold':final[ident]['bold'],
-                                          **({'heading':final[ident].get('heading')} if any(c['id']==ident and 'heading' in c for c in action['styles']) else {})} for ident in sorted(ids)]}
-    elif op in ('insert_word', 'insert_existing', 'insert_clipart', 'insert_image','insert_table','insert_cartouche','insert_register'):
+        # Check each selected ID once. A selection can include the entire document.
+        changes = {change['id']: change for change in action['styles']}
+        ordered = sorted(changes)
+
+        def style_patch(stream):
+            selected = {item['id']: item for item in stream if item['id'] in changes}
+            styles = []
+            for ident in ordered:
+                item = selected[ident]
+                style = {'id': ident, 'color': item['color'], 'bold': item['bold']}
+                if 'heading' in changes[ident]:
+                    style['heading'] = item.get('heading')
+                styles.append(style)
+            return {'op': 'set_styles', 'styles': styles}
+
+        undo = style_patch(before)
+        redo = style_patch(after)
+    elif op in INSERTIONS:
         index = action.get('index', len(before))
         obj = deepcopy(after[index])
         undo = {'op':'delete', 'id':obj['id']}
@@ -134,18 +150,17 @@ def recorded_transaction(document: dict, action: dict) -> dict:
         redo = {'op':op,'id':action['id'],'index':dest,
                 'x_align':updated.get('x_align',0.5),'y_align':updated.get('y_align',0.5),
                 'x_offset_mm':updated.get('x_offset_mm',0.0)}
-    elif op in ('set_table_cell','table_insert_row','table_delete_row',
-                'table_insert_column','table_delete_column','set_table_width','replace_table'):
+    elif op in TABLE_EDITS:
         old = next(item for item in before if item['id']==action['id'])
         updated = next(item for item in after if item['id']==action['id'])
         undo={'op':'replace_table','id':old['id'],'object':old}
         redo={'op':'replace_table','id':updated['id'],'object':updated}
-    elif op in ('set_cartouche_orientation','set_cartouche_words','replace_cartouche'):
+    elif op in CARTOUCHE_EDITS:
         old=next(item for item in before if item['id']==action['id'])
         updated=next(item for item in after if item['id']==action['id'])
         undo={'op':'replace_cartouche','id':old['id'],'object':deepcopy(old)}
         redo={'op':'replace_cartouche','id':updated['id'],'object':deepcopy(updated)}
-    elif op in ('set_document','resolve_linked_text','adjust_pending_links'):
+    elif op in PROPERTY_EDITS:
         keys = ['relations'] if op in ('resolve_linked_text','adjust_pending_links') else [key for key in DOCUMENT_PROPERTIES if key in action or document.get(key) != new.get(key)]
         undo = {'op':'set_document',**{key:(validated_margins(document) if key == 'margins_mm' else deepcopy(document.get(key))) for key in keys}}
         redo = {'op':'set_document',**{key:deepcopy(new[key]) for key in keys}}

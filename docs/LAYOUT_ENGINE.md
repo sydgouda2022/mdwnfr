@@ -93,3 +93,21 @@ using `PYTHONPATH=core python tools/benchmark_layout.py --surface papyrus --word
 The benchmark reports the projection cache hits and misses alongside
 end-to-end layout timings. The numerical speedup depends on the document
 and font geometry; it is not a fixed contractual threshold.
+
+## Where to change the engine
+
+Keep the existing `mdwnfr.document` and `mdwnfr.layout` entry points for callers.
+The modules below live under `core/mdwnfr`.
+
+| Change | Owner | Checks |
+|---|---|---|
+| Persistent identities and validation | `document_types.py` for fields and words, `document_media.py` for images, `document_model.py` for complete streams and levels | Import, portable artwork and nested editing tests |
+| Atomic edits | `document.py` validates revisions, level permissions and the completed edit. `edit_stream.py`, `edit_nested.py` and `edit_artwork.py` change the private stream. | Verify that failed edits leave the document and history unchanged. |
+| Undo and layout synchronization | `commands.py` groups commands by replay behavior. `history.py` builds inverses, `session.py` emits changes and `layout_sync.py` replays them. | `test_command_replay.py` compares the mirror with the editing document and a full layout through edit, undo and redo. |
+| Measurement and placement | `layout_geometry.py` owns physical sizes and ink constraints. `layout_flow.py` owns reading order, obstacle placement and recursive level layout. | Test both directions on continuous papyrus and fixed paper. |
+| Page output and worker detail | `layout_pages.py` packs lanes and dividers. `layout_incremental.py` reuses unchanged work. `layout_projection.py` expands compact records. | Compare complete pages and visible windows. A papyrus table may end between lanes. Preserve its physical width. |
+| Captions and Adjust | `layout_links.py` validates linked geometry and resolves links. | Preserve protected artwork dimensions and keep repeated Adjust calls free of extra history entries. |
+
+When adding an edit, check the outer document and any allowed level scopes.
+A direct transaction test alone skips the session's history and worker updates.
+Run `python tools/verify.py` to include the packaged module inventory and Node checks.

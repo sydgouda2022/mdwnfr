@@ -5,6 +5,7 @@ from __future__ import annotations
 from copy import deepcopy
 
 from . import edit_artwork, edit_nested, edit_stream
+from .commands import DOCUMENT_PROPERTIES, TABLE_CHANGES
 from .document_media import MAX_IMAGE_BYTES as MAX_IMAGE_BYTES
 from .document_media import artwork_catalog as artwork_catalog
 from .document_media import asset_for as asset_for
@@ -150,17 +151,7 @@ def _restore_adjustment(result: dict, action: dict) -> None:
 
 
 def _set_document(result: dict, action: dict, register_projection: bool) -> None:
-    allowed = (
-        "name",
-        "direction",
-        "font_size_pt",
-        "surface",
-        "papyrus_height_mm",
-        "margins_mm",
-        "style_profile",
-        "relations",
-    )
-    for key in allowed:
+    for key in DOCUMENT_PROPERTIES:
         if key in action:
             result[key] = (
                 deepcopy(action[key]) if key in ("style_profile", "relations") else action[key]
@@ -242,14 +233,7 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
         edit_nested.insert_table(items, action)
     elif op == "set_table_spec":
         edit_nested.set_table_spec(items, action)
-    elif op in (
-        "set_table_cell",
-        "table_insert_row",
-        "table_delete_row",
-        "table_insert_column",
-        "table_delete_column",
-        "set_table_width",
-    ):
+    elif op in TABLE_CHANGES:
         edit_nested.edit_table(items, action)
     elif op in ("set_nested_position", "relocate_nested"):
         edit_nested.position_nested(items, action)
