@@ -1,109 +1,58 @@
-name: MdwNfr iPhone iPad and offline browser acceptance
+name: MdwNfr browser acceptance
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'core/**'
-      - 'web/**'
-      - 'tools/**'
-      - 'qa/**'
-      - 'keyboard-lock.json'
-      - '.github/workflows/mdwnfr-browser.yml'
-      - 'worker.mjs'
-      - 'wrangler.toml'
-      - 'pyproject.toml'
-  pull_request:
-  workflow_dispatch:
+  workflow_call:
+    inputs:
+      artifact_id:
+        type: string
+        required: true
+      package_sha:
+        type: string
+        required: true
 permissions:
   contents: read
-concurrency:
-  group: mdwnfr-browser-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
-  webkit-chromium:
+  acceptance:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit]
     steps:
       - uses: actions/checkout@v5
+        with: {persist-credentials: false}
       - uses: actions/setup-python@v6
         with: {python-version: '3.12'}
       - uses: actions/setup-node@v5
         with: {node-version: '24'}
-      - name: Restore validated hieroglyph font cache
-        uses: actions/cache@v4
+      - uses: actions/download-artifact@v4
         with:
-          path: /tmp/mdwnfr-font.ttf
-          key: mdwnfr-noto-hieroglyphs-b792accc6207ca9c
-      - name: Build exact glyph geometry and self-contained offline runtime
+          artifact-ids: ${{ inputs.artifact_id }}
+          merge-multiple: true
+      - name: Verify and unpack the core build
+        env:
+          PACKAGE_SHA: ${{ inputs.package_sha }}
         run: |
-          set -euo pipefail
-          python tools/sync_keyboards.py --verify
-          python -m pip install --disable-pip-version-check 'fonttools[woff]==4.67.0' 'brotli==1.2.1' 'Pillow==13.0.0'
-          mkdir -p web/assets/fonts
-          if ! echo 'b792accc6207ca9caa59fc67f53926b6985a99d255dd432d7c68b68a6dfd62f8  /tmp/mdwnfr-font.ttf' | sha256sum -c - >/dev/null 2>&1; then
-            curl -fLsS --retry 3 'https://raw.githubusercontent.com/google/fonts/main/ofl/notosansegyptianhieroglyphs/NotoSansEgyptianHieroglyphs-Regular.ttf' -o /tmp/mdwnfr-font.ttf
-          fi
-          echo 'b792accc6207ca9caa59fc67f53926b6985a99d255dd432d7c68b68a6dfd62f8  /tmp/mdwnfr-font.ttf' | sha256sum -c -
-          python tools/generate_glyph_ink.py /tmp/mdwnfr-font.ttf core/mdwnfr/data/glyph_geometry.json
-          python - <<'PY'
-          from fontTools.ttLib import TTFont
-          f=TTFont('/tmp/mdwnfr-font.ttf');f.flavor='woff2'
-          f.save('web/assets/fonts/hieroglyphs.woff2')
-          PY
-          python tools/vendor_runtime.py
-          python tools/build_static.py
-      - name: Install headless Chromium and Safari-compatible WebKit
+          echo "$PACKAGE_SHA  mdwnfr.tar" | sha256sum --check -
+          tar -xf mdwnfr.tar
+      - name: Install the selected Playwright engine
         run: |
-          set -euo pipefail
           npm install --no-save --package-lock=false playwright@1.56.1
-          npx playwright install --with-deps chromium webkit
-      - name: Serve the actual packaged editor
-        run: |
-          nohup python -m http.server 8123 --bind 127.0.0.1 --directory dist > /tmp/mdwnfr-browser-http.log 2>&1 &
-          for i in $(seq 1 20); do
-            if curl -fsS http://127.0.0.1:8123/runtime-status.json >/dev/null; then exit 0; fi
-            sleep 1
-          done
-          exit 1
-      - name: Exercise Unicode keyboard, font metrics, touch and recovery in both engines
+          npx playwright install --with-deps ${{ matrix.engine }}
+      - name: Exercise the packaged editor
         run: |
           set -euo pipefail
-          # Run every independent acceptance script even if one fails.
-          # Preserve a nonzero exit code for any failure; report all blockers.
-          failed=()
-          for script in \
-            qa/test_desktop_qa_browser.mjs \
-            qa/test_document_backup.mjs \
-            qa/test_object_gestures.mjs \
-            qa/test_bird_visual_browser.mjs \
-            qa/test_cross_page_drop.mjs \
-            qa/test_insert_on_page.mjs \
-            qa/test_cartouche_touch.mjs \
-            qa/test_table_touch_writing.mjs \
-            qa/test_word_quick_actions.mjs \
-            qa/test_register_browser.mjs \
-            qa/test_linked_browser.mjs \
-            qa/test_browser_keyboard.mjs \
-            qa/test_keyboard_end_to_end.mjs \
-            qa/test_font_bounds_browser.mjs \
-            qa/test_touch_editing.mjs \
-            qa/test_release_update.mjs; do
-            echo "::group::$script"
-            if node "$script"; then
-              echo "PASS $script"
-            else
-              failed+=("$script")
-              echo "::error::Acceptance failed: $script"
-            fi
-            echo "::endgroup::"
-          done
-          if (( ${#failed[@]} )); then
-            printf 'FAILED: %s\n' "${failed[@]}"
-            exit 1
-          fi
+          python -m http.server 8123 --bind 127.0.0.1 --directory dist >/tmp/mdwnfr-http.log 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl --fail --retry 5 --retry-connrefused http://127.0.0.1:8123/runtime-status.json
+          python tools/verify.py ${{ matrix.engine }} 2>&1 | tee /tmp/mdwnfr-browser.log
       - uses: actions/upload-artifact@v4
-        if: always() && github.event_name == 'pull_request'
+        if: always()
         with:
-          name: mdwnfr-horus-bennu-screen-captures
-          path: /tmp/mdwnfr-ink-*.png
+          name: browser-${{ matrix.engine }}-${{ github.run_attempt }}
+          path: |
+            /tmp/mdwnfr-*.png
+            /tmp/mdwnfr-*.log
           if-no-files-found: ignore
+          retention-days: 7

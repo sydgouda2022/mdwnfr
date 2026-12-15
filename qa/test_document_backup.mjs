@@ -1,9 +1,11 @@
+import {exercise} from './engines.mjs';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {chromium,webkit} from 'playwright';
 
 const origin='http://127.0.0.1:8123/';
 for(const [label,engine] of [['chromium-phone',chromium],['webkit-ipad',webkit]]){
+ if(!exercise(engine))continue;
  const browser=await engine.launch({headless:true,args:label.startsWith('chromium')?['--disable-dev-shm-usage']:[]});
  const context=await browser.newContext({
   viewport:label.startsWith('chromium')?{width:390,height:844}:{width:1024,height:768},

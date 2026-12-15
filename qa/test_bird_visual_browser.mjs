@@ -1,3 +1,4 @@
+import {exercise} from './engines.mjs';
 import assert from 'node:assert/strict';
 import {chromium,webkit} from 'playwright';
 
@@ -8,6 +9,7 @@ for(const [name,engine,width,height,direction] of [
  ['chromium-iphone-rtl',chromium,390,844,'rtl'],
  ['webkit-ipad-ltr',webkit,1024,768,'ltr'],
 ]){
+ if(!exercise(engine))continue;
  const browser=await engine.launch({headless:true,
   args:engine===chromium?['--disable-dev-shm-usage']:[]});
  const context=await browser.newContext({viewport:{width,height},

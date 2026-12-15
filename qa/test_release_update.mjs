@@ -1,3 +1,4 @@
+import {exercise} from './engines.mjs';
 import fs from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {chromium,webkit} from 'playwright';
@@ -22,6 +23,7 @@ self.addEventListener('fetch',e=>{
 });`);
 try{
  for(const [name,type] of Object.entries({chromium,webkit})){
+  if(!exercise(type))continue;
   const server=spawn('python3',['-m','http.server','8124','--bind','127.0.0.1','--directory',fileURLToPath(dist)],{stdio:'ignore'});
   let serving=false;
   for(let attempt=0;attempt<50;attempt++){
