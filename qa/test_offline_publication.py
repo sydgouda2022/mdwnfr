@@ -7,6 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
+from runtime_inventory import python_inventory, DATA
 from offline_publication import SHELL, RUNTIME, publish
 
 
@@ -21,8 +22,23 @@ class OfflinePublicationTests(unittest.TestCase):
                     path = dist / name
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes(name.encode('utf-8'))
+                package = dist / 'core/mdwnfr'
+                (package / 'data').mkdir(parents=True)
+                for key in DATA:
+                    (package / 'data' / (key+'.json')).write_text('{}')
+                (package / '__init__.py').touch()
+                (package / 'api.py').write_text('from .extra import operation')
+                (package / 'extra.py').write_text('operation = 1')
+                (package / 'test_unshipped.py').touch()
+                (dist / 'ui').mkdir()
+                (dist / 'ui/extra.mjs').touch()
+                (dist / 'ui/panel.css').touch()
+                (dist / 'sw.js').touch()
+                inventory = python_inventory(package)
+                self.assertIn('extra.py', inventory)
+                self.assertNotIn('test_unshipped.py', inventory)
                 (dist / 'runtime-status.json').write_text(json.dumps({
-                    'offline_ready': ready, 'pyodide_version': 'test'
+                    'python_files': inventory, 'offline_ready': ready, 'pyodide_version': 'test'
                 }), encoding='utf-8')
                 (dist / 'artwork/catalog.json').write_text(json.dumps({'artworks': [
                     {'id': 'horus-falcon', 'file': 'horus-falcon.png'},
@@ -33,11 +49,15 @@ class OfflinePublicationTests(unittest.TestCase):
                 self.assertEqual(paths.count('/artwork/horus-falcon.png'), 1)
                 self.assertEqual(len(paths), len(set(paths)))
                 self.assertEqual(set(paths), {'/' + name for name in
-                    (*SHELL, *(RUNTIME if ready else ()), 'artwork/horus-falcon.png')})
+                    (*SHELL, *('core/mdwnfr/'+n for n in inventory),
+                     'ui/extra.mjs', 'ui/panel.css', *(RUNTIME if ready else ()), 'artwork/horus-falcon.png')})
                 original = (dist / 'offline-assets.json').read_bytes()
                 self.assertEqual(publish(dist), result)
                 self.assertEqual((dist / 'offline-assets.json').read_bytes(), original)
                 self.assertEqual(len(json.loads((dist / 'artwork/catalog.json').read_text())['artworks']), 2)
+                (package / 'extra.py').unlink()
+                with self.assertRaisesRegex(ValueError, 'Missing editor modules'):
+                    publish(dist)
 
 
 if __name__ == '__main__':
