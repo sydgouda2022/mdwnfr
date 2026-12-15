@@ -305,11 +305,19 @@ def silhouettes_collide(first: dict, second: dict, clearance: float) -> bool:
         mask_b = occupied_body_mask(_profiles()[second['artwork_id']]['mask'])
     if not mask_a or not mask_b:
         raise ValueError('Exact masks required for collision')
+    return _mask_pair_collision(mask_a, ax, ay, aw, ah, first.get('flip') == 'mirror',
+                                mask_b, bx, by, bw, bh, second.get('flip') == 'mirror',
+                                clearance)
+
+
+@lru_cache(maxsize=512)
+def _mask_pair_collision(mask_a, ax, ay, aw, ah, mirror_a,
+                         mask_b, bx, by, bw, bh, mirror_b, clearance):
+    # A row of equal figures retries the same blocked slots for every owner.
+    # Preserve exact coordinates, both masks and flip states in the key.
     runs_a = _mask_row_runs(mask_a)
     runs_b = _mask_row_runs(mask_b)
     step_a, step_b = ah / SIZE, bh / SIZE
-    mirror_a = first.get('flip') == 'mirror'
-    mirror_b = second.get('flip') == 'mirror'
     for ia, horizontal_a in enumerate(runs_a):
         if not horizontal_a:
             continue

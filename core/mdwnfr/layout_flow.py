@@ -673,7 +673,8 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                              'mask':profile.get('mask'),'flip':facing,
                              'artwork_id':art_id},
                             clearance)
-                            for aid,mask,pw,ph,px,flip,py in obstacles):
+                            for aid,mask,pw,ph,px,flip,py in obstacles
+                            if px+pw+clearance>x and x+iw+clearance>px):
                         continue
                     return candidate,x,new,clashes_word
                 return None
