@@ -1,3 +1,5 @@
+import json
+from mdwnfr.session import DocumentSession
 import unittest,base64,hashlib,struct,zlib
 from copy import deepcopy
 from unittest.mock import patch
@@ -39,6 +41,33 @@ class PortableArtworkTests(unittest.TestCase):
             self.assertGreater(asset_ratio(portable['items'][0]),0)
             restored=handle({'method':'import_document','document':portable})['document']
             self.assertEqual(restored['items'],portable['items'])
+
+    def test_mixed_backup_after_adjust_undo_and_redo(self):
+        doc, data = self.fixture()
+        level = doc["items"][1]
+        nested_art, label = level["items"]
+        level["relations"] = [{"source_id": label["id"], "target_id": nested_art["id"],
+                               "kind": "label", "anchor": {"x": .2, "y": .1}, "pending": True}]
+        doc["items"].insert(0, word(["𓈖"]))
+        portable = portable_document(doc, {"amun": data})
+        original = deepcopy(portable)
+        session = DocumentSession()
+        session.open(portable)
+        session.edit({"op": "adjust_document", "flow_ranges": True})
+        adjusted = deepcopy(session.document)
+        self.assertFalse(adjusted["items"][2]["relations"][0].get("pending"))
+        session.history("undo")
+        self.assertEqual(session.document["items"], original["items"])
+        session.history("redo")
+        self.assertEqual(session.document["items"], adjusted["items"])
+        exported = json.loads(json.dumps(session.document))
+        reopened = handle({"method": "import_document", "document": exported})["document"]
+        self.assertNotEqual(reopened["id"], doc["id"])
+        self.assertEqual(reopened["revision"], 0)
+        self.assertEqual(reopened["items"], adjusted["items"])
+        self.assertEqual(reopened["style_profile"], original["style_profile"])
+        self.assertEqual(layout_document(reopened)["pages"], layout_document(adjusted)["pages"])
+        self.assertEqual(portable, original)
 
     def test_snapshot_insertion_and_checksum_rejection(self):
         doc,data=self.fixture()
