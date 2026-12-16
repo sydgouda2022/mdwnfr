@@ -100,4 +100,7 @@ sw=DEST/'sw.js'
 sw_source=sw.read_text(encoding='utf-8')
 sw_source=re.sub(r"const CACHE = 'mdwnfr-offline-[^']+';",
                  f"const CACHE = 'mdwnfr-offline-{cache_fingerprint}';",sw_source)
+inventory_sha=hashlib.sha256((DEST/'offline-assets.json').read_bytes()).hexdigest()
+sw_source=sw_source.replace("const INVENTORY_SHA = 'development';",
+                            f"const INVENTORY_SHA = '{inventory_sha}';")
 sw.write_text(sw_source,encoding='utf-8')

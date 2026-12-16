@@ -36,7 +36,10 @@ def inventory(dist):
     if not re.search(rb'name="mdwnfr-build" content="[a-f0-9]{16}"', (dist / "index.html").read_bytes()):
         raise ValueError("Missing release fingerprint")
     hashes["/offline-assets.json"] = sha256(manifest).hexdigest()
-    hashes["/sw.js"] = sha256((dist / "sw.js").read_bytes()).hexdigest()
+    worker = (dist / "sw.js").read_bytes()
+    if f"const INVENTORY_SHA = '{hashes['/offline-assets.json']}';".encode() not in worker:
+        raise ValueError("Worker does not match offline inventory")
+    hashes["/sw.js"] = sha256(worker).hexdigest()
     hashes["/"] = hashes["/index.html"]
     return hashes
 

@@ -67,3 +67,50 @@ selecting an earlier Worker version. Use a forward fix for incompatible
 records. Repeat the public check with the matching extracted archive and
 smoke-test reopen and offline startup. Never reset the local document store
 to diagnose an upgrade.
+
+## Offline update checks
+
+The build pins each Pyodide 0.27.8 file to the checked-in SHA-256 list in
+`tools/pyodide-0.27.8.sha256`. Review new runtime bytes before changing a pin.
+The service worker carries the hash of its own inventory. The editor checks
+the cache named by the controlling worker on the runtime response. A complete
+older cache cannot hide an incomplete active one.
+
+Normal updates wait for all open app windows to close. Finish edits and close
+every tab or installed window, then reopen after activation. A rapid reopen
+may continue on the previous release. A lone window can request immediate
+recovery if it detects mismatched HTML before it starts editing. Failed
+downloads preserve the previous cache. A repair of an existing installation
+keeps surviving entries and only accepts replacements matching its hashes.
+
+For an isolated rehearsal, supply two trusted, complete builds with different
+fingerprints and the same document schema. Run the following from the newer
+checkout after installing both Playwright engines.
+
+```sh
+node tools/rehearse_update.mjs ../previous/dist dist
+```
+
+The tool serves one loopback origin and uses disposable browser profiles.
+Check the three fingerprints and the word counts 1, 2 and 3 in each engine.
+This covers the local update and downgrade path. A Cloudflare rollback still
+requires the actual accepted archive and production approval.
+
+## Timing comparisons
+
+Serve each build on a separate loopback port, then run
+`node tools/benchmark_editor.mjs 8132 8133`. Chromium alternates five empty
+profiles per build. Each profile runs six cycles of a one-word paste, a
+500-word paste into the same document and a measured figure adjustment
+in a new document. Group output by build and trial. Count cold starts once
+per trial and use the last heap sample per trial. Report median and nearest
+rank p95 for warm operations. Investigate repeatable changes above 10%.
+
+Cold start ends when Create is enabled. Paint time uses two animation frames
+after word count and rendered words change. Save time measures a documents
+transaction through IndexedDB completion and excludes the autosave delay.
+Worker bytes are JSON-encoded outbound messages during each measured paste.
+Adjust time ends at the success message. The 100 ms heap sampler measures
+the Chromium window JavaScript heap. Native allocations, worker heaps, total
+device memory and physical touch latency need separate profiling. These
+instrumented runs disable service workers to isolate editor costs.

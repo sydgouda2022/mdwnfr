@@ -25,6 +25,10 @@ class ReleaseIntegrityTests(unittest.TestCase):
                 assets.append({"path": "/" + name, "bytes": len(data), "sha256": sha256(data).hexdigest()})
             (dist / "sw.js").write_bytes(b"sw")
             (dist / "offline-assets.json").write_text(json.dumps({"complete": True, "assets": assets}))
+            with self.assertRaisesRegex(ValueError, "Worker does not match"):
+                inventory(dist)
+            digest = sha256((dist / "offline-assets.json").read_bytes()).hexdigest()
+            (dist / "sw.js").write_text(f"const INVENTORY_SHA = '{digest}';")
             hashes = inventory(dist)
             self.assertEqual(hashes["/"], hashes["/index.html"])
             verify_public(hashes, hashes.__getitem__, attempts=1)

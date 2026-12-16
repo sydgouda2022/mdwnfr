@@ -24,13 +24,13 @@ async function inspect({entries=full,cached=full,controller=true,complete=true,
  const environment={
   $:id=>{assert.ok(['offline-notice','offline-retry'].includes(id));return id==='offline-notice'?notice:retry;},
   fetch:async path=>{assert.equal(path,'/runtime-status.json');
-   return{ok:true,json:async()=>({offline_ready:offlineReady})};},
+   return{ok:true,headers:new Headers({'X-MdwNfr-Cache':'mdwnfr-offline-1234567890abcdef'}),json:async()=>({offline_ready:offlineReady})};},
   navigator:{serviceWorker:{controller:controller?{}:null,
    getRegistration:async()=>({active:{},installing:null})}},
   window:{caches:{}},
-  caches:{keys:async()=>['mdwnfr-offline-1234567890abcdef'],
-   open:async name=>{assert.match(name,/^mdwnfr-offline-/);return cache;}},
-  URL,clearTimeout:()=>{},setTimeout:()=>42
+  caches:{keys:async()=>['mdwnfr-offline-aaaaaaaaaaaaaaaa','mdwnfr-offline-1234567890abcdef'],
+   open:async name=>{assert.equal(name,'mdwnfr-offline-1234567890abcdef','Ignore backup caches');return cache;}},
+  URL,Headers,clearTimeout:()=>{},setTimeout:()=>42
  };
  await vm.runInNewContext(check+'\nshowOfflineReadiness()',environment);
  return {hidden:notice.hidden,textContent:notice.textContent,retryHidden:retry.hidden};

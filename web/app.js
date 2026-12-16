@@ -1,3 +1,4 @@
+import {checkRaster,checkBackupDepth} from './import_limits.mjs';
 import {installStripNavigation} from './keyboard_navigation.mjs';
 import {createLayoutDetailGuard} from './layout_detail.mjs';
 import {save,load,list,listTrash,moveToTrash,restoreSelected,emptyTrash,markOpened,setPinned,checkName,nextUntitled,loadProfile,updateProfile,countWords} from './storage.js';
@@ -1646,6 +1647,7 @@ $('insert-sheet-confirm').onclick=async()=>{
 async function prepareImportedImage(file, trustedCatalogue=false){
  if(!file||!['image/png','image/jpeg','image/webp',...(trustedCatalogue?['image/svg+xml']:[])].includes(file.type))throw Error('Choose PNG, JPEG or WebP');
  if(file.size>8*1024*1024)throw Error('Image file exceeds the 8 MiB import limit');
+ if(file.type!=='image/svg+xml')checkRaster(await file.arrayBuffer(),file.type);
  const url=URL.createObjectURL(file);
  let source;
  try {
@@ -4705,7 +4707,9 @@ $('library-import-file').onchange=async event=>{
   if(/\.(pdf|docx?)$/i.test(file.name))throw Error('Choose an editable .mdwnfr or .json backup. PDF and Word import are not available.');
   if(file.size>BACKUP_MAX_BYTES)throw Error('Backup exceeds the 120 MiB file limit');
   let value;
-  try{value=JSON.parse(await file.text());}
+  const text=await file.text();
+  checkBackupDepth(text);
+  try{value=JSON.parse(text);}
   catch{throw Error('This file is not a readable MdwNfr backup. Export an editable .mdwnfr file and try again.');}
   // The raw form is supported for emergency backups produced by MdwNfr.
   const record=value?.format===BACKUP_FORMAT&&value.schema===1?value.document:value;
@@ -4898,7 +4902,8 @@ async function showOfflineReadiness(){
       reason='This browser does not expose offline storage. Check private browsing or site storage permissions.';
     }else{
       let expected=0,found=0;
-      const names=(await caches.keys()).filter(name=>/^mdwnfr-offline-[a-f0-9]{16}$/.test(name));
+      const active=response.headers.get('X-MdwNfr-Cache');
+      const names=(await caches.keys()).filter(name=>name===active&&/^mdwnfr-offline-[a-f0-9]{16}$/.test(name));
       for(const name of names){
         const cache=await caches.open(name);
         const manifest=await cache.match('/offline-assets.json');

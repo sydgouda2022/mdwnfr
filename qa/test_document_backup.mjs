@@ -78,10 +78,16 @@ for(const [label,engine] of [['chromium-phone',chromium],['webkit-ipad',webkit]]
   await page.waitForFunction(()=>document.querySelector('#doc-list .library-section-heading')?.textContent==='Pinned');
 
   await page.locator('#library-import-file').setInputFiles({
+   name:'deep.mdwnfr',mimeType:'application/json',
+   buffer:Buffer.from('['.repeat(65)+']'.repeat(65))
+  });
+  await page.waitForFunction(()=>document.querySelector('#library-error')?.textContent?.includes('nesting exceeds'));
+  assert.equal(await page.locator('#doc-list .document-card').count(),2);
+  await page.locator('#library-import-file').setInputFiles({
    name:'invalid.mdwnfr',mimeType:'application/json',
    buffer:Buffer.from(JSON.stringify({schema:2,items:[]}))
   });
-  await page.waitForFunction(()=>document.querySelector('#library-error')?.textContent?.includes('Import failed'),null,{timeout:30000});
+  await page.waitForFunction(()=>document.querySelector('#library-error')?.textContent?.includes('Not a current MdwNfr document backup'),null,{timeout:30000});
   assert.equal(await page.locator('#doc-list .document-card').count(),2);
   await page.locator('#doc-list .document-more').first().click();
   await page.locator('#doc-list .document-menu:not([hidden]) .delete-action').click();

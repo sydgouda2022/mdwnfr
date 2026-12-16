@@ -6,6 +6,7 @@ async function activate(worker) {
   await new Promise((resolve,reject)=>{
     const timer=setTimeout(()=>{worker.removeEventListener('statechange',changed);reject(new Error('Update installation timed out'));},15000);
     function changed(){
+      if(worker.state==='installed')worker.postMessage('recover-before-boot');
       if(worker.state!=='activated'&&worker.state!=='redundant')return;
       clearTimeout(timer);worker.removeEventListener('statechange',changed);
       worker.state==='activated'?resolve():reject(new Error('Update installation failed'));
