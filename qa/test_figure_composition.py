@@ -245,6 +245,43 @@ class FigureComposition(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "measurements"):
             configure(clipart("ankh"), 4, "eyes")
 
+    def test_65_word_caption_in_root_and_three_nested_levels(self):
+        for direction in ("rtl", "ltr"):
+            for nested in (False, True):
+                with self.subTest(direction=direction, nested=nested):
+                    art = measured("amun", 6, "ground")
+                    words = [word(["𓅓"]) for _ in range(65)]
+                    links = [relation(w, art, "speech", pending=True) for w in words]
+                    contents = [art, *words]
+                    levels = []
+                    for height in (120, 180, 240) if nested else ():
+                        level = register(height, items=contents, direction=direction)
+                        levels.append(level)
+                        contents = [level]
+                    doc = scene(*contents)
+                    doc["direction"] = direction
+                    owner = doc
+                    for _ in levels:
+                        owner = owner["items"][0]
+                    owner["relations"] = links
+                    adjusted = transaction(doc, ADJUST)
+                    self.assertIs(transaction(adjusted, ADJUST), adjusted)
+                    full = layout_document(adjusted)
+                    mirror = LayoutDocumentSession().open(deepcopy(adjusted))
+                    self.assertEqual(mirror["layout"], full)
+                    reopened = handle({"method": "import_document", "document": deepcopy(adjusted)})
+                    self.assertEqual(layout_document(reopened["document"])["pages"], full["pages"])
+                    scope = adjusted
+                    for level in reversed(levels):
+                        full = {"pages": [positions(full)[level["id"]]["register"]]}
+                        scope = scope["items"][0]
+                    placed = [p["id"] for page in full["pages"]
+                              for col in page["columns"] for p in col["placements"]]
+                    self.assertCountEqual(placed, [art["id"], *(w["id"] for w in words)])
+                    self.assertFalse(any(link.get("pending") for link in scope["relations"]))
+                    self.assertCountEqual([link["source_id"] for link in scope["relations"]],
+                                          [w["id"] for w in words])
+
     def test_42_equal_judges_at_both_scales(self):
         # Stand-ins exercise equality and packing without inventing judge iconography.
         for nested in (False, True):

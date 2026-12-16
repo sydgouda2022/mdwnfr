@@ -65,3 +65,29 @@ class CommandReplayTests(unittest.TestCase):
         ]})
         self.assertEqual(changed["items"][0], {**first, "color": "#abc", "bold": True})
         self.assertEqual(changed["items"][1], {**second, "heading": "rubric"})
+
+
+class SessionLifetimeTests(unittest.TestCase):
+    def test_close_drops_edit_history_layout_and_insert_preview(self):
+        from mdwnfr import api
+        from mdwnfr.layout_sync import LayoutRevisionConflict
+
+        doc = new_document()
+        doc["items"] = [word(["𓅓"])]
+        for method in ("session_open", "layout_open", "layout"):
+            api.handle({"method": method, "document": deepcopy(doc)})
+        api.handle({"method": "session_edit", "action": {"op": "set_document", "name": "Changed"}})
+        self.assertTrue(api._document_session.undo)
+        self.assertTrue(api.handle({"method": "session_close"})["closed"])
+        self.assertIsNone(api._document_session.document)
+        self.assertIsNone(api._layout_session._layout)
+        self.assertFalse(api._layout_document_session._items_by_id)
+        with self.assertRaisesRegex(ValueError, "No history"):
+            api.handle({"method": "session_history", "direction": "undo"})
+        with self.assertRaises(LayoutRevisionConflict):
+            api.handle({"method": "layout_page", "document_id": doc["id"],
+                        "revision": doc["revision"], "index": 0})
+        other = new_document()
+        opened = api.handle({"method": "layout_open", "document": other})
+        self.assertEqual(opened["layout"], layout_document(other))
+        api.handle({"method": "session_close"})

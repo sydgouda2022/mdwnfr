@@ -26,7 +26,15 @@ def _discard_legacy_overlays(document: dict) -> None:
 
 
 def handle(request: dict) -> dict:
+    global _document_session, _layout_document_session, _layout_session
     name=request.get("method")
+    if name=="session_close":
+        # Each worker owns its sessions. Drop the editable document and its
+        # history, the revision mirror, and any temporary insert preview.
+        _document_session = DocumentSession()
+        _layout_document_session = LayoutDocumentSession()
+        _layout_session = LayoutSession()
+        return {"closed": True}
     if name=="session_open":
         _discard_legacy_overlays(request["document"])
         from .figures import LANDMARKS

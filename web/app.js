@@ -22,7 +22,10 @@ const worker=new Worker('/worker.js',{type:'module'});
 let layoutWorker=null,layoutRestarts=0,layoutIdleTimer=null;
 function releaseLayoutWorker(){
  if(layoutIdleTimer!==null){clearTimeout(layoutIdleTimer);layoutIdleTimer=null;}
- layoutWorker?.terminate();layoutWorker=null;
+ if(layoutWorker){
+  layoutWorker.onmessage=null;layoutWorker.onerror=null;
+  layoutWorker.terminate();layoutWorker=null;
+ }
  resetLayoutSynchronization();
 }
 function scheduleLayoutIdle(){
@@ -76,7 +79,6 @@ function resetLayoutSynchronization(){
 // Learned spelling preferences stay local; ranking belongs to the headless keyboard API.
 const emptyProfile=()=>({id:'profile',global_choices:{},document_choices:{},personal_entries:[]});
 let writingProfile=emptyProfile(),profileSaveQueue=Promise.resolve();
-let lexiconMeta=null;
 let keyboardWorker=null,keyboardRequest=0;
 const keyboardPending=new Map();
 function keyboardSuggest(offset=0,limit=8){
@@ -3003,12 +3005,32 @@ function status(text,error=false){
 function showLibraryError(message=''){
  const el=$('library-error');el.hidden=!message;el.textContent=message;
 }
+function closeWorkerSessions(){
+ // Closing and opening are sent in order to each worker. Discard a busy
+ // layout worker instead of making the next document wait behind old work.
+ if(ready&&doc)void rpc('session_close').catch(error=>showLibraryError(error.message));
+ resetLayoutSynchronization();
+ layoutRestarts=0;
+ if(!layoutWorker)return;
+ if(layoutPending.size||layoutInFlight||document.hidden){
+  releaseLayoutWorker();
+  for(const job of layoutPending.values())job.reject(new Error('Editor closed'));
+  layoutPending.clear();
+  return;
+ }
+ const closing=layoutWorker;
+ void layoutRpc('session_close',{}).catch(()=>{
+  if(layoutWorker===closing&&!doc)releaseLayoutWorker();
+ });
+}
 function showLibrary(){
  if(insertDraft)closeInsertSheet();
  ++layoutVersion;queuedLayout=null;detailGuard.clear();libraryScreen.hidden=false;editorScreen.hidden=true;
- releaseLayoutWorker();
- for(const job of layoutPending.values())job.reject(new Error('Editor closed'));
- layoutPending.clear();
+ closeWorkerSessions();
+ if(pendingLinkPick)cancelSemanticLinkPick();
+ resetLocalEditor();linkTarget=null;logicalIndexById.clear();
+ ++predVersion;$('suggestions').replaceChildren();
+ persistedDocumentId=null;persistedRevision=null;
  $('export-unsaved').hidden=true;
  selectedId=null;selectionAnchorId=null;selectionFocusId=null;selectedTableCell=null;editingId=null;buffer=[];doc=null;caretIndex=0;layoutCache=null;canUndo=false;canRedo=false;updateHistoryState();
  clearPageVirtualization();$('pages').replaceChildren();closePanels();showLibraryError();
@@ -3126,12 +3148,6 @@ async function initialize(){
  try {
   writingProfile={...emptyProfile(),...(await loadProfile()||{})};
   if(!Array.isArray(writingProfile.personal_entries)) writingProfile.personal_entries=[];
-  // Keyboard prediction loads lazily in its dedicated, independent API worker.
-  lexiconMeta=null;
-  // The independent keyboard API validates its pinned lexicon lazily.
-  const notice=$('lexicon-notice');
-  notice.hidden=true;
-  notice.textContent='';
   // No implicit 'Untitled' document, and no last-document auto-open.
   await renderDocList();
  }catch(e){showLibraryError('Unable to load the documents library: '+e.message);status(String(e.message),true);}
@@ -3246,8 +3262,11 @@ function receiveSessionResult(answer){
 let autosaveTimer=null,autosaveWanted=null,autosaveQueue=Promise.resolve();
 // Compare-and-swap token: advanced only after IndexedDB confirms a write.
 let persistedDocumentId=null,persistedRevision=null;
+function savingMessage(revision){return 'Revision '+revision+' · Saving locally…';}
+function savedMessage(revision){return 'Revision '+revision+' · Saved locally';}
 function scheduleAutosave(){
  autosaveWanted=doc;
+ status(savingMessage(doc.revision));
  if(autosaveTimer)clearTimeout(autosaveTimer);
  autosaveTimer=setTimeout(()=>{autosaveTimer=null;flushAutosave().catch(e=>status('Save failed: '+e.message,true));},300);
 }
@@ -3267,7 +3286,7 @@ async function flushAutosave(){
  try{await autosaveQueue;
   if(snapshot&&doc&&doc.id===snapshot.id&&doc.revision===snapshot.revision){
    $('export-unsaved').hidden=true;
-   status('Revision '+snapshot.revision+' · Saved locally');
+   if($('state').textContent===savingMessage(snapshot.revision))status(savedMessage(snapshot.revision));
   }
  }catch(error){
   if(snapshot && (!autosaveWanted||autosaveWanted.revision<snapshot.revision))autosaveWanted=snapshot;
@@ -3286,8 +3305,9 @@ function apply(action,guard=null){
     return false;
    }
    receiveSessionResult(answer);
+   scheduleAutosave();
    if(action.op==='adjust_document')showAdjustment(answer);
-   scheduleAutosave();reflow();return true;
+   reflow();return true;
   }catch(e){
    if(action.op==='adjust_document')$('composition-result').textContent='Could not adjust. '+e.message;
    status('Edit failed: '+e.message,true);return false;
@@ -3367,8 +3387,9 @@ async function pumpLayoutQueue(){
     if(version!==layoutVersion||!doc||snapshot.id!==doc.id||
        snapshot.revision!==doc.revision||editorScreen.hidden)continue;
     layoutCache=outcome.layout;paint(outcome.layout);layoutRestarts=0;
-    status(outcome.layout.warnings.length?'Layout warning: '+outcome.layout.warnings[0]:
-           'Revision '+doc.revision+' · Saving locally…',outcome.layout.warnings.length>0);
+    if(outcome.layout.warnings.length)status('Layout warning: '+outcome.layout.warnings[0],true);
+    else if($('state').textContent==='Loading document…'&&persistedRevision===doc.revision)
+     status(savedMessage(doc.revision));
    }catch(e){
     if(version===layoutVersion)status('Layout: '+e.message,true);
    }
@@ -4968,6 +4989,7 @@ if('serviceWorker' in navigator){
 window.addEventListener('online',()=>{void showOfflineReadiness();});
 window.addEventListener('focus',()=>{void showOfflineReadiness();});
 document.addEventListener('visibilitychange',()=>{
+ if(document.hidden&&!doc&&layoutWorker&&!layoutPending.size)releaseLayoutWorker();
  if(!document.hidden)void showOfflineReadiness();
 });
 $('offline-retry').onclick=async()=>{

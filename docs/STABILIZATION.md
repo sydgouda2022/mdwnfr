@@ -70,3 +70,17 @@ visual issue on every device. This table supersedes earlier feature choices.
 | F43–F44 | Confirm distinct insertion icons and input-neutral empty-state text in visual review. |
 | F45 | Linked browser acceptance checks changed and no-op feedback. Eight drawings have provisional measurements. Review the remaining artwork and reference scenes. |
 | F46–F48 | Verify personal deletion, empty artwork results and loading feedback in desktop and tablet review. |
+
+## Retired editor paths
+
+- Permanent deletion uses the confirmed Trash inventory. The old direct
+  remove function had only test callers. Restoration now always receives
+  the selected entries, including their deletion timestamps and generations.
+  The recovery tests exercise stale confirmations and checkpoint cleanup.
+- The spelling strip and persistent suggestions toggle replaced the second
+  composer and expanded predictions grid. Removed their unused CSS along
+  with unreachable margin fields, position controls and the empty lexicon
+  notice. The active offline notice still reports installation problems.
+- The browser lets IndexedDB clone snapshot records on write. Snapshot byte
+  counts are computed once per checkpoint. Existing backup decoding and
+  recovery metadata formats are unchanged.

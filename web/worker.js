@@ -45,7 +45,7 @@ self.onmessage = async ev => {
     await boot();
     if (method === 'boot') return;
     const layoutMethods=['layout','layout_open','layout_sync','layout_page','layout_columns','print_layout'];
-    if (LAYOUT_ONLY && !layoutMethods.includes(method)) throw new Error('Layout worker accepts only layout jobs');
+    if (LAYOUT_ONLY && method!=='session_close' && !layoutMethods.includes(method)) throw new Error('Layout worker accepts only layout jobs');
     if (!LAYOUT_ONLY && layoutMethods.includes(method)) throw new Error('Layout jobs belong to their isolated worker');
     const response=JSON.parse(handler(JSON.stringify({method,...payload})));
     self.postMessage({id,...response});

@@ -144,7 +144,7 @@ async function captureLargeSnapshot(id,previous,capturedAt,bytes){
    const key=snapshotKey(id,capturedAt);
    meta={key,document_id:id,captured_at:capturedAt,revision:previous.revision,
     name:previous.name||'Untitled',bytes,reason:'autosave-large'};
-   snapshots.put({key,document_id:id,document:structuredClone(previous)});
+   snapshots.put({key,document_id:id,document:previous});
    metas.put(meta);
    index.put({...old,last_snapshot_at:capturedAt});
    for(const drop of pruneSnapshotMetadata([...existingReq.result,meta],capturedAt,key)){
@@ -158,7 +158,8 @@ async function captureLargeSnapshot(id,previous,capturedAt,bytes){
  });
 }
 
-async function mutateDocument(id,doc,expectedRevision=undefined){
+export async function save(doc,expectedRevision){
+ const id=doc.id;
  const db=await database();
  return new Promise((resolve,reject)=>{
   const tx=db.transaction([STORE,INDEX,SNAPSHOTS,SNAPSHOT_META],'readwrite');
@@ -167,66 +168,53 @@ async function mutateDocument(id,doc,expectedRevision=undefined){
   let failed=false,largeCandidate=null;
   const fail=error=>{failed=true;try{tx.abort();}catch(_){};reject(error);};
   try{
-   if(!doc){
-    // Never delete newer content from a second tab.
-    const current=docs.get(id);
-    current.onsuccess=()=>{
-     if(expectedRevision!==undefined&&(current.result?.revision??null)!==expectedRevision){
-      fail(new Error('Another tab changed this document. Deletion was canceled.'));return;
-     }
-     docs.delete(id);index.delete(id);
+   const oldReq=docs.get(id),summaryReq=index.get(id),namesReq=index.getAll();
+   let loaded=0;
+   const write=()=>{
+    const previous=oldReq.result,oldIndex=summaryReq.result;
+    const now=Date.now();
+    // Compare the exact stored revision, not just whether it is lower
+    // than the editor's revision. Several local edits may be coalesced.
+    const actual=previous?.revision??null;
+    const expected=expectedRevision===undefined?(previous?doc.revision-1:null):expectedRevision;
+    if(actual!==expected||(previous&&doc.revision<=previous.revision)){
+     fail(new Error('Another tab modified this document. Unsaved edits remain here; export a backup before reopening.'));return;
+    }
+    if(oldIndex?.deleted_at){fail(Error('Document is in Trash. Restore it before editing.'));return;}
+    try{assertUniqueName(doc.name,id,namesReq.result);}catch(e){fail(e);return;}
+    const due=!oldIndex?.last_snapshot_at || now-oldIndex.last_snapshot_at>=SNAPSHOT_INTERVAL_MS;
+    const previousDocument=previous||doc;
+    const eligible=due&&previousDocument&&(!previous||previous.revision!==doc.revision);
+    const bytes=eligible?snapshotBytes(previousDocument):0;
+    const canCapture=eligible&&bytes<=MAX_SNAPSHOT_BYTES;
+    if(eligible&&bytes>MAX_SNAPSHOT_BYTES&&bytes<=MAX_LARGE_SNAPSHOT_BYTES)
+     largeCandidate={document:previousDocument,at:now,bytes};
+    const updatedIndex={...summary(doc),pinned:!!oldIndex?.pinned,last_opened_at:oldIndex?.last_opened_at||'',created_at:oldIndex?.created_at||doc.created_at||new Date(now).toISOString(),updated_at:new Date(now).toISOString(),last_snapshot_at:oldIndex?.last_snapshot_at||0};
+    docs.put(doc);
+    if(canCapture){
+     const key=snapshotKey(id,now);
+     const meta={key,document_id:id,captured_at:now,revision:previousDocument.revision,
+                 name:previousDocument.name||'Untitled',bytes,reason:'autosave'};
+     snapshots.put({key,document_id:id,document:previousDocument});
+     metas.put(meta);
+     updatedIndex.last_snapshot_at=now;
      const req=metas.index('by_document').getAll(IDBKeyRange.only(id));
-     req.onsuccess=()=>{for(const meta of req.result){snapshots.delete(meta.key);metas.delete(meta.key);}};
-    };
-   }else{
-    const oldReq=docs.get(id),summaryReq=index.get(id),namesReq=index.getAll();
-    let loaded=0;
-    const write=()=>{
-     const previous=oldReq.result,oldIndex=summaryReq.result;
-     const now=Date.now();
-     // Compare the exact stored revision, not just whether it is lower
-     // than the editor's revision. Several local edits may be coalesced.
-     const actual=previous?.revision??null;
-     const expected=expectedRevision===undefined?(previous?doc.revision-1:null):expectedRevision;
-     if(actual!==expected||(previous&&doc.revision<=previous.revision)){
-      fail(new Error('Another tab modified this document. Unsaved edits remain here; export a backup before reopening.'));return;
-     }
-     if(oldIndex?.deleted_at){fail(Error('Document is in Trash. Restore it before editing.'));return;}
-     try{assertUniqueName(doc.name,id,namesReq.result);}catch(e){fail(e);return;}
-      const due=!oldIndex?.last_snapshot_at || now-oldIndex.last_snapshot_at>=SNAPSHOT_INTERVAL_MS;
-     const previousDocument=previous||doc;
-     const eligible=due&&previousDocument&&(!previous||previous.revision!==doc.revision);
-     const bytes=eligible?snapshotBytes(previousDocument):0;
-     const canCapture=eligible&&bytes<=MAX_SNAPSHOT_BYTES;
-     if(eligible&&bytes>MAX_SNAPSHOT_BYTES&&bytes<=MAX_LARGE_SNAPSHOT_BYTES)
-      largeCandidate={document:previousDocument,at:now,bytes};
-     const updatedIndex={...summary(doc),pinned:!!oldIndex?.pinned,last_opened_at:oldIndex?.last_opened_at||'',created_at:oldIndex?.created_at||doc.created_at||new Date(now).toISOString(),updated_at:new Date(now).toISOString(),last_snapshot_at:oldIndex?.last_snapshot_at||0};
-     docs.put(doc);
-     if(canCapture){
-      const key=snapshotKey(id,now),bytes=snapshotBytes(previousDocument);
-      const meta={key,document_id:id,captured_at:now,revision:previousDocument.revision,
-                  name:previousDocument.name||'Untitled',bytes,reason:'autosave'};
-      snapshots.put({key,document_id:id,document:structuredClone(previousDocument)});
-      metas.put(meta);
-      updatedIndex.last_snapshot_at=now;
-      const req=metas.index('by_document').getAll(IDBKeyRange.only(id));
-      req.onsuccess=()=>{
-       const unique=[...req.result.filter(item=>item.key!==key),meta];
-       for(const drop of pruneSnapshotMetadata(unique,now,key)){
-        snapshots.delete(drop.key);metas.delete(drop.key);
-       }
-      };
-     }
-     index.put(updatedIndex);
-    };
-    // These callbacks run after the transaction setup try block has returned.
-    // Abort pending writes even if a store throws before returning a request.
-    const ready=()=>{
-     if(++loaded!==3)return;
-     try{write();}catch(error){fail(error);}
-    };
-    oldReq.onsuccess=summaryReq.onsuccess=namesReq.onsuccess=ready;
-   }
+     req.onsuccess=()=>{
+      const unique=[...req.result.filter(item=>item.key!==key),meta];
+      for(const drop of pruneSnapshotMetadata(unique,now,key)){
+       snapshots.delete(drop.key);metas.delete(drop.key);
+      }
+     };
+    }
+    index.put(updatedIndex);
+   };
+   // These callbacks run after the transaction setup try block has returned.
+   // Abort pending writes even if a store throws before returning a request.
+   const ready=()=>{
+    if(++loaded!==3)return;
+    try{write();}catch(error){fail(error);}
+   };
+   oldReq.onsuccess=summaryReq.onsuccess=namesReq.onsuccess=ready;
   }catch(e){fail(e);return;}
   tx.oncomplete=()=>{
    if(!largeCandidate){resolve();return;}
@@ -238,7 +226,6 @@ async function mutateDocument(id,doc,expectedRevision=undefined){
   tx.onabort=()=>{if(!failed)reject(tx.error||new Error('Save aborted'));};
  });
 }
-export async function save(doc,expectedRevision){return mutateDocument(doc.id,doc,expectedRevision);}
 
 export async function listSnapshots(id){
  const db=await database();
@@ -271,7 +258,7 @@ export async function restoreSnapshot(id,key,expectedRevision=undefined){
    // checkpoint. IndexedDB quota is the real limit, and the single
    // transaction aborts unchanged if storage quota is exhausted.
    const originalKey=snapshotKey(id,now);
-   snapshots.put({key:originalKey,document_id:id,document:structuredClone(current)});
+   snapshots.put({key:originalKey,document_id:id,document:current});
    metas.put({key:originalKey,document_id:id,captured_at:now,revision:current.revision,
               name:current.name||'Untitled',bytes:checkpointBytes,reason:'before-restore'});
    restored={...structuredClone(source.document),id,name:current.name,revision:current.revision+1,
@@ -304,7 +291,7 @@ export async function listTrash(){
 }
 // Trash is a flag on the current metadata index, so moving into Trash never
 // rewrites a validated document or destroys its existing recovery snapshots.
-async function changeTrash(id,expectedRevision,deleted){
+export async function moveToTrash(id,expectedRevision){
  const db=await database();
  return new Promise((resolve,reject)=>{
   const tx=db.transaction([STORE,INDEX],'readwrite');
@@ -313,13 +300,10 @@ async function changeTrash(id,expectedRevision,deleted){
   function ready(){
    if(++done!==2)return;
    const doc=docReq.result,summary=indexReq.result;
-   if(!doc||!summary||doc.revision!==expectedRevision||!!summary.deleted_at===deleted){tx.abort();return;}
-   if(deleted){
-    // Restoring and deleting again need not change the document revision.
-    summary.trash_generation=(summary.trash_generation??0)+1;
-    summary.deleted_at=new Date().toISOString();
-   }
-   else delete summary.deleted_at;
+   if(!doc||!summary||doc.revision!==expectedRevision||summary.deleted_at){tx.abort();return;}
+   // Restore and re-delete can leave the document revision unchanged.
+   summary.trash_generation=(summary.trash_generation??0)+1;
+   summary.deleted_at=new Date().toISOString();
    index.put(summary);
   }
   docReq.onsuccess=ready;indexReq.onsuccess=ready;
@@ -328,7 +312,6 @@ async function changeTrash(id,expectedRevision,deleted){
   tx.onabort=()=>reject(Error('Document changed in another tab; reload and try again'));
  });
 }
-export async function moveToTrash(id,revision){return changeTrash(id,revision,true);}
 async function activeMetadata(id,change){
  const db=await database();
  return new Promise((resolve,reject)=>{
@@ -339,11 +322,9 @@ async function activeMetadata(id,change){
 }
 export async function markOpened(id){return activeMetadata(id,{last_opened_at:new Date().toISOString()});}
 export async function setPinned(id,pinned){return activeMetadata(id,{pinned:!!pinned});}
-export async function restoreFromTrash(id,revision){return restoreSelected([{id,revision}]);}
 function sameTrashEntry(current,expected){
  return !!current?.deleted_at&&current.revision===expected?.revision&&
-  (!('deleted_at' in expected)||(current.deleted_at===expected.deleted_at&&
-    current.trash_generation===expected.trash_generation));
+  current.deleted_at===expected?.deleted_at&&current.trash_generation===expected?.trash_generation;
 }
 export async function restoreSelected(entries){
  const db=await database();
@@ -366,7 +347,7 @@ export async function emptyTrash(entries){
   const req=index.getAll();
   req.onsuccess=()=>{
    const current=req.result.filter(e=>e.deleted_at),expected=new Map(entries.map(e=>[e.id,e]));
-   if(current.length!==expected.size||current.some(e=>!expected.get(e.id)?.deleted_at||!sameTrashEntry(e,expected.get(e.id)))){tx.abort();return;}
+   if(current.length!==expected.size||current.some(e=>!sameTrashEntry(e,expected.get(e.id)))){tx.abort();return;}
    for(const e of current){
     docs.delete(e.id);index.delete(e.id);
     const history=metas.index('by_document').getAll(IDBKeyRange.only(e.id));
@@ -376,7 +357,6 @@ export async function emptyTrash(entries){
   tx.oncomplete=()=>resolve();tx.onabort=()=>reject(Error('Trash changed; nothing was permanently deleted.'));tx.onerror=()=>reject(tx.error||Error('Empty Trash failed'));
  });
 }
-export async function remove(id,expectedRevision){return mutateDocument(id,null,expectedRevision);}
 export async function loadProfile(){return (await operation('readonly',s=>s.get('profile'),PROFILE))||null;}
 // Atomic cross-tab profile operations: every change starts from persisted data.
 export async function updateProfile(change){
