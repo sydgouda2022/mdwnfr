@@ -1,5 +1,7 @@
 # Desktop QA resolution — 6 December 2026
 
+> Historical record. See [the stabilization crosswalk](STABILIZATION.md) for later product decisions and remaining work.
+
 This change addresses the 48 findings from the ordinary-user desktop audit. It includes the relevant launcher and nested-writing work from PR #45, based on `ec888b0`. It changes no deployment settings and does not publish a release.
 
 **Fixed** means the reported behavior has an implementation change; **Improved** means a usability cost was reduced without claiming it disappears in every document; **Clarified** means the existing behavior is intentional and is now explained; **Partial** identifies a remaining product feature, not a completed fix.

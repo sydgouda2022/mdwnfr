@@ -10,11 +10,24 @@ publishing suite. The document is the canvas; Python owns its geometry.
 - **Insert:** four separate touch-friendly sheets for artwork, images,
   tables and cartouches. A draft uses the actual writing surface and saves
   only on Done. Cancel and outside-tap discard the draft.
-- **Keyboard:** three symbol pages with centered rows and persistent
-  numerals at the top. On phones it must leave writing space visible.
+- **Keyboard:** four groups (Unilaterals, Bilaterals, Trilaterals and Other)
+  share one spelling strip and a persistent numeral row. Landscape phones
+  place numerals beside the group buttons to leave room for signs.
+  Suggestions On shows your spelling first and adds dictionary matches.
+  Tap the toggle to lock the strip to your spelling. Tap again to unlock.
+  The preference survives reopening. Only tapping a spelling commits it.
+  Backspace in the open keyboard removes one pending sign.
+  Tab moves between strips. Arrows, Home, End, Page Up and Page Down
+  move within a strip. Enter or Space activates the focused button.
   The movable launcher retains reliable tap versus drag behavior.
 - **Object manipulation:** use on-page gestures and 44px handles with the
   quarter-column silhouette clearance contract. No UI-only wrap decisions. Every image has one exact 256×256 opacity mask; old row-envelope approximations are not supported.
+- **Trash:** Select all toggles the full selection. Escape cancels permanent
+  deletion. A restore or purge checks the displayed deletion against storage,
+  even if another tab restored and deleted the same revision again.
+- **Share:** Copy and Share send text. Export saves the editable document
+  including artwork. Printing projects a snapshot onto A4, A3 or A2 paper
+  in either orientation and leaves the document revision unchanged.
 - **Offline:** a complete Pyodide/font/lexicon installation is required.
   No account or remote user-document storage exists.
 

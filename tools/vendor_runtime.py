@@ -14,15 +14,17 @@ from urllib.request import urlopen
 import zipfile
 
 try:
-    from .runtime_assets import PYODIDE_FILES, PYODIDE_VERSION, ROOT, MIN_BYTES, inspect
+    from .runtime_assets import PYODIDE_FILES, PYODIDE_VERSION, ROOT, MIN_BYTES, PINNED_HASHES, inspect
 except ImportError: # direct IDE/developer invocation
-    from runtime_assets import PYODIDE_FILES, PYODIDE_VERSION, ROOT, MIN_BYTES, inspect
+    from runtime_assets import PYODIDE_FILES, PYODIDE_VERSION, ROOT, MIN_BYTES, PINNED_HASHES, inspect
 BASE=f'https://cdn.jsdelivr.net/pyodide/v{PYODIDE_VERSION}/full/'
 
 
 def validate_one(name: str, data: bytes) -> None:
     if len(data)<MIN_BYTES[name]:
         raise ValueError(f'{name}: incomplete payload ({len(data)} bytes)')
+    if hashlib.sha256(data).hexdigest()!=PINNED_HASHES[name]:
+        raise ValueError(f'{name}: checksum differs from Pyodide {PYODIDE_VERSION} pin')
     if name=='pyodide.asm.wasm' and data[:4]!=b'\x00asm':
         raise ValueError('Invalid WebAssembly header')
     if name=='python_stdlib.zip':
@@ -53,15 +55,15 @@ def vendor(root: Path=ROOT, base: str=BASE) -> Path:
                     pass
             print('[runtime] Downloading',name,flush=True)
             temporary=folder/(name+'.partial')
-            # Exclusive temporary file, and bounded read chunks to avoid loading
-            # a large wasm download into memory while it is transferred.
+            staged.append((temporary,target))
             with urlopen(base+name,timeout=45) as response, temporary.open('wb') as sink:
                 while True:
                     chunk=response.read(1024*1024)
                     if not chunk:break
+                    if sink.tell()+len(chunk)>16*1024*1024:
+                        raise ValueError(f'{name}: runtime download exceeds 16 MiB')
                     sink.write(chunk)
             validate_one(name,temporary.read_bytes())
-            staged.append((temporary,target))
         # Only once all downloads are validated do we replace originals.
         for temporary,target in staged:os.replace(temporary,target)
         lines=[]

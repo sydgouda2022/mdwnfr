@@ -3,12 +3,18 @@ from pathlib import Path
 from shutil import copy2
 import hashlib, json
 from runtime_assets import inspect
+from runtime_inventory import python_inventory
 from shutil import copytree, rmtree, ignore_patterns
 ROOT=Path(__file__).resolve().parents[1]
 DEST=ROOT/'dist'
 if DEST.exists():rmtree(DEST)
 copytree(ROOT/'web',DEST,ignore=ignore_patterns('__pycache__','*.pyc','.DS_Store'))
-copytree(ROOT/'core',DEST/'core',ignore=ignore_patterns('__pycache__','*.pyc','.DS_Store'))
+package = ROOT / 'core/mdwnfr'
+python_files = python_inventory(package)
+for name in python_files:
+    target = DEST / 'core/mdwnfr' / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    copy2(package / name, target)
 # The runtime is self-hosted. A release without the licensed font is invalid.
 font=ROOT/'web/assets/fonts/hieroglyphs.woff2'
 if not font.is_file() or font.stat().st_size<1000 or font.read_bytes()[:4]!=b'wOF2':
@@ -61,6 +67,7 @@ if keyboard_sha != hashlib.sha256((DEST/'lexicon/lexicon.json').read_bytes()).he
 (DEST/'keyboard-release-pin.json').write_text(json.dumps({'sha256':keyboard_sha},sort_keys=True)+'\n',encoding='utf-8')
 print('Built:',DEST)
 runtime=inspect()
+runtime['python_files']=python_files
 (DEST/'runtime-status.json').write_text(json.dumps(runtime,sort_keys=True,separators=(',',':')),encoding='utf-8')
 print('Offline runtime:', 'READY' if runtime['offline_ready'] else 'NOT READY (development/CDN only)')
 
@@ -93,4 +100,7 @@ sw=DEST/'sw.js'
 sw_source=sw.read_text(encoding='utf-8')
 sw_source=re.sub(r"const CACHE = 'mdwnfr-offline-[^']+';",
                  f"const CACHE = 'mdwnfr-offline-{cache_fingerprint}';",sw_source)
+inventory_sha=hashlib.sha256((DEST/'offline-assets.json').read_bytes()).hexdigest()
+sw_source=sw_source.replace("const INVENTORY_SHA = 'development';",
+                            f"const INVENTORY_SHA = '{inventory_sha}';")
 sw.write_text(sw_source,encoding='utf-8')

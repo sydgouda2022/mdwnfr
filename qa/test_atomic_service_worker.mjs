@@ -9,7 +9,7 @@ const script=fs.readFileSync(new URL('../dist/sw.js',import.meta.url),'utf8');
 const current=(script.match(/const CACHE = '([^']+)';/)||[])[1];
 assert.match(current,/^mdwnfr-offline-[a-f0-9]{16}$/);
 const previous='mdwnfr-offline-1111111111111111';
-const entries=new Map([[previous,new Map([['/index.html','KNOWN_GOOD']])]]);
+const entries=new Map([[previous,new Map([['/index.html','KNOWN_GOOD'],['/offline-assets.json','OLD']])]]);
 const handlers=new Map();
 const dig=b=>createHash('sha256').update(b).digest('hex');
 const publication=JSON.parse(fs.readFileSync(new URL('../dist/offline-assets.json',import.meta.url),'utf8'));
@@ -35,34 +35,42 @@ const caches={
   };
  }
 };
+const inventory=()=>JSON.stringify({format:'mdwnfr-offline-publication-v1',complete:true,
+ assets:duplicatePath?[...assets,assets[0]]:assets});
 const fetch=async path=>{
- if(path==='/offline-assets.json')return new Response(JSON.stringify({
-  format:'mdwnfr-offline-publication-v1',complete:true,
-  assets:duplicatePath?[...assets,assets[0]]:assets
- }),{headers:{'Content-Type':'application/json'}});
+ if(path==='/offline-assets.json')return new Response(inventory(),{headers:{'Content-Type':'application/json'}});
  const content=path==='/index.html'?'HOME':path==='/app.js'?'APP':null;
  if(content===null)throw Error('unexpected fetch '+path);
  // Simulate one corrupted asset mid-install after the first valid cache.put.
  return new Response(path==='/app.js'&&failSecond?'BAD':content);
 };
+let skips=0,windows=[];
 const worker={
  location:{origin:'https://mdwnfr.example'},
  addEventListener(type,handler){handlers.set(type,handler)},
- async skipWaiting(){},
- clients:{async claim(){}}
+ async skipWaiting(){skips++;},
+ clients:{async claim(){},async matchAll(){return windows;}}
 };
-vm.runInNewContext(script,{self:worker,caches,fetch,crypto:webcrypto,
+const inventoryHash=dig(fs.readFileSync(new URL('../dist/offline-assets.json',import.meta.url)));
+assert.ok(script.includes("const INVENTORY_SHA = '"+inventoryHash+"'"));
+function boot(){
+ vm.runInNewContext(script.replace(inventoryHash,dig(inventory())),{self:worker,caches,fetch,crypto:webcrypto,
  URL,Response,Headers},{filename:'sw.js'});
+}
 async function event(name){
  let promise;
  handlers.get(name)({waitUntil(p){promise=p}});
  return promise;
 }
+boot();
 duplicatePath=true;
+await assert.rejects(event('install'),/inventory changed/);
+boot();
 await assert.rejects(event('install'),/Invalid offline publication asset paths/);
 assert.ok(entries.has(previous),'Malformed inventory must retain the previous release');
 assert.ok(!entries.has(current),'Malformed inventory must not create a candidate cache');
 duplicatePath=false;
+boot();
 await assert.rejects(event('install'),/Incorrect checksum/);
 assert.ok(entries.has(previous),'A failed update must preserve existing release cache');
 assert.equal(entries.get(previous).get('/index.html'),'KNOWN_GOOD');
@@ -81,5 +89,24 @@ assert.equal(await (await active.match('/app.js')).text(),'APP');
 failSecond=true;
 await event('install');
 assert.ok(entries.has(current),'Reinstall of same build must retain verified cache');
+assert.equal(await (await active.match('/app.js')).text(),'APP');
+assert.equal(skips,0,'Normal updates must wait for old clients');
+windows=[{id:'first'},{id:'editing'}];
+let finished;
+handlers.get('message')({data:'recover-before-boot',source:windows[0],waitUntil(p){finished=p;}});
+await finished;
+assert.equal(skips,0,'A second open tab blocks forced activation');
+
+entries.get(current).delete('/app.js');
+await assert.rejects(event('install'),/Incorrect checksum/);
+assert.equal(await (await active.match('/index.html')).text(),'HOME','Interrupted repair preserves surviving files');
+async function requestApp(){
+ let result;
+ handlers.get('fetch')({request:{method:'GET',url:worker.location.origin+'/app.js'},respondWith(p){result=p;}});
+ return result;
+}
+await assert.rejects(requestApp(),/Incorrect checksum/,'A network update cannot fill an older release cache');
+failSecond=false;
+assert.equal(await (await requestApp()).text(),'APP');
 assert.equal(await (await active.match('/app.js')).text(),'APP');
 console.log('PASS: failed offline update preserves previous release; verified candidate activates atomically');

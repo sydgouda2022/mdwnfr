@@ -1,6 +1,8 @@
+import {exercise} from './engines.mjs';
 import assert from 'node:assert/strict';
 import {chromium,webkit} from 'playwright';
 for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit',webkit,1024,768]]){
+ if(!exercise(engine))continue;
  const browser=await engine.launch({headless:true});
  try{
   const context=await browser.newContext({viewport:{width,height},hasTouch:true,serviceWorkers:'block'});

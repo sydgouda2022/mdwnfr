@@ -1,7 +1,9 @@
+import {exercise} from './engines.mjs';
 import assert from 'node:assert/strict';
 import {chromium,webkit} from 'playwright';
 
 for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
+ if(!exercise(engine))continue;
  const browser=await engine.launch({headless:true});
  const page=await browser.newPage({viewport:{width:1920,height:1080},serviceWorkers:'block'});
  page.setDefaultTimeout(45000);

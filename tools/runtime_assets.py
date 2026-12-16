@@ -1,9 +1,8 @@
 """Deterministic, offline-capable readiness inspection for a Pyodide PWA.
 
 No network calls. One authoritative inventory is reused by the build, IDE
-checks and tests. SHA-256 pinning here verifies the locally downloaded files
-against the generated publication manifest; it does not authenticate a remote
-publisher independently.
+checks and tests. Both the downloaded files and the device inventory must
+match the hashes checked into this repository for the selected version.
 """
 from __future__ import annotations
 import hashlib
@@ -16,6 +15,11 @@ PYODIDE_VERSION='0.27.8'
 PYTHON_MINOR='3.12'
 PYODIDE_FILES=('pyodide.mjs','pyodide.asm.js','pyodide.asm.wasm',
                'python_stdlib.zip','pyodide-lock.json')
+PIN_FILE=Path(__file__).with_name(f'pyodide-{PYODIDE_VERSION}.sha256')
+PINNED_HASHES={name:digest for digest,name in
+               (line.split('  ',1) for line in PIN_FILE.read_text('ascii').splitlines())}
+if set(PINNED_HASHES)!=set(PYODIDE_FILES):
+    raise ValueError('Pyodide version and checked-in inventory disagree')
 # Catch truncated files and false-success HTML/error responses without requiring
 # the native Python test machine to have Pyodide installed.
 MIN_BYTES={'pyodide.mjs':1000,'pyodide.asm.js':100000,
@@ -59,6 +63,8 @@ def inspect(root: Path=ROOT) -> dict:
                 hashes[name]=digest
             if set(hashes)!=set(PYODIDE_FILES):
                 problems.append('Incomplete Pyodide manifest')
+            if hashes!=PINNED_HASHES:
+                problems.append('Pyodide manifest differs from the version pin')
             for name,p in paths.items():
                 if p.is_file() and name in hashes:
                     if hashlib.sha256(p.read_bytes()).hexdigest()!=hashes[name]:

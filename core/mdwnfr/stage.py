@@ -27,8 +27,8 @@ def default_stage(asset=None):
 
 
 def validate_stage(stage):
-    from .document import DocumentError
-    if not isinstance(stage,dict) or set(stage)!=set(default_stage()):
+    from .document_types import DocumentError
+    if not isinstance(stage,dict) or set(stage)-{"adjust"}!=set(default_stage()):
         raise DocumentError("Invalid stage metadata")
     def number(value,lo,hi):
         return type(value) in (float,int) and isfinite(value) and lo<=value<=hi
@@ -53,7 +53,7 @@ def validate_stage(stage):
 
 def asset_ratio(obj):
     """Full artwork height / width, not its anatomical body span."""
-    from .document import asset_for
+    from .document_media import asset_for
     if obj["type"]=="image":
         return obj["pixel_height"]/obj["pixel_width"]
     asset=asset_for(obj)
@@ -67,7 +67,7 @@ def stage_active(obj):
 
 def aligned_top(stage, *, anchor_offset, anchor_height, group_height, top, bottom, unit):
     """Align the real owner anchor, not the surrounding composite rectangle."""
-    from .document import DocumentError
+    from .document_types import DocumentError
     if not stage or stage["alignment"]=="free":
         return None
     anchor=stage["ground_y"] if stage["alignment"]=="ground" else stage["eye_y"]
@@ -86,7 +86,7 @@ def adjust_items(scope, index, count, reference_units):
     Selected attached props/animals may explicitly follow an owner's size
     factor; independently scaled animals and all text retain their dimensions.
     """
-    from .document import DocumentError
+    from .document_types import DocumentError
     items=scope["items"]
     if type(index) is not int or type(count) is not int or count<1 or index<0 or index+count>len(items):
         raise DocumentError("Invalid scene selection")
@@ -94,9 +94,8 @@ def adjust_items(scope, index, count, reference_units):
         raise DocumentError("Reference body height must be 0.5–80 grid units")
     if scope["surface"]!="papyrus":
         raise DocumentError("Stage adjustment requires a papyrus scope")
-    reference=document_grid(scope).unit_mm*reference_units
+    unit=document_grid(scope).unit_mm
     selected=deepcopy(items[index:index+count])
-    by_id={obj["id"]:obj for obj in selected}
     factors={}
     eligible=0
     for obj in selected:
@@ -104,15 +103,28 @@ def adjust_items(scope, index, count, reference_units):
         if obj["type"] not in ART_TYPES or not s or s["role"]!="figure" or s["body_span"] is None:
             continue
         eligible+=1
-        old_width=obj["width_mm"]
-        width=reference*s["scale"]/(s["body_span"]*asset_ratio(obj))
-        if not 6<=width<=300:
-            raise DocumentError("Calibrated artwork width outside supported 6–300 mm range")
-        obj["width_mm"]=width
-        s["reference_units"]=reference_units
-        factors[obj["id"]]=width/old_width
+        factors[obj["id"]]=resize_figure(obj,unit,reference_units)
     if not eligible:
         raise DocumentError("Select at least one anatomically calibrated figure")
+    scale_dependents(scope,selected,factors)
+    return selected
+
+
+def resize_figure(obj, unit, reference_units):
+    from .document_types import DocumentError
+    s=obj["stage"]
+    old_width=obj["width_mm"]
+    width=unit*reference_units*s["scale"]/(s["body_span"]*asset_ratio(obj))
+    if not 6<=width<=300:
+        raise DocumentError("Calibrated artwork width outside supported 6–300 mm range")
+    obj["width_mm"]=width
+    s["reference_units"]=reference_units
+    return width/old_width
+
+
+def scale_dependents(scope, selected, factors, *, protect_fixed=False):
+    from .document_types import DocumentError
+    by_id={obj["id"]:obj for obj in selected}
     # Graph is validated by the document; a dependent follows only when both
     # it and its direct owner were selected. Iterate the forest in owner order.
     links={r["source_id"]:r for r in scope.get("relations") or []
@@ -135,6 +147,8 @@ def adjust_items(scope, index, count, reference_units):
                 continue
             if obj["type"] not in ART_TYPES or not s or s["role"]=="figure" or not s["follow_owner_scale"]:
                 continue
+            if protect_fixed and obj.get("fixed_size"):
+                continue
             width=obj["width_mm"]*factor
             if not 6<=width<=300:
                 raise DocumentError("Dependent artwork width outside supported 6–300 mm range")
@@ -142,4 +156,3 @@ def adjust_items(scope, index, count, reference_units):
             factors[ident]=factor
     if len(pending)!=len(by_id):
         raise DocumentError("Invalid stage relationship cycle")
-    return selected

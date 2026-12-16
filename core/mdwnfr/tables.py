@@ -17,6 +17,33 @@ class TableError(ValueError):
 MAX_ROWS = 24
 MAX_COLS = 12
 MAX_CELL_WORDS = 128
+MAX_REFERENCE_DEPTH = 32
+MAX_FRACTION_BITS = 256
+MAX_RANGE_CELLS = 4096
+
+
+def bounded_fraction(value):
+    # Magnitude alone does not bound the cost of repeated fractional products.
+    if max(value.numerator.bit_length(), value.denominator.bit_length()) > MAX_FRACTION_BITS:
+        raise TableError('Formula exceeds arithmetic precision limit')
+    if abs(value) > 9999999:
+        raise TableError('Formula result exceeds display limit')
+    return value
+
+
+def aggregate(name, values):
+    if name == 'MIN':
+        return min(values)
+    if name == 'MAX':
+        return max(values)
+    total = Fraction(0)
+    for value in values:
+        total += value
+        if max(total.numerator.bit_length(), total.denominator.bit_length()) > MAX_FRACTION_BITS:
+            raise TableError('Formula exceeds arithmetic precision limit')
+    return bounded_fraction(total / len(values) if name == 'AVERAGE' else total)
+
+
 NUMERAL_SIGNS = (
     (1000000,'𓁨'),(100000,'𓆐'),(10000,'𓂭'),(1000,'𓆼'),
     (100,'𓍢'),(10,'𓎆'),(1,'𓏺'))
@@ -125,6 +152,8 @@ def evaluate_table(obj:dict) -> dict[tuple[int,int],int|Fraction|str]:
         key=(r,c)
         if key in active:raise TableError('Circular formula reference')
         if key in cache:return cache[key]
+        if len(active)>=MAX_REFERENCE_DEPTH:
+            raise TableError('Formula reference depth exceeds 32 cells')
         active.add(key)
         try:
             entry=rows[r][c]
@@ -137,7 +166,9 @@ def evaluate_table(obj:dict) -> dict[tuple[int,int],int|Fraction|str]:
                                lambda m: f'RANGE("{m.group(1)}","{m.group(2)}")',formula)
                 try:tree=ast.parse(formula,mode='eval')
                 except SyntaxError as exc:raise TableError('Invalid formula syntax') from exc
+                remaining=MAX_RANGE_CELLS
                 def compute(node):
+                    nonlocal remaining
                     if isinstance(node,ast.Expression):return compute(node.body)
                     if isinstance(node,ast.Constant) and type(node.value) is int and abs(node.value)<=9999999:
                         return Fraction(node.value)
@@ -153,13 +184,14 @@ def evaluate_table(obj:dict) -> dict[tuple[int,int],int|Fraction|str]:
                         else:
                             if b==0:raise TableError('Division by zero')
                             ans=a/b
-                        if abs(ans)>9999999:raise TableError('Formula result exceeds display limit')
-                        return ans
+                        return bounded_fraction(ans)
                     if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and not node.keywords:
                         name=node.func.id
                         if name=='RANGE' and len(node.args)==2 and all(isinstance(a,ast.Constant) and isinstance(a.value,str) for a in node.args):
                             r1,c1=ref_location(node.args[0].value);r2,c2=ref_location(node.args[1].value)
                             if r1>r2 or c1>c2 or r2>=nrows or c2>=ncols:raise TableError('Invalid formula range')
+                            remaining-=(r2-r1+1)*(c2-c1+1)
+                            if remaining<0:raise TableError('Formula exceeds range work limit')
                             return [eval_cell(y,x) for y in range(r1,r2+1) for x in range(c1,c2+1)]
                         if name in ('SUM','AVERAGE','MIN','MAX'):
                             values=[]
@@ -168,15 +200,13 @@ def evaluate_table(obj:dict) -> dict[tuple[int,int],int|Fraction|str]:
                                 values.extend(val if isinstance(val,list) else [val])
                             values=[scalar(v) for v in values]
                             if not values:raise TableError('Empty aggregate')
-                            if name=='SUM':return sum(values,Fraction(0))
-                            if name=='AVERAGE':return sum(values,Fraction(0))/len(values)
-                            if name=='MIN':return min(values)
-                            return max(values)
+                            return aggregate(name,values)
                     raise TableError('Unsupported formula expression')
                 def scalar(v):
                     if not isinstance(v,Fraction):raise TableError('Expected numeric scalar')
                     return v
-                value=compute(tree)
+                try:value=compute(tree)
+                except RecursionError as exc:raise TableError('Formula expression too deep') from exc
                 if not isinstance(value,Fraction):raise TableError('Formula result is not a number')
             cache[key]=value
             return value
@@ -192,7 +222,7 @@ def typeset_table(obj:dict, sign_width:float, width_mm:float, usable_height:floa
                   metrics:dict|None=None, direction:str='rtl') -> dict:
     """One authoritative nested compositor, using the normal word quadrats."""
     from .quadrat import compose, _shape_ratio
-    from .document import symbol_ids_for_word
+    from .document_types import symbol_ids_for_word
     values=evaluate_table(obj)
     ncols=len(obj['rows'][0]); nrows=len(obj['rows'])
     style=obj.get('style',{})

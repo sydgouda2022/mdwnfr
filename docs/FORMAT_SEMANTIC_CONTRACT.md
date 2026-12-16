@@ -1,6 +1,13 @@
 # Semantic Format and historical composition — approved target
 The author selects intent; the canonical Python engine solves geometry. No parallel layout engine or fabricated historical measurements.
 
+## Current Adjust behavior
+
+[Figure composition](FIGURE_COMPOSITION.md) supersedes the earlier caption-only
+status notes below. Size changes require a measured drawing and an explicit
+body scale in Format. The two draft styles vary only in their automatic
+column rules. Unmarked artwork retains its earlier behavior.
+
 ## Authoring surface
 - Continuous papyrus; 300 mm default height, editable. Automatic symmetric margins and style-owned grid. Font size is an internal constant for new documents, not a user setting; no Bold command. Font menu contains only implemented Hieroglyphic today, with Hieratic/Demotic added only after real font and writing support. Preserve existing saved documents without silently changing their ink or geometry.
 - Font, black/red/custom colors, undo/redo, height, historical document style, Heading, five Insert actions (artwork, image, table, cartouche, register), Adjust and My Words. Contextual editing properties remain in Format; cut/copy/paste/delete and Link/Unlink belong to the selection menu. No Pages.

@@ -1,3 +1,4 @@
+import {exercise} from './engines.mjs';
 import assert from 'node:assert/strict';
 import {chromium,webkit} from 'playwright';
 
@@ -7,6 +8,7 @@ for(const [label,browserType,width,height] of [
  ['chromium-iphone',chromium,390,844],
  ['webkit-ipad',webkit,1024,768]
 ]){
+ if(!exercise(browserType))continue;
  const browser=await browserType.launch({headless:true,
   args:browserType===chromium?['--disable-dev-shm-usage']:[]});
  const context=await browser.newContext({

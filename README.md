@@ -49,3 +49,8 @@ See `docs/EDITOR_UX.md`, `docs/KEYBOARD_INTEGRATION.md`,
 Emergency unsaved backups can be imported through the same strict current-schema
 validator. Editable source backup files are distinct from text-only sharing.
 Local checkpoints and Trash are not external backups and do not survive site-data clearing.
+
+For the local verification commands and browser jobs, see
+[Deployment and verification](docs/DEPLOYMENT.md). Both browser engines
+test the same packaged assets as the release job. The Adjust button handles
+linked text across levels and preserves existing figure sizes.

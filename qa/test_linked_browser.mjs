@@ -1,6 +1,8 @@
+import {exercise} from './engines.mjs';
 import assert from 'node:assert/strict';
 import {chromium,webkit} from 'playwright';
 for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit',webkit,1024,768]]){
+ if(!exercise(engine))continue;
  const browser=await engine.launch({headless:true});
  try{
   const context=await browser.newContext({viewport:{width,height},hasTouch:true,serviceWorkers:'block'});
@@ -58,6 +60,12 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
    const a=document.querySelector('#pages [data-id="'+artId+'"]'),b=document.querySelector('#pages [data-id="'+wordId+'"]');
    return a&&b&&Math.abs((parseFloat(b.style.left)-parseFloat(a.style.left))/parseFloat(a.style.width)-.5)<.001;
   },{artId,wordId},{timeout:90000});
+  const result=page.locator('#composition-result');
+  await result.filter({hasText:'Linked text adjusted'}).waitFor({state:'attached'});
+  const adjustedRevision=await page.locator('#revision').textContent();
+  await page.locator('#adjust-document').click();
+  await result.filter({hasText:'No linked text needs adjustment'}).waitFor({state:'attached'});
+  assert.equal(await page.locator('#revision').textContent(),adjustedRevision);
   const expectedDirection=await art.evaluate(async node=>{
    const img=node.querySelector('img'),asset=(await (await fetch('/artwork/catalog.json')).json()).artworks.find(a=>a.name===img.alt);
    if(!asset||asset.native_facing==='neutral')return 'rtl';

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from copy import deepcopy
 from .document import new_document, transaction, assert_document, fresh_id, portable_document
-from .geometry import default_style_profile, document_grid
+from .geometry import default_style_profile, document_grid, draft_styles
 from .layout import LayoutSession, layout_document, validate_linked_geometry
 from .printing import print_plan
 from .session import DocumentSession
@@ -26,10 +26,21 @@ def _discard_legacy_overlays(document: dict) -> None:
 
 
 def handle(request: dict) -> dict:
+    global _document_session, _layout_document_session, _layout_session
     name=request.get("method")
+    if name=="session_close":
+        # Each worker owns its sessions. Drop the editable document and its
+        # history, the revision mirror, and any temporary insert preview.
+        _document_session = DocumentSession()
+        _layout_document_session = LayoutDocumentSession()
+        _layout_session = LayoutSession()
+        return {"closed": True}
     if name=="session_open":
         _discard_legacy_overlays(request["document"])
-        return _document_session.open(request["document"])
+        from .figures import LANDMARKS
+        return {**_document_session.open(request["document"]),
+                "draft_styles": draft_styles(),
+                "figure_digests": {key:row[0] for key,row in LANDMARKS.items()}}
     if name=="session_edit":
         return _document_session.edit(request["action"])
     if name=="session_history":

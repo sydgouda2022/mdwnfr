@@ -61,15 +61,16 @@ class SpatialIndexParity(unittest.TestCase):
 
     def test_reused_origins_do_not_recompute_each_identical_word(self):
         from unittest.mock import patch
-        from mdwnfr.layout import free_word_starts
+        from mdwnfr.layout_flow import free_word_starts
         doc=new_document('Cached legal origins',surface='A3',font_size_pt=10)
         doc['items']=[word(['𓅓','𓏏']) for _ in range(480)]
-        with patch('mdwnfr.layout.free_word_starts',
+        with patch('mdwnfr.layout_flow.free_word_starts',
                    wraps=free_word_starts) as query:
             result=layout_document(doc)
         count=sum(1 for p in result['pages'] for c in p['columns']
                   for _ in c['placements'])
         self.assertEqual(count,480)
+        self.assertGreater(query.call_count,0)
         self.assertLess(query.call_count,480//4,
                         'Repeated words must not rescan unchanged obstacles')
 

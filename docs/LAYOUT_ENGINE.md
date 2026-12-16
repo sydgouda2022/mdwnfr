@@ -93,3 +93,63 @@ using `PYTHONPATH=core python tools/benchmark_layout.py --surface papyrus --word
 The benchmark reports the projection cache hits and misses alongside
 end-to-end layout timings. The numerical speedup depends on the document
 and font geometry; it is not a fixed contractual threshold.
+
+## Where to change the engine
+
+Keep the existing `mdwnfr.document` and `mdwnfr.layout` entry points for callers.
+The modules below live under `core/mdwnfr`.
+
+| Change | Owner | Checks |
+|---|---|---|
+| Persistent identities and validation | `document_types.py` for fields and words, `document_media.py` for images, `document_model.py` for complete streams and levels | Import, portable artwork and nested editing tests |
+| Atomic edits | `document.py` validates revisions, level permissions and the completed edit. `edit_stream.py`, `edit_nested.py` and `edit_artwork.py` change the private stream. | Verify that failed edits leave the document and history unchanged. |
+| Undo and layout synchronization | `commands.py` groups commands by replay behavior. `history.py` builds inverses, `session.py` emits changes and `layout_sync.py` replays them. | `test_command_replay.py` compares the mirror with the editing document and a full layout through edit, undo and redo. |
+| Measurement and placement | `layout_geometry.py` owns physical sizes and ink constraints. `layout_flow.py` owns reading order, obstacle placement and recursive level layout. | Test both directions on continuous papyrus and fixed paper. |
+| Page output and worker detail | `layout_pages.py` packs lanes and dividers. `layout_incremental.py` reuses unchanged work. `layout_projection.py` expands compact records. | Compare complete pages and visible windows. A papyrus table may end between lanes. Preserve its physical width. |
+| Captions and Adjust | `layout_links.py` validates linked geometry and resolves links. | Preserve protected artwork dimensions and keep repeated Adjust calls free of extra history entries. |
+
+When adding an edit, check the outer document and any allowed level scopes.
+A direct transaction test alone skips the session's history and worker updates.
+Run `python tools/verify.py` to include the packaged module inventory and Node checks.
+
+## Document switching and memory
+
+Returning to Documents first flushes edits. If saving fails the active
+editor stays open. After a successful close, each Python worker receives
+`session_close` in its normal message queue. This clears history, layout
+and temporary preview state. A busy layout worker is terminated so an old
+calculation cannot block the next document. An idle layout worker can serve
+a new file until the existing 45-second idle timeout expires. Hiding the
+Documents view in the background also releases an idle worker. Each new
+file starts with a full layout open and its own document and revision.
+
+Run `node tools/benchmark_switch.mjs 8123` against a served build to time
+30 alternating opens of two small saved documents per browser. It verifies
+the word count for each document and waits two animation frames after the
+paper is ready. Worker counts include any launches during the initial document
+creations. Switch timings exclude those creations. Use the same browser
+versions and machine when comparing builds. The test measures switching
+within an open tab. Cold startup and large file timings are separate.
+
+`qa/test_worker_lifecycle.mjs` also verifies interrupted layout, idle
+expiration, saved status and empty undo stacks. The caption regression in
+`qa/test_figure_composition.py` requires the full and mirrored layouts to
+agree for a 65-word speech in both directions at the root and inside
+three nested levels. Reimport must retain the same geometry and all links.
+
+### Switch timings on 16 December 2026
+
+The previous local build was `4aac069476b58daf` and the candidate was
+`5f387d49cde5bbe3`. Both used the same runtime and a 1024 × 768 viewport.
+The two saved files contained one and two words. Each run created 32
+layout workers before the change and one after it.
+
+| Engine | Previous median | New median | Previous p95 | New p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Chromium | 3,160 ms | 61 ms | 5,926 ms | 127 ms |
+| WebKit | 6,264 ms | 88 ms | 9,381 ms | 304 ms |
+
+The measurements came from one development machine with other checks
+running during part of the test. They describe the cost of repeatedly
+loading the Python runtime on that machine. Physical device timings may
+differ.

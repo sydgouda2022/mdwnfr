@@ -1,0 +1,96 @@
+# Composing a scene
+
+Select a measured drawing and open Format. **Keep size** is the default.
+Choose a body scale in local grid squares and a placement, then press
+**Adjust**. Choosing a scale records intent. Adjust commits the resulting
+geometry and captions together. Undo once to restore the scene with those
+choices still pending. Undo the earlier Format edits to remove the choices.
+
+A manual resize cancels the request. A vertical drag releases the line
+while keeping the chosen scale. Horizontal movement and facing edits keep
+the line. Existing artwork without a request keeps its original sizing
+rules. A level uses its own height, style, direction and relationships.
+
+## Evidence and limits
+
+[UCL Digital Egypt, construction of formal compositions](https://www.ucl.ac.uk/museums-static/digitalegypt/art/artgrids.html)
+describes figure construction. Its examples include unfinished scenes and
+later grids drawn over completed work. Count, purpose and anatomical endpoint
+all matter.
+
+| Count | Context and measurement | Current use |
+| --- | --- | --- |
+| 18 | Middle Kingdom examples measure a standing body from soles to hairline. The seated comparison uses 14. | The 18/14 ratio gives a provisional standing equivalent for seated Tefnut. |
+| 20 | The Amarna system changes the proportions of a standing figure. | No Amarna preset. The application's existing 20-row writing grid is a separate engineering choice. |
+| 21 | The Twenty-fifth Dynasty system uses the upper eyelid as its upper endpoint. | No automatic conversion to a hairline or writing grid. |
+
+The examples do not establish manuscript row counts. The working Middle
+Kingdom draft and its unruled variant share the existing grid and rubric
+behavior. The two saved style IDs differ in column ruling only. They keep
+direction and margins in the enclosing document or level. Root height
+edits derive symmetric 6% margins capped at 80 mm. Levels derive a one-unit
+margin capped at 80 mm. A rubric temporarily paints the word red and leaves
+its original color intact. Caption facing follows the resolved artwork flip.
+See [the Format contract](FORMAT_SEMANTIC_CONTRACT.md) for the ruling
+evidence, heading behavior and the exceptions for anchored writing.
+
+These are provisional product choices. Independent review of the drawings,
+placement lines, heading conventions and period profiles is outstanding.
+Changing style is explicit and reversible. The selector leaves legacy,
+custom and unprofiled snapshots alone.
+
+## Measurement record, version 1
+
+The coordinates below are estimates from visual inspection of the original
+480-pixel PNGs in web/artwork. Count down from the top. The upper boundary
+uses the visible forehead or headdress edge as a hairline proxy. The eye
+coordinate is the drawn eye center. The ground is the sole, above the
+plinth for Osiris. Baked-in crowns, staffs and seats stay in the same image.
+The body calculation excludes their extra height.
+
+| Drawing | Pose | Upper boundary | Eye | Ground |
+| --- | --- | ---: | ---: | ---: |
+| Amun | standing | 149 | 156 | 477 |
+| Amun-Ra | standing | 89 | 100 | 477 |
+| Horus, anthropomorphic | standing | 80 | 91 | 477 |
+| Isis | standing | 88 | 102 | 477 |
+| Maat | standing | 84 | 98 | 477 |
+| Osiris | standing | 79 | 90 | 460 |
+| Ptah | standing | 26 | 38 | 477 |
+| Tefnut | seated | 93 | 103 | 476 |
+
+The [profile registry](../core/mdwnfr/figures.py) pins the PNG digest for
+each row. The portable snapshot's actual PNG hash must match. Preserve
+the version 1 registry when adding a revision. Files store the normalized
+measurements, version, digest, choice of 4, 6 or 8 squares, and placement
+inside the optional stage.adjust record. Six squares in the default document
+give a 90 mm standing equivalent. Four give 60 mm. Rank has no effect.
+
+Ground leaves one local unit under the sole for the drawing's bottom edge.
+Platform lifts the sole one more unit. Eye line uses 40% of the usable
+height. Free uses ordinary placement. A figure attached to another owner
+needs Free because the relationship already defines its position. Separately
+attached props keep their relative anchors. Only unlocked dependents with
+follow_owner_scale enabled inherit the owner's scale factor.
+
+## Transaction and tests
+
+The compositor works from inner levels outward. Within each scope it sizes
+requested figures, resolves pending and conflicting captions, flows text and
+checks the result against the frame. The fixed_size flag continues to forbid
+silent fitting, including after an explicit size request. If the result cannot
+fit, the command fails without changing the document or either history stack.
+The receipt lists IDs of changed figures, followers and link sources and
+separates unchanged protected and unmeasured artwork by scope path.
+A repeat without a change leaves the revision untouched.
+
+[Engine tests](../qa/test_figure_composition.py) exercise both reading
+directions, 42 equal figures, seated and crowned figures, platform and eye
+alignment, a larger central figure, smaller attendant, fixed captive,
+speaker and annotated object. The role tests use geometric stand-ins.
+The annotation keeps a safe, explicit anchor outside the protected silhouette.
+The suite covers import, print planning, nested styles, failed child rollback,
+manual overrides, layout replay and undo. [Browser tests](../qa/test_figure_browser.mjs)
+exercise the controls and rendered bounds. Authentic judge, king, servant
+and captive drawings and independent visual approval of the seven scenes
+remain open.

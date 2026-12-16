@@ -5,7 +5,9 @@ returns *deltas* rather than full documents after each edit; this matters for
 100k+ word documents, where repeatedly transferring all items is wasteful.
 """
 from __future__ import annotations
-from .document import assert_document, transaction, RevisionConflict, validated_margins
+
+from .commands import DOCUMENT_PROPERTIES, INSERTIONS, ITEM_UPDATES, PROPERTY_EDITS, RELOCATIONS
+from .document import RevisionConflict, assert_document, transaction, validated_margins
 from .history import recorded_transaction
 
 HISTORY_LIMIT = 200
@@ -36,8 +38,12 @@ class DocumentSession:
         before = self.document
         record = recorded_transaction(before, action)
         after = record['document']
+        extra = {}
+        if action['op']=='adjust_document':
+            from .figures import adjustment_report
+            extra['adjustment_report'] = adjustment_report(before, after)
         if after is before:
-            return self._receipt(None)
+            return {**self._receipt(None), **extra}
         # Commit only after the entire transaction has passed validation.
         change = self._difference(before, after, action)
         self.document = after
@@ -45,7 +51,7 @@ class DocumentSession:
         if len(self.undo) > HISTORY_LIMIT:
             self.undo.pop(0)
         self.redo.clear()
-        return self._receipt(change)
+        return {**self._receipt(change), **extra}
 
     def history(self, direction):
         if direction not in ('undo','redo'):
@@ -69,14 +75,9 @@ class DocumentSession:
             return {'kind':'adjustment',
                     'updates':[{'index':i,'object':b} for i,(a,b) in enumerate(zip(before['items'],after['items'])) if a!=b],
                     'properties':{'relations':after.get('relations')} if before.get('relations')!=after.get('relations') else {}}
-        if op in ('set_document','resolve_linked_text','adjust_pending_links'):
-            props={key:after[key]
-                   for key in ('name','direction','surface','font_size_pt','papyrus_height_mm')
-                   if before[key] != after[key]}
-            if before.get('relations') != after.get('relations'):
-                props['relations'] = after.get('relations')
-            if before.get('style_profile') != after.get('style_profile'):
-                props['style_profile'] = after.get('style_profile')
+        if op in PROPERTY_EDITS:
+            props = {key: after.get(key) for key in DOCUMENT_PROPERTIES
+                     if key != 'margins_mm' and before.get(key) != after.get(key)}
             if validated_margins(before) != validated_margins(after):
                 props['margins_mm'] = validated_margins(after)
             return {'kind':'properties','properties':props}
@@ -84,14 +85,10 @@ class DocumentSession:
             by_id = {item['id']: (i,item) for i,item in enumerate(after['items'])}
             return {'kind':'update','updates':[
                 {'index':by_id[ch['id']][0],'object':by_id[ch['id']][1]} for ch in action['styles']]}
-        if op in ('replace_signs','set_word_style','set_clipart','set_image',
-                  'set_table_cell','table_insert_row','table_delete_row',
-                  'table_insert_column','table_delete_column','set_table_width','replace_table',
-                  'set_cartouche_orientation','set_cartouche_words','replace_cartouche',
-                  'set_nested_position','replace_register','append_register_word','edit_register'):
+        if op in ITEM_UPDATES:
             index = next(i for i,item in enumerate(after['items']) if item['id']==action['id'])
             return {'kind':'update','updates':[{'index':index,'object':after['items'][index]}]}
-        if op in ('relocate_clipart','relocate_image','relocate_nested'):
+        if op in RELOCATIONS:
             src = next(i for i,item in enumerate(before['items']) if item['id']==action['id'])
             dest = next(i for i,item in enumerate(after['items']) if item['id']==action['id'])
             return {'kind':'relocate','from_index':src,'to_index':dest,
@@ -107,11 +104,11 @@ class DocumentSession:
         if op == 'wrap_register':
             index=action['index']
             return {'kind':'splice','index':index,'delete_count':action['count'],'objects':[after['items'][index]]}
-        if op in ('splice','insert_word','insert_existing','insert_clipart','insert_image','insert_table','insert_cartouche','insert_register','delete'):
+        if op in INSERTIONS or op in ('splice', 'delete'):
             if op == 'splice':
                 index,count = action['index'],action['delete_count']
                 added = len(action.get('objects',[]))
-            elif op in ('insert_word','insert_existing','insert_clipart','insert_image','insert_table','insert_cartouche','insert_register'):
+            elif op in INSERTIONS:
                 index,count,added = action.get('index',len(before['items'])),0,1
             else:
                 index=next(i for i,item in enumerate(before['items']) if item['id']==action['id'])

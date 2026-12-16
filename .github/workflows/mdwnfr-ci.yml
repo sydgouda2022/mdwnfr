@@ -11,6 +11,7 @@ on:
       - 'tools/**'
       - 'keyboard-lock.json'
       - '.github/workflows/mdwnfr-ci.yml'
+      - '.github/workflows/mdwnfr-browser.yml'
       - 'worker.mjs'
       - 'wrangler.toml'
       - 'pyproject.toml'
@@ -29,11 +30,14 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   build:
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      package_sha: ${{ steps.bundle.outputs.digest }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v5
-        with: {persist-credentials: true}
+        with: {persist-credentials: false}
       - uses: actions/setup-python@v6
         with: {python-version: '3.12'}
       - uses: actions/setup-node@v5
@@ -66,20 +70,7 @@ jobs:
           f.save('web/assets/fonts/hieroglyphs.woff2')
           PY
       - name: Verify source authority, layout and editor regression
-        run: |
-          set -euo pipefail
-          python tools/sync_keyboards.py --verify
-          PYTHONPATH=core python -m unittest discover -s qa -p 'test_*.py' -v
-          node tools/test_single_route.mjs
-          node --check web/app.js
-          node --check web/worker.js
-          node --check web/keyboard-prediction-worker.mjs
-          node --check web/vendor/hieroglyphic/keyboard_api.mjs
-          python -m compileall -q core/mdwnfr
-          node qa/test_hieroglyph_facing.mjs
-          node qa/test_keyboard_lookup.mjs
-          node tools/test_layout_detail_guard.mjs
-          node tools/test_recovery_storage.mjs
+        run: python tools/verify.py source
       - name: Profile mixed-document layout throughput (PR diagnostics)
         if: github.event_name == 'pull_request'
         run: |
@@ -91,11 +82,19 @@ jobs:
         run: |
           set -euo pipefail
           python tools/vendor_runtime.py
-          python tools/build_static.py
-          node qa/test_service_worker_cache.mjs
-          node qa/test_atomic_service_worker.mjs
-          node qa/test_offline_readiness.mjs
-          node qa/test_papyrus_navigation.mjs
+          python tools/verify.py bundle
+      - name: Freeze the tested runtime
+        id: bundle
+        run: |
+          tar -cf mdwnfr.tar dist
+          echo "digest=$(sha256sum mdwnfr.tar | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        id: upload
+        with:
+          name: mdwnfr-runtime-${{ github.sha }}-${{ github.run_attempt }}
+          path: mdwnfr.tar
+          retention-days: 7
+          if-no-files-found: error
       - name: Package exact tested source code
         if: github.event_name != 'pull_request'
         run: |
@@ -105,66 +104,52 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: mdwnfr-source-${{ github.sha }}
+          name: mdwnfr-source-${{ github.sha }}-${{ github.run_attempt }}
           path: mdwnfr-source.zip
           retention-days: 14
           if-no-files-found: error
-      - name: Install Wrangler only after explicit production cutover
-        if: github.event_name != 'pull_request' && (vars.CUTOVER_ENABLED == 'true' || (github.event_name == 'workflow_dispatch' && inputs.deploy_now) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[deploy-cloudflare]')))
-        run: npm install --global wrangler@4.45.4
-      - name: Deploy verified MdwNfr worker ONLY after explicit cutover
-        if: github.event_name != 'pull_request' && (vars.CUTOVER_ENABLED == 'true' || (github.event_name == 'workflow_dispatch' && inputs.deploy_now) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[deploy-cloudflare]')))
+
+  browsers:
+    needs: build
+    uses: ./.github/workflows/mdwnfr-browser.yml
+    with:
+      artifact_id: ${{ needs.build.outputs.artifact_id }}
+      package_sha: ${{ needs.build.outputs.package_sha }}
+
+  publish:
+    needs: [build, browsers]
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.deploy_now) ||
+       (github.event_name == 'push' && contains(github.event.head_commit.message, '[deploy-cloudflare]')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v5
+        with: {node-version: '24'}
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          merge-multiple: true
+      - name: Verify the accepted package and source
+        env:
+          PACKAGE_SHA: ${{ needs.build.outputs.package_sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "$PACKAGE_SHA  mdwnfr.tar" | sha256sum --check -
+          tar -xf mdwnfr.tar
+          python tools/check_release.py
+          npm install --global wrangler@4.45.4
+      - name: Refuse to publish a superseded main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+      - name: Publish the accepted bundle
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          set -euo pipefail
-          wrangler deploy --config wrangler.toml
-          # Newly deployed Worker versions may take time to reach every edge.
-          # Verify that the PUBLIC endpoint serves this exact build, not just HTTP 200.
-          python - <<'PY'
-          import re
-          import time
-          import subprocess
-          from pathlib import Path
-          pattern = r'<meta[ ]+name="mdwnfr-build"[ ]+content="([^"]+)"'
-          local = Path('dist/index.html').read_text(encoding='utf-8')
-          expected = re.search(pattern, local)
-          assert expected, 'Missing local build fingerprint'
-          version = expected.group(1)
-          last = 'no response'
-          for attempt in range(30):
-              try:
-                  url = 'https://mdwnfr.sydgouda.workers.dev/'
-                  # Cloudflare may reject Python urllib's default User-Agent.
-                  # The initial deployment verification used curl successfully.
-                  page = subprocess.check_output(
-                      ['curl','--fail','--silent','--show-error','--location',
-                       '--max-time','15','-H','Cache-Control: no-cache',url],
-                      text=True, timeout=20)
-                  live = re.search(pattern, page)
-                  last = live.group(1) if live else 'missing build fingerprint'
-                  if last == version:
-                      print('Verified live Cloudflare build:', version)
-                      break
-              except Exception as exc:
-                  last = str(exc)
-              print(f'Waiting for Cloudflare version {version}: attempt {attempt+1}/30, saw {last}')
-              time.sleep(3)
-          else:
-              raise AssertionError(f'Cloudflare still serves {last}, expected {version}')
-          PY
-          curl --fail --silent --show-error --retry 5 https://mdwnfr.sydgouda.workers.dev/runtime-status.json > /tmp/mdwnfr-runtime.json
-          curl --fail --silent --show-error --retry 5 https://mdwnfr.sydgouda.workers.dev/offline-assets.json > /tmp/mdwnfr-offline.json
-          python - <<'PY'
-          import json
-          from pathlib import Path
-          runtime=json.loads(Path('/tmp/mdwnfr-runtime.json').read_text())
-          publication=json.loads(Path('/tmp/mdwnfr-offline.json').read_text())
-          assert runtime.get('offline_ready') is True, 'Deployed Python runtime incomplete'
-          assert publication.get('complete') is True, 'Deployed offline asset publication incomplete'
-          paths={item['path'] for item in publication['assets']}
-          assert {'/worker.js','/app.js','/keyboard-prediction-worker.mjs',
-                  '/vendor/pyodide/pyodide.asm.wasm','/lexicon/lexicon.json'} <= paths
-          print('Production runtime and offline asset inventory verified')
-          PY
+        run: wrangler deploy --config wrangler.toml
+      - name: Compare public content against the release
+        run: python tools/check_release.py --live

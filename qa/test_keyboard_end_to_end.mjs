@@ -1,3 +1,4 @@
+import {exercise} from './engines.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {chromium,webkit} from 'playwright';
@@ -49,6 +50,7 @@ async function readStoredDocuments(page){
 }
 
 for(const [name,engine] of Object.entries({chromium,webkit})){
+ if(!exercise(engine))continue;
   const browser=await engine.launch({headless:true});
   const context=await browser.newContext({
     viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:true,

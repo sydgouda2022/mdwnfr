@@ -6,8 +6,11 @@ or generate object identities. A full document is transferred only at open or
 when recovering a missing revision. One batch produces one coherent snapshot.
 """
 from __future__ import annotations
-from .document import assert_document, DocumentError, MAX_ATOMIC_OBJECTS
-from .layout import LayoutSession, expand_compact_page, expand_compact_layout, _art_x
+
+from .commands import DOCUMENT_PROPERTIES
+from .figures import valid_adjustment
+from .document import MAX_ATOMIC_OBJECTS, DocumentError, assert_document
+from .layout import LayoutSession, _art_x, expand_compact_layout, expand_compact_page
 
 
 def summarize_layout(snapshot: dict) -> dict:
@@ -52,7 +55,7 @@ def summarize_layout(snapshot: dict) -> dict:
             "warnings": snapshot["warnings"], "pages": pages}
 
 
-PROPERTY_KEYS = frozenset(('name', 'direction', 'surface', 'font_size_pt', 'papyrus_height_mm', 'margins_mm', 'style_profile', 'relations'))
+PROPERTY_KEYS = frozenset(DOCUMENT_PROPERTIES)
 
 
 class LayoutRevisionConflict(DocumentError):
@@ -102,7 +105,7 @@ def _apply_delta_in_place(document: dict, change: dict, revision: int) -> None:
                         or index in seen):
                     raise DocumentError('Layout word identity mismatch')
                 seen.add(index)
-                if kind=='adjustment' and (items[index]['type']!='register' or obj.get('type')!='register'):
+                if kind=='adjustment' and not valid_adjustment(items[index],obj):
                     raise DocumentError('Invalid adjustment register update')
                 items[index] = obj
             if kind=='adjustment':

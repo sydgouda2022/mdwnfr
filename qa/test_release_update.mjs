@@ -1,3 +1,4 @@
+import {exercise} from './engines.mjs';
 import fs from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {chromium,webkit} from 'playwright';
@@ -22,6 +23,7 @@ self.addEventListener('fetch',e=>{
 });`);
 try{
  for(const [name,type] of Object.entries({chromium,webkit})){
+  if(!exercise(type))continue;
   const server=spawn('python3',['-m','http.server','8124','--bind','127.0.0.1','--directory',fileURLToPath(dist)],{stdio:'ignore'});
   let serving=false;
   for(let attempt=0;attempt<50;attempt++){
@@ -54,6 +56,33 @@ try{
     assert.ok(staleServed,'Test must first serve old HTML');
     assert.notEqual(await first.locator('meta[name="mdwnfr-build"]').getAttribute('content'),'old-release');
     assert.deepEqual(freshErrors,[],'First install must not combine old DOM and fresh JS');
+    // Keep a pending spelling while another tab requests a new installation.
+    await first.locator('#create-document').click();
+    await first.locator('#keyboard-toggle').click();
+    await first.locator('#keys button').first().click();
+    const spelling=first.locator('#suggestions .user-choice');
+    await spelling.waitFor({state:'visible'});
+    const draft=await spelling.textContent();
+    const second=await fresh.newPage();
+    await second.goto(base+'/release-test.html');
+    await second.evaluate(async()=>{
+     const reg=await navigator.serviceWorker.register('/sw.js?next-release',{scope:'/'});
+     const worker=reg.installing||reg.waiting;
+     if(!worker)throw Error('Expected a staged release');
+     await new Promise((resolve,reject)=>{
+      function changed(){
+       if(worker.state==='installed')resolve();
+       if(['redundant','activating','activated'].includes(worker.state))reject(Error('Update did not wait'));
+      }
+      worker.addEventListener('statechange',changed);changed();
+     });
+    });
+    assert.equal(await first.evaluate(()=>new URL(navigator.serviceWorker.controller.scriptURL).search),'');
+    assert.equal(await spelling.textContent(),draft);
+    await spelling.click();
+    await first.waitForFunction(()=>document.querySelector('#wordcount').textContent==='1 word');
+    await first.locator('#library').click();
+    await first.locator('#library-screen').waitFor({state:'visible'});
    }finally{await fresh.close();}
    await page.goto(base+'/release-test.html');
    await page.evaluate(async()=>{
@@ -102,6 +131,14 @@ try{
    await page.locator('#create-document').click();
    await page.locator('#editor-screen').waitFor({state:'visible'});
    assert.equal(await page.locator('#papyrus-height').inputValue(),'300');
+   await page.locator('#keyboard-toggle').click();
+   await page.locator('#keys button').first().click();
+   await page.waitForFunction(()=>document.querySelectorAll('#suggestions button').length>1,null,{timeout:90000});
+   await page.locator('#suggestions button').first().click();
+   await page.waitForFunction(()=>document.querySelector('#wordcount').textContent==='1 word');
+   await page.locator('#library').click();
+   await page.locator('#doc-list .document-open').first().click();
+   await page.waitForFunction(()=>document.querySelector('#wordcount').textContent==='1 word');
    await page.locator('#format-toggle').click();
    await page.locator('#format-main').waitFor({state:'visible'});
    assert.deepEqual(errors,[]);

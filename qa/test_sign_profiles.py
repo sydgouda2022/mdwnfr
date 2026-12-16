@@ -127,12 +127,11 @@ class SignShapeSizeProfiles(unittest.TestCase):
             self.assertEqual(check.returncode,0,check.stdout+check.stderr)
 
     def test_pwa_worker_and_offline_release_need_one_ink_source(self):
-        worker=(ROOT/"web/worker.js").read_text(encoding="utf-8")
-        publication=(ROOT/"tools/offline_publication.py").read_text(encoding="utf-8")
-        self.assertIn("/home/pyodide/mdwnfr/data/glyph_geometry.json",worker)
-        self.assertIn("core/mdwnfr/data/glyph_geometry.json",publication)
-        self.assertNotIn("sign_profiles.json",worker)
-        self.assertNotIn("sign_profiles.json",publication)
+        sys.path.insert(0, str(ROOT / 'tools'))
+        from runtime_inventory import python_inventory
+        files = python_inventory(ROOT / 'core/mdwnfr')
+        self.assertIn('data/glyph_geometry.json', files)
+        self.assertNotIn('data/sign_profiles.json', files)
 
     def test_shape_and_longest_extent_remain_secondary_diagnostics(self):
         profiles = self.data["profiles"]
