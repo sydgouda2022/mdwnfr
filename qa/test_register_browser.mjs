@@ -307,7 +307,7 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   assert.equal(await page.locator('.register-word').count(),4);
   await openGeometry();
   await page.locator('#undo').click();
-  await nested.locator('.register-word').waitFor({state:'detached',timeout:90000});
+  await page.waitForFunction(id=>{const n=document.querySelector('[data-child-id="'+id+'"]');return n&&!n.querySelector('.register-word')&&document.querySelectorAll('.register-word').length===3;},nestedId,{timeout:90000});
   assert.equal(await page.locator('.register-word').count(),3);
   await page.locator('#local-up').click();
   await openGeometry();

@@ -69,6 +69,36 @@ for(const [label,engine,width,height] of [
   await table.locator('.table-cell-view[data-row="2"][data-column="0"]').waitFor({state:'detached'});
   await page.locator('#table-column-delete').click();
   await table.locator('.table-cell-view[data-column="3"]').first().waitFor({state:'detached'});
+  // A selected nested word is a real clipboard destination, not a root splice.
+  const remaining=table.locator('.table-cell-word').first();
+  await remaining.tap();
+  const remainingId=await remaining.getAttribute('data-nested-word-id');
+  await page.evaluate(()=>{
+   const data=new DataTransfer();data.setData('text/plain','𓈖');
+   document.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+  });
+  await page.waitForFunction(id=>document.querySelector('[data-nested-word-id="'+id+'"] .glyph-ink-svg text')?.textContent==='𓈖',remainingId);
+  await page.locator('#format-toggle').click();
+  await page.locator('#insert-register').click();
+  const level=page.locator('.register-object[data-id]').first();
+  await level.waitFor({state:'visible'});
+  await page.locator('#context-edit').click();
+  await page.locator('#local-register-editor').waitFor({state:'visible'});
+  // Cell and cartouche insertion are identical inside a Level.
+  await page.locator('#insert-table').click();
+  await page.locator('#insert-table-rows').fill('1');
+  await page.locator('#insert-table-columns').fill('2');
+  await page.locator('#insert-sheet-confirm').click();
+  const localTable=level.locator('.table-object');
+  await localTable.waitFor({state:'visible'});
+  const localCell=localTable.locator('.table-cell-view').first();
+  await localCell.tap();await page.locator('#keyboard-panel').waitFor({state:'visible'});
+  await commit(first);await localCell.locator('.table-cell-word').waitFor();
+  await page.locator('#format-toggle').click();await page.locator('#insert-cartouche').click();
+  const localCart=level.locator('.cartouche-object');
+  await localCart.waitFor();await localCart.tap();
+  await page.locator('#keyboard-panel').waitFor({state:'visible'});
+  await commit(second);await localCart.locator('.cartouche-word').waitFor();
   assert.equal(await page.locator('#keyboard-panel').count(),1);
   assert.equal(await page.locator('#insert-glyph-keyboard,#insert-table-cell-input,#insert-cartouche-words').count(),0);
   assert.deepEqual(errors,[]);
