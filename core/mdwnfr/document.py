@@ -154,7 +154,7 @@ def _set_document(result: dict, action: dict, register_projection: bool) -> None
     for key in DOCUMENT_PROPERTIES:
         if key in action:
             result[key] = (
-                deepcopy(action[key]) if key in ("style_profile", "relations") else action[key]
+                deepcopy(action[key]) if key in ("style_profile", "relations", "cartouche_rules") else action[key]
             )
     result["name"] = valid_name(result["name"])
     if result["direction"] not in ("ltr", "rtl"):

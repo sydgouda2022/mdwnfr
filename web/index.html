@@ -116,6 +116,24 @@
           <p id="figure-note" class="composition-help"></p>
         </div>
         <p class="composition-help">Adjust applies your figure choices and places linked text across all levels. Artwork keeps its size unless you choose a body scale.</p><button id="adjust-document" class="format-control" type="button" aria-label="Adjust document composition">Adjust</button><output id="composition-result" class="composition-help" aria-live="polite"></output>
+        <details id="name-settings">
+          <summary>Automatic cartouches</summary>
+          <div class="name-panel">
+            <label>Settings for <select id="name-scope"><option value="document">This document</option><option value="device">Device defaults</option></select></label>
+            <label>Enclose names <select id="name-mode"><option value="inherit">Use device setting</option><option value="on">On</option><option value="off">Off</option></select></label>
+            <p>Complete names are enclosed when you write or paste. Document choices take priority.</p>
+            <input type="search" id="name-search" aria-label="Find a cartouche name" placeholder="Find a name or spelling"/>
+            <div id="name-list" aria-label="Cartouche spellings"></div>
+            <details id="name-add"><summary>Add a spelling</summary>
+              <input type="text" id="name-label" maxlength="80" aria-label="Name" placeholder="Name"/>
+              <input type="text" id="name-signs" spellcheck="false" aria-label="Name in hieroglyphs" placeholder="Hieroglyphs"/>
+              <button type="button" id="name-selection">Use selected words</button>
+              <button type="button" id="name-save">Always enclose this spelling</button>
+            </details>
+            <button type="button" id="name-existing">Enclose names in existing text</button>
+            <output id="name-notice" aria-live="polite"></output>
+          </div>
+        </details>
         <details class="personal-word-controls"><summary>My Words</summary><div class="personal-word-actions"><button type="button" id="save-personal-word" disabled>Save current spelling</button><button type="button" id="manage-personal-words">Manage words</button></div><div id="personal-words-list" hidden aria-label="Manage My Words"></div></details>
         <div id="shared-relation-controls" class="format-line" hidden><label for="relation-kind">Relationship</label><select id="relation-kind" aria-label="Relationship kind"></select><button type="button" id="relation-new">Link</button><button type="button" id="relation-retarget">Change target</button><button type="button" id="relation-place">Place</button><button type="button" id="relation-unlink">Unlink</button></div><div class="object-inspector">
 <div id="clipart-controls" class="clipart-controls" hidden>

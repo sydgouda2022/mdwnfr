@@ -849,3 +849,24 @@ button:disabled{opacity:.42;cursor:not-allowed}
  .keyboard-panel .key{height:44px;max-width:56px;aspect-ratio:auto}
  .keyboard-panel .key-glyph{font-size:27px}
 }
+
+#name-settings{margin:10px 0;color:#34536c}
+#name-settings summary{cursor:pointer;min-height:44px;font-weight:600;padding:10px 0}
+.name-panel{display:grid;gap:9px;min-width:0;grid-template-columns:minmax(0,1fr);font-size:13px;line-height:1.4}
+.name-panel :is(input:not([type=checkbox]),select,button){display:block;box-sizing:border-box;width:100%;max-width:100%;min-width:0;min-height:44px;border:1px solid #ccdae5;border-radius:10px;color:#173f61;padding:7px;background:#f5f8fc;font-size:16px}
+.name-panel>label{display:block;font-weight:600}
+.name-panel>label select{margin-top:4px;font-weight:400}
+.name-panel p{margin:0}
+.name-panel button{font-size:14px;font-weight:600}
+.name-panel #name-save{background:#155e83;color:white}
+#name-list{max-height:min(34dvh,300px);overflow-y:auto;border-block:1px solid #d8e2eb}
+#name-list>div,#name-list label{display:flex;align-items:center;gap:8px;min-width:0}
+#name-list>div{border-bottom:1px solid #e2eaf1}
+#name-list label{flex:1;min-height:54px;padding:6px 1px;cursor:pointer}
+#name-list input{width:20px;height:20px;flex:none;accent-color:#155e83}
+#name-list span{min-width:0;overflow-wrap:anywhere}
+#name-list small,#name-list b{display:block}
+#name-list b,#name-signs{font:21px/1.4 'MdwNfr Hieroglyphs',sans-serif}
+#name-list button{width:auto;font-size:12px}
+#name-add>*+*{margin-top:6px}
+#name-notice:empty{display:none}

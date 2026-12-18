@@ -38,9 +38,14 @@ def handle(request: dict) -> dict:
     if name=="session_open":
         _discard_legacy_overlays(request["document"])
         from .figures import LANDMARKS
+        from .name_rules import CATALOG
         return {**_document_session.open(request["document"]),
-                "draft_styles": draft_styles(),
+                "draft_styles": draft_styles(), "cartouche_names": CATALOG,
                 "figure_digests": {key:row[0] for key,row in LANDMARKS.items()}}
+    if name=="validate_name_rules":
+        from .name_rules import validate_rules
+        validate_rules(request["rules"])
+        return {"valid":True}
     if name=="session_edit":
         return _document_session.edit(request["action"])
     if name=="session_history":

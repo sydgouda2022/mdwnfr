@@ -128,6 +128,7 @@ def _pack_pages(doc: dict, columns: list[dict], width: float, page_width: float,
         # They stop near actual silhouette ink (not its rectangular frame)
         # and resume in unobstructed sectors after the shared column gap.
         artworks=[]
+        word_slots = {}
         for col in positioned if ruled_columns else ():
             if col['kind']=='composition':
                 root=col['composition_root_id']
@@ -146,13 +147,21 @@ def _pack_pages(doc: dict, columns: list[dict], width: float, page_width: float,
                                                col.get('float_offset'))})
             elif col['kind'] in ('table','cartouche','register') and col['placements']:
                 pos=col['placements'][0]
+                ident=pos['id'] if isinstance(pos,dict) else pos[0]
+                owner=nested_by_id[ident]
+                if col['kind']=='cartouche' and owner['orientation']=='vertical':
+                    # A name counts as writing for the entire height of its frame.
+                    x=pos['x'] if isinstance(pos,dict) else _art_x(
+                        col['x'],col['width'],pos[3],owner,doc['direction'],col.get('float_offset'))
+                    index=int((x-margins['left'])/width)
+                    word_slots.setdefault(index,[]).append((col['text_top'],col['text_bottom']))
+                    continue
                 if isinstance(pos,dict):
                     artworks.append({'id':pos['id'],'mask':nested_masks.get(pos['id']),
                       'width_mm':pos['width_mm'],'height':pos['height'],
                       'x':pos['x'],'y':pos['y'],'flip':'normal'})
                 else:
                     ident,oy,oh,ow=pos
-                    owner=nested_by_id[ident]
                     artworks.append({'id':ident,'mask':nested_masks.get(ident),
                       'width_mm':ow,'height':oh,
                       'x':_art_x(col['x'],col['width'],ow,owner,doc['direction'],col.get('float_offset')),
@@ -162,7 +171,6 @@ def _pack_pages(doc: dict, columns: list[dict], width: float, page_width: float,
         # Each word's measured ink is already represented by text_runs.
         # Bridge only short normal inter-quadrat gaps, never a long
         # illustration-caused gap or unused lower part of a column.
-        word_slots = {}
         for col in positioned if ruled_columns else ():
             if col['kind'] != 'words' or not col['placements']:
                 continue

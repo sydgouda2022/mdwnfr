@@ -105,6 +105,123 @@ const SUGGESTIONS_PREF='mdwnfr-word-suggestions';
 let wordSuggestionsEnabled=true;
 try{wordSuggestionsEnabled=localStorage.getItem(SUGGESTIONS_PREF)!=='off';}catch{}
 
+// Recognition runs in the editing worker at a committed word boundary.
+let nameCatalog={},savingNames=false;
+function deviceNames(){return writingProfile.cartouche_rules||{};}
+function bookNames(){return doc?.cartouche_rules||{};}
+function namesEnabled(){return bookNames().enabled??deviceNames().enabled??true;}
+function mergedNames(device=false){
+ const result={...nameCatalog};
+ for(const rules of device?[deviceNames()]:[deviceNames(),bookNames()]){
+  for(const [signs,entry] of Object.entries(rules.entries||{}))
+   result[signs]={...result[signs],...entry};
+ }
+ return result;
+}
+function renderNames(){
+ if(!doc||!$('name-settings').open)return;
+ const device=$('name-scope').value==='device';
+ const scope=device?deviceNames():bookNames();
+ const mode=$('name-mode');
+ mode.options[0].hidden=device;
+ mode.options[0].textContent='Device default ('+(deviceNames().enabled===false?'off':'on')+')';
+ mode.value=!device&&scope.enabled===undefined?'inherit':scope.enabled===false?'off':'on';
+ const list=$('name-list'),query=$('name-search').value.trim().toLowerCase();
+ const position=list.scrollTop;list.replaceChildren();
+ const names=Object.entries(mergedNames(device));
+ if(query)names.sort((a,b)=>Number(b[1].name.toLowerCase().startsWith(query))-Number(a[1].name.toLowerCase().startsWith(query)));
+ for(const [signs,entry] of names){
+  const category=entry.kind||'Personal';
+  if(![entry.name,category,signs].join(' ').toLowerCase().includes(query))continue;
+  const row=document.createElement('div'),label=document.createElement('label');
+  const box=document.createElement('input');box.type='checkbox';box.checked=entry.enabled;
+  box.setAttribute('aria-label',entry.name+' '+signs);
+  box.onchange=()=>updateNames(rules=>{rules.entries[signs]={name:entry.name,enabled:box.checked};});
+  const text=document.createElement('span'),kind=document.createElement('small'),glyphs=document.createElement('b');
+  kind.textContent=category;glyphs.textContent=signs;
+  text.append(entry.name,kind,glyphs);label.append(box,text);row.append(label);
+  if(scope.entries?.[signs]){
+   const reset=document.createElement('button');reset.type='button';
+   reset.textContent=nameCatalog[signs]||(!device&&deviceNames().entries?.[signs])?'Reset':'Remove';
+   reset.onclick=()=>updateNames(rules=>{delete rules.entries[signs];});
+   row.append(reset);
+  }
+  list.append(row);
+ }
+ if(!list.children.length)list.textContent='No matching spellings';
+ list.scrollTop=position;
+ const existing=$('name-existing');
+ existing.hidden=device;
+ existing.disabled=!namesEnabled();
+ existing.textContent=currentLocalRegister()?'Enclose names in this Level':'Enclose names in existing text';
+}
+async function updateNames(change){
+ if(savingNames||!doc)return false;
+ const device=$('name-scope').value==='device',id=doc.id,revision=doc.revision;
+ const rules=structuredClone(device?deviceNames():bookNames());
+ rules.entries??={};change(rules);
+ savingNames=true;
+ try{
+  if(device){
+   await rpc('validate_name_rules',{rules});
+   await queueProfileChange({op:'cartouche-rules',rules});
+  }else if(!await apply({op:'set_document',cartouche_rules:rules},
+             ()=>doc?.id===id&&doc.revision===revision))throw Error('Could not save the name settings.');
+  if(doc?.id===id){
+   $('name-notice').textContent=device?'Device defaults saved.':'Document settings updated.';
+   renderComposer();
+  }
+  return true;
+ }catch(error){$('name-notice').textContent=error.message;return false;}
+ finally{savingNames=false;renderNames();}
+}
+$('name-settings').ontoggle=()=>{
+ renderNames();
+ if($('name-settings').open)$('name-settings').scrollIntoView({block:'start'});
+};
+$('name-scope').onchange=()=>{$('name-notice').textContent='';renderNames();};
+$('name-mode').onchange=()=>updateNames(rules=>{
+ const mode=$('name-mode').value;
+ if(mode==='inherit')delete rules.enabled;else rules.enabled=mode==='on';
+});
+$('name-search').oninput=()=>{$('name-list').scrollTop=0;renderNames();};
+$('name-selection').onclick=()=>{
+ const selection=scopedEditItems();
+ const words=selection.length===1&&selection[0].type==='cartouche'?selection[0].items:selection;
+ if(!words.length||words.some(w=>w.type!=='word')){
+  $('name-notice').textContent='Select one or more complete words first.';return;
+ }
+ $('name-signs').value=words.map(w=>w.signs.join('')).join(' ');
+ $('name-label').focus();
+};
+$('name-save').onclick=async()=>{
+ const name=$('name-label').value.trim(),signs=$('name-signs').value.replace(/\s/gu,'');
+ if(!name||!signs){$('name-notice').textContent='Enter a name and its hieroglyphs.';return;}
+ if(await updateNames(rules=>{rules.entries[signs]={name,enabled:true};})){
+  $('name-label').value='';$('name-signs').value='';$('name-search').value=name;
+  $('name-add').open=false;renderNames();
+ }
+};
+$('name-existing').onclick=async()=>{
+ if(!doc||!namesEnabled()||savingNames)return;
+ const path=currentLocalRegister()?localPath.slice():[],id=doc.id,revision=doc.revision;
+ const command={op:'enclose_names'};
+ const action=path.length?{op:'edit_register',path,id:path[0],command}:command;
+ const success=await apply(action,()=>doc?.id===id&&doc.revision===revision&&
+    JSON.stringify(localPath)===JSON.stringify(path),answer=>{
+   const n=answer.names_enclosed||0;
+   $('name-notice').textContent=n?n+' '+(n===1?'name':'names')+' enclosed. Undo to restore.':'No new matches.';
+ });
+ if(success&&path.length){selectLocalItem(null);refreshLocalEditor();}
+};
+function nameSuggestions(){
+ if(buffer.length<2||!namesEnabled()||personalEditingValue||selectedCartoucheObject()||
+    localNestedWrite||selectedTable())return [];
+ const prefix=buffer.join('');
+ return Object.entries(mergedNames()).filter(([s,e])=>e.enabled&&s!==prefix&&s.startsWith(prefix))
+  .slice(0,6).map(([s,e])=>({signs:[...s],source:'name',name:e.name,direct:true}));
+}
+
 function docChoices(){return doc?.id?(writingProfile.document_choices[doc.id]||{}):{};}
 function queueProfileChange(change){
  profileSaveQueue=profileSaveQueue.catch(()=>{}).then(async()=>{
@@ -1738,10 +1855,10 @@ function clipboardContext(forPaste=false){
 function clipboardContextCurrent(context){
  return JSON.stringify(context)===JSON.stringify(clipboardContext(context.forPaste));
 }
-function scopedClipboardApply(context,objects){
+function scopedClipboardApply(context,objects,receipt=null){
  const command={op:'splice',index:context.index,delete_count:context.count,objects};
  const action=context.path.length?{op:'edit_register',id:context.path[0],path:context.path,command}:command;
- return apply(action,()=>clipboardContextCurrent(context));
+ return apply(action,()=>clipboardContextCurrent(context),receipt);
 }
 function protectedClipboardSelection(context){
  const scope=context.path.length?currentLocalRegister():doc;
@@ -3129,6 +3246,7 @@ function rpc(method,payload={}){
 }
 worker.postMessage({id:0,method:'boot'});
 function setUiFromDoc(){
+ renderNames();
  logicalIndexById=new Map(doc.items.map((item,index)=>[item.id,index]));
  $('docname').value=doc.name;
  const oldFacing=$('editor-screen').dataset.writingDirection;
@@ -3162,6 +3280,10 @@ async function openDocument(id){
   const opened=await rpc('session_open',{document:entry});
   figureDigests=opened.figure_digests;
   draftStyles=opened.draft_styles;
+  nameCatalog=opened.cartouche_names||{};
+  $('name-settings').open=false;$('name-scope').value='document';
+  for(const key of ['name-search','name-label','name-signs'])$(key).value='';
+  $('name-notice').textContent='';$('name-add').open=false;
   resetLayoutSynchronization();detailGuard.clear();doc=entry;
   persistedDocumentId=entry.id;persistedRevision=entry.revision;selectedTableCell=null;selectedId=null;selectionAnchorId=null;selectionFocusId=null;editingId=null;buffer=[];canUndo=false;canRedo=false;layoutCache=null;
   caretIndex=doc.items.length;
@@ -3295,17 +3417,23 @@ async function flushAutosave(){
  }
  if(autosaveWanted)return flushAutosave();
 }
-function apply(action,guard=null){
+function apply(action,guard=null,receipt=null){
  const task=txQueue.then(async()=>{
   if(!doc||guard&&!guard())return false;
   try{
-   const answer=await rpc('session_edit',{action:{...action,base_revision:doc.revision}});
+   const command=action.op==='edit_register'?action.command:action;
+   const recognize=['insert_word','replace_signs','append_register_word','enclose_names'].includes(command.op)
+     ||(command.op==='splice'&&command.objects?.length&&command.fresh_ids!==false);
+   const answer=await rpc('session_edit',{action:{...action,base_revision:doc.revision,
+     ...(recognize?{name_defaults:deviceNames()}:{})}});
+   if(command.op==='enclose_names'&&answer.change===null){receipt?.(answer);return false;}
    if(action.op==='adjust_document'&&answer.document_id===doc.id&&answer.revision===doc.revision&&answer.change===null){
     showAdjustment(answer);
     return false;
    }
    receiveSessionResult(answer);
    scheduleAutosave();
+   receipt?.(answer);
    if(action.op==='adjust_document')showAdjustment(answer);
    reflow();return true;
   }catch(e){
@@ -3828,8 +3956,11 @@ async function pasteSelection(event=null){
  if(objects.length>MAX_ATOMIC_OBJECTS){status('Paste exceeds 150,000 objects',true);return false;}
  if(!clipboardContextCurrent(context)){status('Selection changed; paste canceled',true);return false;}
  if(protectedClipboardSelection(context)){status('Remove links before replacing the selection',true);return false;}
- const success=await scopedClipboardApply(context,objects);
- if(success)finishClipboardEdit(context,objects.length);
+ let next=context.index+objects.length;
+ const success=await scopedClipboardApply(context,objects,({change})=>{
+  if(change.kind==='splice')next=change.index+change.objects.length;
+ });
+ if(success)finishClipboardEdit(context,next-context.index);
  return success;
 }
 for(const [id,action] of [['copy-selection',copySelection],['cut-selection',cutSelection],['paste-selection',pasteSelection],['select-all',selectAll]]){
@@ -4345,11 +4476,13 @@ function renderComposer(){
  const current=++predVersion;
  if(!buffer.length||!wordSuggestionsEnabled)return;
  // All bounded API results share the same horizontal candidate strip.
+ const names=nameSuggestions();
+ for(const candidate of names)strip.append(suggestionButton(candidate));
  keyboardSuggest(0,80).then(answer=>{
   if(current!==predVersion||!wordSuggestionsEnabled)return;
   strip.setAttribute('aria-busy','false');
   for(const candidate of answer.suggestions)
-   if(candidate.source!=='user')strip.append(suggestionButton(candidate));
+   if(candidate.source!=='user'&&!names.some(n=>n.signs.join('')===candidate.signs.join('')))strip.append(suggestionButton(candidate));
 
  }).catch(e=>{
   if(current!==predVersion)return;
@@ -4366,7 +4499,7 @@ function suggestionButton(candidate){
  if(candidate.source_tier==='unlinked_attestation')button.classList.add('unlinked-choice');
  const rtc=candidate.source_tier==='ramses_corpus';
  
- const provenance=candidate.source==='user'?'Use own spelling ':
+ const provenance=candidate.source==='name'?candidate.name+' — ':candidate.source==='user'?'Use own spelling ':
   candidate.source==='personal'?'Use personal spelling ':
   rtc?'Use Ramses corpus word-model sequence (unlinked) ':
   candidate.source_tier==='unlinked_attestation'?'Use attested spelling ':
@@ -4375,9 +4508,9 @@ function suggestionButton(candidate){
  button.title=provenance.trim();
  // Dictionary candidates show the spelling alone; lexical IDs remain in
  // the candidate data and are saved unchanged by commit(candidate).
- if(candidate.source==='user'||candidate.source==='personal'){
+ if(candidate.source==='user'||candidate.source==='personal'||candidate.source==='name'){
   const detail=document.createElement('small');detail.className='candidate-detail';
-  detail.textContent=candidate.source==='user'?'Your spelling':'My Words';
+  detail.textContent=candidate.source==='name'?candidate.name:candidate.source==='user'?'Your spelling':'My Words';
   button.append(detail);
  }
  button.onclick=()=>commit(candidate);
@@ -4488,12 +4621,16 @@ async function commit(candidate){
  }
  let position=caretIndex;
  const editing=editingId;
- if(editing){const success=await apply({op:'replace_signs',id:editing,signs:candidate.signs,lexicon_ref:candidate.lexicon_ref||null});
-  if(!success)return;selectionAnchorId=editing;selectionFocusId=editing;selectedId=editing;caretIndex=doc.items.findIndex(i=>i.id===editing)+1;
+ let next=null;
+ const follow=({change})=>{if(change.kind==='splice')next=change.index+change.objects.length;};
+ if(editing){const success=await apply({op:'replace_signs',id:editing,signs:candidate.signs,lexicon_ref:candidate.lexicon_ref||null},null,follow);
+  if(!success)return;
+  if(next!==null){clearSelection();caretIndex=next;}
+  else{selectionAnchorId=editing;selectionFocusId=editing;selectedId=editing;caretIndex=doc.items.findIndex(i=>i.id===editing)+1;}
  }else{
   position=Math.max(0,Math.min(position,doc.items.length));
-  const success=await apply({op:'insert_word',index:position,signs:candidate.signs,lexicon_ref:candidate.lexicon_ref||null});
-  if(!success)return;caretIndex=position+1;clearSelection();
+  const success=await apply({op:'insert_word',index:position,signs:candidate.signs,lexicon_ref:candidate.lexicon_ref||null},null,follow);
+  if(!success)return;caretIndex=next??(position+1);clearSelection();
  }
  // Preference updates never change the chosen spelling or lexicon contents.
  await rememberChoice(candidate);

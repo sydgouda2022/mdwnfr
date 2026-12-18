@@ -369,8 +369,11 @@ export async function updateProfile(change){
     const old=event.target.result||{};
     const p={id:'profile',global_choices:{...(old.global_choices||{})},
      document_choices:{...(old.document_choices||{})},
-     personal_entries:[...(old.personal_entries||[])]};
-    if(change.op==='choice'){
+     personal_entries:[...(old.personal_entries||[])],
+     cartouche_rules:old.cartouche_rules||{}};
+    if(change.op==='cartouche-rules'){
+     p.cartouche_rules=change.rules;
+    }else if(change.op==='choice'){
      const key=change.spelling,id=change.document_id;
      if(typeof key!=='string'||!key||key.length>256||typeof id!=='string'||!id)
       throw Error('Invalid spelling choice');

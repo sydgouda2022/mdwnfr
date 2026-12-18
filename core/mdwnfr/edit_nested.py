@@ -154,6 +154,7 @@ def edit_cartouche(items: list[dict], action: dict) -> None:
     if idx < 0 or items[idx]["type"] != "cartouche":
         raise DocumentError("Selected cartouche not found")
     obj = deepcopy(items[idx])
+    obj.pop("auto_name", None)
     if op == "set_cartouche_orientation":
         obj["orientation"] = action.get("orientation")
     else:
