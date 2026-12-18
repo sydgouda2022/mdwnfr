@@ -69,6 +69,9 @@ for(const [label,engine,width,height] of [
   await table.locator('.table-cell-view[data-row="2"][data-column="0"]').waitFor({state:'detached'});
   await page.locator('#table-column-delete').click();
   await table.locator('.table-cell-view[data-column="3"]').first().waitFor({state:'detached'});
+  // Dismiss the structure inspector before interacting with the page again.
+  await page.locator('#wordcount').click();
+  await page.locator('#format-panel').waitFor({state:'hidden'});
   // A selected nested word is a real clipboard destination, not a root splice.
   const remaining=table.locator('.table-cell-word').first();
   await remaining.tap();
