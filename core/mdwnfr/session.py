@@ -36,9 +36,15 @@ class DocumentSession:
         if base != self.document['revision']:
             raise RevisionConflict(f"Expected revision {base}; current {self.document['revision']}")
         before = self.document
+        names = 0
+        if "name_defaults" in action:
+            from .name_rules import plan_input
+            action, names = plan_input(before, action)
+            if action is None:
+                return {**self._receipt(None), "names_enclosed": 0}
         record = recorded_transaction(before, action)
         after = record['document']
-        extra = {}
+        extra = {"names_enclosed": names} if names else {}
         if action['op']=='adjust_document':
             from .figures import adjustment_report
             extra['adjustment_report'] = adjustment_report(before, after)

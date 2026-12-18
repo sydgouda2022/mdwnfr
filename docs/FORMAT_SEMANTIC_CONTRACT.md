@@ -122,3 +122,21 @@ Every source illustration reserves its closed body, regardless of interior color
 
 ## Author-directed caption constraints
 The prior exception for text over graphical bodies is revoked: active linked text is checked against the same occupied artwork body as ordinary text, and Adjust must move conflicting glyphs outside it. Existing safe caption anchors remain protected; an invalid legacy anchor may be repaired by Adjust. Graphical-to-graphical composition containment is unchanged. The arbitrary 64-word, 1024-sign and 256-member limits were removed; iterative search avoids recursion depth and effort grows with input. Only document-wide structural bounds, finite geometry, writing height, fixed local width and solver feasibility remain. Text anchor ratios may extend beyond the former graphical proximity range; graphical attachments keep their existing proximity rule. Pending links still defer movement to explicit Adjust, and unresolved active links are reported rather than silently deleting text or changing an authored anchor.
+
+## Cartouche direction and column boundaries
+
+The name reads from the rounded end toward the straight bar. Vertical names read down in both column orders. A horizontal name reads toward the left bar in RTL and the right bar in LTR.
+
+An independent vertical cartouche fits in one writing column, including the outline and closing bar. It follows the preceding word and moves intact to the next column when necessary. A horizontal drag snaps its center to a column. Explicit vertical placement remains available. Levels use their own grid.
+
+On ruled surfaces the frame counts as occupied writing for its full height. Shared dividers continue alongside it wherever adjacent columns contain writing. Unruled styles and empty neighboring columns acquire no extra rules. Horizontal enclosures and explicitly linked compositions retain their own placement rules.
+
+## Automatic cartouches
+
+Open **Format → Automatic cartouches** to search for a name or spelling. Each spelling has its own switch. Listed kings, queens and Neferure start enabled. Divine spellings start disabled. Select **Device defaults** for preferences shared on this device. A document override travels with that document and takes priority. Reset removes an override. A personal spelling can contain 1–32 hieroglyphs. Use **Add a spelling** to enter it directly or copy the selected words. Each scope accepts up to 500 changes or additions.
+
+Typing, choosing a suggestion, editing a word, or pasting commits whole words. Pending keyboard signs never change the page. Matching proceeds in reading order over whole words, preferring the longest registered spelling at a given start. A longer disabled spelling protects the names inside it. Recognition can extend an untouched automatic frame when another committed word completes a longer name. Manual frames, literal cartouche delimiters, linked words, headings, cell boundaries and Level boundaries are protected. The original glyphs, identifiers, colors and lexical references survive enclosure. Pasted copies get fresh identifiers.
+
+**Enclose names in existing text** scans the current writing scope in one undoable action. Enter a Level to scan its contents. Changing preferences alone leaves existing text untouched. Undo and redo replay the committed objects independently of later preferences.
+
+This is a starter list of exact hieroglyphic spellings. It does not infer a person's identity from titles, translate Latin letters, or determine a deity's religious context. The switches are editorial choices. The spelling references include the [bundled lexicon](../web/lexicon/lexicon.json), [royal name sign lists](https://learnegyptiansymbols.com/pharaohs/), [Nefertiti](https://hierolens.com/learn/nefertiti-in-hieroglyphs/), [Nefertari](https://hierolens.com/learn/nefertari-in-hieroglyphs/), [Neferure's cartouche at The Met](https://www.metmuseum.org/art/collection/search/549192), and [Cathie Spieser on the uses of cartouches](https://escholarship.org/uc/item/3g726122).

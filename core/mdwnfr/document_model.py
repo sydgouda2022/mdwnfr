@@ -272,6 +272,8 @@ def assert_document(doc: dict, *, register_projection: bool = False) -> None:
         raise DocumentError("Invalid papyrus height")
     if doc.get("schema") != 1 or doc.get("direction") not in ("rtl", "ltr"):
         raise DocumentError("Invalid document schema")
+    from .name_rules import validate_rules
+    validate_rules(doc.get("cartouche_rules"))
     valid_name(doc.get("name"))
     validated_margins(doc)
     if doc.get("style_profile") is not None:

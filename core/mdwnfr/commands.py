@@ -6,7 +6,7 @@ explicit allowlist in document.py.
 
 DOCUMENT_PROPERTIES = (
     "name", "direction", "surface", "font_size_pt", "papyrus_height_mm",
-    "margins_mm", "style_profile", "relations",
+    "margins_mm", "style_profile", "relations", "cartouche_rules",
 )
 PROPERTY_EDITS = ("set_document", "resolve_linked_text", "adjust_pending_links")
 INSERTIONS = (

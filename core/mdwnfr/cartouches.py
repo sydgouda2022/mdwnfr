@@ -6,7 +6,7 @@ The page renderer is intentionally passive: it draws the supplied SVG path.
 from __future__ import annotations
 
 from math import ceil, isfinite
-from .quadrat import compose
+from .quadrat import compose, gap_for_column
 
 MAX_CARTOUCHE_WORDS = 48
 
@@ -73,11 +73,17 @@ def typeset_cartouche(obj: dict, sign_width: float, available_width: float,
         natural_w=max((q.width for q in quadrats),default=word_width)
         natural_h=sum(q.height for q in quadrats)+gap*max(0,len(quadrats)-1)
         if not words:natural_h=sign_width*.75
+        # Leave room for the rope and both gutters inside one writing lane.
+        available_width=min(available_width, sign_width-2*gap_for_column(sign_width)
+                            - max(.26, .045*sign_width))
+        # Extra padding can lengthen the loop without shrinking the signs past
+        # the legibility floor or widening the frame into the next column.
+        pad_cross=min(pad_cross,max(.22*sign_width,(available_width/.40-natural_w)/2))
         pad_long=max(pad_long,(natural_w+2*pad_cross)*.5+.12*sign_width)
         required_w=natural_w+2*pad_cross
         required_h=natural_h+2*pad_long+.28*sign_width
     scale=min(1.0,available_width/required_w,available_height/required_h)
-    if scale<.40:
+    if scale<.40-1e-8:
         raise CartoucheError('Cartouche cannot fit this writing surface without becoming illegible')
     # Composition is solved at the final sign width, so the shape ratios remain
     # exact rather than scaling a stale glyph layout in the page renderer.

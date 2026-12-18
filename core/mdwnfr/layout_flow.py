@@ -118,6 +118,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
     priority = (protect_objects and papyrus and doc.get('style_profile') is not None
                 and text_prefix is None and reserved_objects is None)
     reserved = {} if priority else None
+    reserved_obstacles = []
     needs_protected_reflow = False
     nested_masks = {} if reserved_objects is None else dict(reserved_objects['masks'])
     obstacles = [] if reserved_objects is None else list(reserved_objects['obstacles'])
@@ -329,8 +330,15 @@ def _layout(doc: dict, glyph_metrics: dict | None,
         slot += 1
 
     def advance_lane(overflow=False):
-        nonlocal lane_start,lane_cursor
-        finish_lane(overflow)
+        nonlocal lane_start,lane_cursor,slot
+        if pending:
+            finish_lane(overflow)
+        else:
+            # An enclosure can fill a lane without any ordinary words.
+            columns.append({'placements':[],'kind':'words','span':1,
+                            'text_top':top,'text_bottom':top})
+            stats['computed_columns']+=1
+            slot+=1
         if capacity is not None and slot>=capacity:
             clear_page()
         lane_start=top
@@ -431,12 +439,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                 advance_lane(overflow=True)
             else:
                 # A genuinely unavailable complete column: scan the next one.
-                columns.append({'placements':[],'kind':'words','span':1,
-                                'text_top':top,'text_bottom':top})
-                stats['computed_columns']+=1
-                slot+=1
-                if capacity is not None and slot>=capacity:
-                    clear_page()
+                advance_lane()
 
     def measure(item):
         kind = item['type']
@@ -557,7 +560,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
         subsequent quadrat origins. Already placed glyphs constrain the anchor.
         """
         nonlocal slot,lane_cursor,lane_start,needs_protected_reflow
-        if reserved_objects is not None:
+        if reserved_objects is not None and item['id'] in reserved_objects['seeds']:
             # Reinsert the exact zero-span object seed at its logical stream
             # event. Offset is relative to the *new* text cursor; its absolute
             # reading-axis anchor remains the one chosen in the first pass.
@@ -566,6 +569,10 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                 stats['computed_columns']+=1
             return
         composite=item['id'] in children
+        vertical=(not composite and item['type']=='cartouche'
+                  and item['orientation']=='vertical')
+        inline=(vertical and not item.get('x_offset_mm') and not item.get('y_align')
+                and not item.get('stage'))
         fragments=measure_composition(item) if composite else measure(item)
         art_id=None if composite else item.get('artwork_id')
         for fragment_index,(iw,ih,profile,geometry) in enumerate(fragments):
@@ -598,6 +605,13 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                     anchor_height=root_geometry['height'],group_height=ih,top=top,bottom=bottom,
                     unit=document_grid(doc).unit_mm)
             requested=float(item.get('x_offset_mm',0.)) if len(fragments)==1 else 0.
+            if vertical:
+                # Keep the resolved center identical for collision checks and
+                # both physical projections, including a manual drag.
+                shift=round(requested/width)
+                if capacity is not None:
+                    shift=min(shift,capacity-1)
+                requested=shift*width+(width-iw)/2
             if requested>0 and capacity is not None:
                 requested=min(requested,max(0.,capacity*width-iw))
             span=max(1,ceil((iw+max(0.,requested)-1e-8)/width))
@@ -628,7 +642,9 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                 if owner_delta is not None:
                     delta=owner_delta
                 clearance=gap
-                if capacity is not None:
+                if inline:
+                    stop=slot+1
+                elif capacity is not None:
                     stop=capacity-span+1
                 else:
                     # An earlier float can extend far beyond the writing lane.
@@ -665,7 +681,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                             slot_left=px,slot_right=px+pw,top=y,bottom=y+h,
                             clearance=clearance,flip=facing,image_top=wanted_y))
                         for px,y,pw,h in preceding if px<x+iw+clearance and px+pw>x-clearance)
-                    if clashes_word and not priority:continue
+                    if clashes_word and (inline or not priority):continue
                     if any(silhouettes_collide(
                             {'x':px,'y':py,'width':pw,'height':ph,'mask':mask,
                              'flip':flip,'artwork_id':aid},
@@ -679,7 +695,20 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                     return candidate,x,new,clashes_word
                 return None
 
-            placement_plan=choose_anchor()
+            if inline:
+                # Reading order continues below the frame, or wraps it whole.
+                if ih>usable_height+1e-7:
+                    raise DocumentError('Cartouche exceeds writing height')
+                while True:
+                    wanted_y=lane_cursor+gap if lane_cursor>top else top
+                    if wanted_y+ih<=bottom+1e-7:
+                        placement_plan=choose_anchor()
+                        if placement_plan is not None:
+                            break
+                    advance_lane(overflow=True)
+                lane_cursor=wanted_y+ih
+            else:
+                placement_plan=choose_anchor()
             if placement_plan is None and capacity is not None:
                 page_break=True
                 # The image cannot legally fit on this page. Only in this
@@ -731,8 +760,9 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                 seed['table_fragment_index']=fragment_index
             elif item['type']=='table':seed['table_fragment_index']=0
             columns.append(seed)
-            if priority:
+            if priority and not inline:
                 reserved.setdefault(item['id'],[]).append((anchor,seed))
+                reserved_obstacles.append(new_obstacle)
             stats['computed_columns']+=1
             obstacles.append(new_obstacle)
             origin_cache.clear()
@@ -756,7 +786,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                            protect_objects=False)
         result, final_stats = _layout(doc,metrics,None,compact,
             register_projection=register_projection,protect_objects=False,
-            reserved_objects={'seeds':reserved,'masks':nested_masks,'obstacles':obstacles})
+            reserved_objects={'seeds':reserved,'masks':nested_masks,'obstacles':reserved_obstacles})
         final_stats['mode']='protected_object_reflow'
         return result, final_stats
     pages = _pack_pages(doc,columns,width,page_width,page_height,capacity,compact,nested_masks)
