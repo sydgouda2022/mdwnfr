@@ -87,6 +87,10 @@ class DocumentSession:
             if validated_margins(before) != validated_margins(after):
                 props['margins_mm'] = validated_margins(after)
             return {'kind':'properties','properties':props}
+        if op in ('set_figure_group', 'restore_figure_stages'):
+            return {'kind': 'update', 'updates': [
+                {'index': i, 'object': b}
+                for i, (a, b) in enumerate(zip(before['items'], after['items'])) if a != b]}
         if op == 'set_styles':
             by_id = {item['id']: (i,item) for i,item in enumerate(after['items'])}
             return {'kind':'update','updates':[

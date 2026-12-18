@@ -6,7 +6,8 @@ from .document_types import DocumentError
 from .geometry import document_grid
 from .stage import default_stage, resize_figure, scale_dependents
 
-# Version 1. Pixel rows from the top of the 480 px PNG, see docs/FIGURE_COMPOSITION.md.
+# Version 1. Estimated pixel rows from the top of each 480 px PNG.
+# Original entries remain unchanged for portable documents. See docs/FIGURE_COMPOSITION.md.
 # Digest, pose, brow/hairline boundary, eye centre, sole.
 LANDMARKS = {
     "amun": (
@@ -64,6 +65,170 @@ LANDMARKS = {
         93,
         103,
         476,
+    ),
+    "amunet": (
+        "e7679cb306320e4dfd15be332f6744f63ea041f3d96a6cb1b8d4ff7f975a368a",
+        "standing", 98, 105, 477,
+    ),
+    "anput": (
+        "90ee1b66c541a4332d6b95459094d7200ab91d2defcde3528c4a6eabb1058b2b",
+        "standing", 108, 115, 477,
+    ),
+    "anuket": (
+        "eb11a640280a568b43141377023f0f9e5740734903aa38c72d0ae2f91268590d",
+        "standing", 104, 111, 477,
+    ),
+    "atum": (
+        "9a7ba122864d4573a10c7ed9d1efdfde7eb6eca45fc82fe34fc36c742988d258",
+        "standing", 89, 99, 477,
+    ),
+    "bastet": (
+        "d35dbad984667158aabcd5605b9ce7219234bd57525815b36caa116e3680fac6",
+        "standing", 90, 101, 477,
+    ),
+    "bat": (
+        "796e732bbd4c0db07a601d2855a476c6fbfbe2412cb72d9ecaa8dc714dc408ae",
+        "standing", 98, 105, 477,
+    ),
+    "geb": (
+        "7546e958ce0c291d56f80c9a3fcafb6d0e44ddd16dd4507a461ed4002e19701b",
+        "standing", 67, 76, 477,
+    ),
+    "hapi-offerings": (
+        "0a4b33d737310897736f5858821dd044d0e9c063f458c3f89aff55600815f7ed",
+        "standing", 95, 103, 477,
+    ),
+    "hathor-horned": (
+        "e0546bacd252fb61ab9e3eca7e9dbbfa167f2310651f779fdd5b7a24f22e6ef7",
+        "standing", 125, 131, 477,
+    ),
+    "hathor-mistress-west": (
+        "1a344b9c81a473269d0efbd68d24465cd009f71d5578ec4758cc8e7952fbddb6",
+        "standing", 98, 105, 477,
+    ),
+    "hathor": (
+        "e437f3c83a87438feec6d9a100a8ead2a4bb0a18dee88130748e3a0bbbc81ae2",
+        "standing", 96, 105, 474,
+    ),
+    "imhotep": (
+        "146cb0f99ea04016f8b6abf1f1be970aa5a9e7b531ad895673e2444f554339c4",
+        "standing", 31, 42, 477,
+    ),
+    "khnum": (
+        "21674a689be7ca686bc2c1f0738797c226db01951dbc4bcefce4c0738ecf19e3",
+        "standing", 25, 34, 475,
+    ),
+    "khonsu-falcon": (
+        "a3725b4f39ae3e8971ada7fdf76ce39ece08ce4de4fa24341d1518020a595bc7",
+        "standing", 86, 99, 477,
+    ),
+    "khonsu": (
+        "90a8a260d036f3b2efb9d6511db375523245664ca606c1a4a661526a61bebcb3",
+        "standing", 80, 87, 444,
+    ),
+    "maahes": (
+        "8ec9fa6ac5e9e76ca1417acc2996cea21b7507964e73e73e4b4c9bd9712fbdf9",
+        "standing", 47, 57, 477,
+    ),
+    "maat-alternate": (
+        "072f61539a8df756499c335f029daa4adf2ca3c82a8e0134c49ec70127a6869d",
+        "standing", 73, 80, 477,
+    ),
+    "menhit": (
+        "62a18f58ccc30cc74cb4651514e3f675feaf9c01d36dae78d49be198fba412b7",
+        "standing", 91, 100, 477,
+    ),
+    "min": (
+        "3194eed998c8ae257da50003aaca20218b0c9aa2a1feb1b7ad5e65471580a530",
+        "standing", 136, 141, 450,
+    ),
+    "montu": (
+        "5877e48af3c0ebad788b787b1f2da0f778556a2971dc37409239da2a029ae902",
+        "standing", 139, 151, 477,
+    ),
+    "mut": (
+        "46fcbbb56d7b2d87c47049df9de9b104797c50eccfdd7f63b8dc7a764e6ea353",
+        "standing", 100, 108, 477,
+    ),
+    "nefertem-lion": (
+        "156ef356e1038768f64aefa124287e3811d4f777621f9177967e3c18be0a79e2",
+        "standing", 88, 99, 477,
+    ),
+    "nefertum": (
+        "b3c90917bbe7b0b210cfe0aa0a14659b0ee115195b7a7a2efdb536a6c95f9146",
+        "standing", 100, 108, 477,
+    ),
+    "neith": (
+        "23d88dc2bba96fca4123747af934bf94d38d8b3cc5d1683651780ffea1518391",
+        "standing", 99, 105, 477,
+    ),
+    "nekhbet-woman": (
+        "ddbdfd66b0f16bbc7ea44baa26b08ce612ed71b1ca2cbddcafe7839bc8fddf38",
+        "standing", 100, 108, 477,
+    ),
+    "neper": (
+        "0c105562c92f18cf53051d2d772e402a80dab1dd39444b642c7da20f6a22dd68",
+        "standing", 27, 37, 477,
+    ),
+    "nephthys": (
+        "b9e84ecbe375c6d16ee5edf343607fdf58575223aa6e5b2ad2ee15cb1df627fb",
+        "standing", 85, 92, 477,
+    ),
+    "nut": (
+        "5a30f8393253bb62123884ac2c563fc61d84ef096cdec122a7a533be3afe6c10",
+        "standing", 63, 70, 477,
+    ),
+    "osiris-black": (
+        "887472bb253292cc28a4a57d456d0cbe7797252ee6bc7eca1ee6ad94b89b99ed",
+        "seated", 121, 131, 474,
+    ),
+    "pakhet": (
+        "696e1ce2815865ac692b160f723740738a7b5d3ffc8663d6350ae96482459a63",
+        "standing", 93, 103, 477,
+    ),
+    "ptah-tatenen-osiris": (
+        "1cabe9cd7682be901df434c8a89e244c30054130ca0b03c9a484116a7824adac",
+        "seated", 106, 114, 433,
+    ),
+    "satis": (
+        "6b712e6e76d6744d856dff0e9d6f87ad20c0ae8da6f97bfa510ae34a4b13880f",
+        "standing", 91, 98, 477,
+    ),
+    "sekhmet": (
+        "02bd1acedcff530184dc8cc86646480f5cfcf0847c3f3bc4aadf8d7a097c9768",
+        "standing", 74, 85, 477,
+    ),
+    "serket": (
+        "34a847de15044310b0479a1bcd74a951b43c7a9b6f8abde4a800ab76ad4abfb5",
+        "standing", 81, 88, 477,
+    ),
+    "set": (
+        "b454590036119c28025ac9a23f9cd9d911b2eefb829b6919235f9ed30d89503f",
+        "standing", 56, 66, 477,
+    ),
+    "shu": (
+        "0255b9b9603eff2ef05684be0632f97b2f7ea53c71bcf49b48943dffeebd250a",
+        "standing", 118, 126, 477,
+    ),
+    "sobek": (
+        "36348901cb90ab49630f7df0029d6cc56c0811e2d8713e1b9afc9cb04a5b552c",
+        "standing", 122, 129, 477,
+    ),
+    "tatenen": (
+        "0ad31e01d7fa0dc51a9954310ee2cf971fbc12952bc2b3bc854cc5e8b5dcdf4a",
+        "standing", 117, 124, 477,
+    ),
+    "tefnut": (
+        "daff460e084d591f8509020eb6498603edbfa1e054d65a78ccb1047664f1b77c",
+        "standing", 93, 100, 477,
+    ),
+    "thoth": (
+        "1142505c762f65bcef044bfef9bc55542ee3b3f00afcb3d116477b7ae32ea66b",
+        "standing", 8, 18, 475,
+    ),
+    "wosret": (
+        "3ca4dc6ab168c65d566ef8f731da669b28624289df57a1eab006fb79ad08f2c2",
+        "standing", 138, 145, 477,
     ),
 }
 PLACEMENTS = {
@@ -130,6 +295,59 @@ def configure(obj, units, placement):
         stage["adjust"] = {**profile, "units": units, "placement": placement}
     obj["stage"] = stage
     validate_policy(obj)
+
+
+def configure_group(scope, action):
+    """Record an explicit selection within one writing scope, without moving ink."""
+    if scope["surface"] != "papyrus":
+        raise DocumentError("Figure adjustment requires a papyrus scope")
+    ids = action.get("ids")
+    units, placement = action.get("figure_units"), action.get("placement")
+    if (
+        not isinstance(ids, list)
+        or not ids
+        or not all(isinstance(key, str) for key in ids)
+        or len(set(ids)) != len(ids)
+        or type(units) is not int
+        or units not in (4, 6, 8)
+        or placement not in tuple(PLACEMENTS)
+    ):
+        raise DocumentError("Invalid figure selection or scale")
+    pending = set(ids)
+    if any(r["source_id"] in pending for r in scope.get("relations") or []):
+        raise DocumentError("Attached figures follow their owners")
+    for i, obj in enumerate(scope["items"]):
+        if obj["id"] in pending:
+            updated = obj.copy()
+            configure(updated, units, placement)
+            scope["items"][i] = updated
+            pending.remove(obj["id"])
+    if pending:
+        raise DocumentError("Select figures in the current writing area")
+
+
+def restore_stages(items, stages):
+    """History stores only prior stage records, never embedded artwork."""
+    from copy import deepcopy
+
+    if not isinstance(stages, dict) or not stages:
+        raise DocumentError("Invalid figure history")
+    pending = set(stages)
+    for i, obj in enumerate(items):
+        key = obj["id"]
+        if key not in pending:
+            continue
+        if not measurement(obj):
+            raise DocumentError("No figure measurements for this artwork")
+        updated = obj.copy()
+        if stages[key] is None:
+            updated.pop("stage", None)
+        else:
+            updated["stage"] = deepcopy(stages[key])
+        items[i] = updated
+        pending.remove(key)
+    if pending:
+        raise DocumentError("Unknown figure in history")
 
 
 def plan_figures(scope):

@@ -40,6 +40,12 @@ def recorded_transaction(document: dict, action: dict) -> dict:
                     **({'relations':snapshot.get('relations')} if document.get('relations')!=new.get('relations') else {})}
         undo=patch(document,before)
         redo=patch(new,after)
+    elif op in ('set_figure_group', 'restore_figure_stages'):
+        changed = [i for i, (a, b) in enumerate(zip(before, after)) if a != b]
+        def stages(stream):
+            return {'op': 'restore_figure_stages',
+                    'stages': {stream[i]['id']: stream[i].get('stage') for i in changed}}
+        undo, redo = stages(before), stages(after)
     elif op == 'splice':
         index = action['index']
         # Object records are copy-on-write in transaction(). Keep references to

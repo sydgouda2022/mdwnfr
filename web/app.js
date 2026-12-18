@@ -1,3 +1,4 @@
+import {installFigureGroup} from './figure_group.mjs';
 import {checkRaster,checkBackupDepth} from './import_limits.mjs';
 import {installStripNavigation} from './keyboard_navigation.mjs';
 import {createLayoutDetailGuard} from './layout_detail.mjs';
@@ -1090,6 +1091,7 @@ function updateFormatState(){
  $('clipart-controls').hidden=!clip;
  if(clip)$('clipart-flip').value=clip.flip;
  updateFigureOptions(clip,local);
+ refreshFigureGroup(local||doc,Boolean(local));
 
  const words=editableStyleWords(selection);
  updateHeadingControl();
@@ -2648,11 +2650,24 @@ function selectTableCell(tableId,row,column){
  }
 }
 $('insert-image').onclick=()=>beginInsertSheet('image');
+function measuredFigure(clip){
+ if(clip.type!=='clipart')return false;
+ const digest=clip.asset_snapshot?.sha256||artworkById.get(clip.artwork_id)?.sha256;
+ return Boolean(digest&&figureDigests[clip.artwork_id]===digest);
+}
+const refreshFigureGroup=installFigureGroup({
+ measured:measuredFigure,nameOf:localObjectName,
+ save:async command=>{
+  const target=doc;
+  const changed=await (currentLocalRegister()?editLocal(command):
+   apply(command,()=>doc===target&&!currentLocalRegister()));
+  if(changed)$('composition-result').textContent='Figure settings saved. Choose Adjust to apply them.';
+ }
+});
 function updateFigureOptions(clip,local){
  $('figure-options').hidden=!clip;
  if(!clip)return;
- const digest=clip.asset_snapshot?.sha256||artworkById.get(clip.artwork_id)?.sha256;
- const measured=clip.type==='clipart'&&digest&&figureDigests[clip.artwork_id]===digest;
+ const measured=measuredFigure(clip);
  $('figure-measured').hidden=!measured;
  const policy=clip.stage?.adjust;
  $('figure-units').value=policy?.units??'';
@@ -3426,6 +3441,10 @@ function apply(action,guard=null,receipt=null){
      ||(command.op==='splice'&&command.objects?.length&&command.fresh_ids!==false);
    const answer=await rpc('session_edit',{action:{...action,base_revision:doc.revision,
      ...(recognize?{name_defaults:deviceNames()}:{})}});
+   if(command.op==='set_figure_group'&&answer.change===null){
+    $('composition-result').textContent='These settings are already selected. Choose Adjust to apply them.';
+    return false;
+   }
    if(command.op==='enclose_names'&&answer.change===null){receipt?.(answer);return false;}
    if(action.op==='adjust_document'&&answer.document_id===doc.id&&answer.revision===doc.revision&&answer.change===null){
     showAdjustment(answer);

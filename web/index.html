@@ -115,6 +115,15 @@
           </div>
           <p id="figure-note" class="composition-help"></p>
         </div>
+        <details id="figure-group" hidden>
+          <summary>Group figures</summary>
+          <p id="group-caption" class="composition-help"></p>
+          <label><input type="checkbox" id="group-all">Select all figures</label>
+          <div id="group-list" role="group" aria-label="Figures in reading order"></div>
+          <div class="format-line"><label for="group-scale">Body scale</label><select id="group-scale"></select></div>
+          <div class="format-line"><label for="group-placement">Placement</label><select id="group-placement"></select></div>
+          <button id="group-save" class="format-control" type="button" disabled>Select figures</button>
+        </details>
         <p class="composition-help">Adjust applies your figure choices and places linked text across all levels. Artwork keeps its size unless you choose a body scale.</p><button id="adjust-document" class="format-control" type="button" aria-label="Adjust document composition">Adjust</button><output id="composition-result" class="composition-help" aria-live="polite"></output>
         <details id="name-settings">
           <summary>Automatic cartouches</summary>
