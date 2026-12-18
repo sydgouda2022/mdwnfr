@@ -91,6 +91,8 @@ def _edit_register(items: list[dict], action: dict) -> None:
         "insert_cartouche",
         "replace_cartouche",
         "set_cartouche_words",
+        "edit_cartouche_words",
+        "edit_table_words",
         "set_cartouche_orientation",
     }
     if command.get("op") not in allowed or "base_revision" in command:
@@ -229,6 +231,8 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
         edit_nested.replace_cartouche(items, action)
     elif op in ("set_cartouche_orientation", "set_cartouche_words"):
         edit_nested.edit_cartouche(items, action)
+    elif op in ("edit_cartouche_words", "edit_table_words"):
+        edit_nested.edit_nested_words(items, action)
     elif op == "insert_table":
         edit_nested.insert_table(items, action)
     elif op == "set_table_spec":

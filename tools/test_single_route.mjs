@@ -39,12 +39,12 @@ const unique=new Set(ids);
 assert.equal(unique.size,ids.length,'Every rendered control must have one ID');
 for(const expected of [
  'library-screen','editor-screen','format-panel','insert-dialog-backdrop',
- 'insert-sheet','insert-glyph-numbers','insert-glyph-keys','numbers','keys'
+ 'insert-sheet','table-actions','nested-keyboard-actions','numbers','keys'
 ])assert.ok(unique.has(expected),'Missing canonical control: '+expected);
 
 for(const forbidden of [
  'quadrat-preview','table-controls','cartouche-controls','insert-placement',
- 'insert-object-width','insert-object-y','insert-glyph-space',
+ 'insert-object-width','insert-object-y','insert-glyph-space','insert-glyph-numbers','insert-glyph-keys','insert-glyph-keyboard','insert-cartouche-words','insert-table-cell-input',
  'nested-horizontal','nested-vertical','nested-float','clipart-horizontal'
 ])assert.ok(!unique.has(forbidden),'Retired control reintroduced: '+forbidden);
 

@@ -181,10 +181,7 @@ try{
   await page.locator('#insert-table').click();
   await page.locator('#insert-dialog-backdrop').waitFor({state:'visible'});
   await page.locator('#insert-sheet-confirm').waitFor({state:'visible'});
-  assert.equal(await page.locator('#insert-glyph-tabs button').count(),4,
-    'Nested input uses the same four sign pages');
-  assert.equal(await page.locator('#insert-glyph-numbers .numkey').count(),15,
-    'Nested input keeps all Egyptian numerals on the first row');
+  assert.equal(await page.locator('#insert-glyph-keyboard').count(),0);
   await page.waitForFunction(()=>!document.getElementById('insert-sheet-confirm').disabled,
     null,{timeout:90000});
   await page.locator('#insert-sheet-confirm').click();
@@ -202,7 +199,7 @@ try{
   assert.equal(await table.locator('.table-cell-view').count(),4);
   const actualWidth=await table.evaluate(el=>el.getBoundingClientRect().width);
   const inkColumnWidth=await page.locator('.word').first().evaluate(el=>el.getBoundingClientRect().width);
-  assert.ok(actualWidth>=inkColumnWidth*9,'Table remains readable');
+  assert.ok(actualWidth>=inkColumnWidth&&actualWidth<inkColumnWidth*4,'Blank table fits current writing size');
   await page.locator('#wordcount').click();
   await table.locator('.table-cell-view').first().click();
   await page.locator('#keyboard-panel').waitFor({state:'visible'});
@@ -235,11 +232,6 @@ try{
 
   await page.locator('#format-toggle').click();
   await page.locator('#insert-cartouche').click();
-  await page.locator('input[name="insert-cartouche-direction"][value="horizontal"]').check();
-  await page.waitForFunction(()=>!document.getElementById('insert-sheet-confirm').disabled,
-    null,{timeout:90000});
-  await page.locator('#insert-sheet-confirm').click();
-  await page.locator('#insert-dialog-backdrop').waitFor({state:'hidden'});
   await page.locator('.cartouche-object').first().waitFor({state:'visible',timeout:90000});
   await page.locator('.cartouche-object').first().click();
   await page.locator('#keyboard-panel').waitFor({state:'visible'});
@@ -247,10 +239,9 @@ try{
   await page.locator('#keyboard-panel').waitFor({state:'hidden'});
   await page.locator('#object-quick-actions').waitFor({state:'visible'});
   await page.locator('#object-action-edit').click();
-  await page.locator('#insert-screen-cartouche').waitFor({state:'visible'});
-  assert.equal(await page.locator('input[name="insert-cartouche-direction"]:checked').inputValue(),
-    'horizontal','The contextual Edit action preserves cartouche orientation');
-  await page.locator('#insert-sheet-cancel').click();
+  await page.locator('#keyboard-panel').waitFor({state:'visible'});
+  assert.equal(await page.locator('#insert-dialog-backdrop').isVisible(),false);
+  await page.locator('#wordcount').click();
 
   await page.locator('#format-toggle').click();
   await page.locator('#insert-image').click();
@@ -274,20 +265,7 @@ try{
   await page.locator('#insert-table-rows').dispatchEvent('change');
   await page.locator('#insert-table-columns').fill('4');
   await page.locator('#insert-table-columns').dispatchEvent('change');
-  await page.locator('#insert-table-border').selectOption('dashed');
-  await page.locator('#insert-table-color').fill('#217acc');
-  await page.locator('#insert-table-line').fill('1');
-  await page.locator('#insert-table-line').dispatchEvent('change');
-  await page.waitForFunction(()=>!document.getElementById('insert-sheet-confirm').disabled,
-    null,{timeout:90000});
-  console.log('TABLE_REQUESTED_UI',JSON.stringify(await page.evaluate(()=>({
-    rows:document.getElementById('insert-table-rows').value,
-    columns:document.getElementById('insert-table-columns').value,
-    border:document.getElementById('insert-table-border').value,
-    color:document.getElementById('insert-table-color').value,
-    thickness:document.getElementById('insert-table-line').value,
-    status:document.getElementById('insert-preview-status').textContent
-  }))));
+  await page.waitForFunction(()=>!document.getElementById('insert-sheet-confirm').disabled);
   await page.locator('#insert-sheet-confirm').click();
   try{
    await page.locator('#insert-dialog-backdrop').waitFor({state:'hidden',timeout:30000});
@@ -332,9 +310,7 @@ try{
   assert.equal(tables.length,2,'Both existing and configured tables persist');
   assert.equal(tables.at(-1).rows,3);
   assert.equal(tables.at(-1).cols,4);
-  assert.equal(tables.at(-1).style.border_style,'dashed');
-  assert.equal(tables.at(-1).style.border_color,'#217acc');
-  assert.equal(tables.at(-1).style.border_width_mm,1);
+
   assert.deepEqual(errors,[],'Browser page errors');
   console.log('PASS: mobile create → type → preview → insert → leave → reload → reopen');
 }catch(error){

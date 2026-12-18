@@ -27,11 +27,6 @@ for(const [label,browserType,width,height] of [
   await page.locator('#editor-screen').waitFor({state:'visible'});
   await page.locator('#format-toggle').click();
   await page.locator('#insert-cartouche').click();
-  await page.locator('input[name="insert-cartouche-direction"][value="horizontal"]').check();
-  await page.waitForFunction(()=>!document.getElementById('insert-sheet-confirm')?.disabled,
-   null,{timeout:90000});
-  await page.locator('#insert-sheet-confirm').click();
-  await page.locator('#insert-dialog-backdrop').waitFor({state:'hidden'});
   const cart=page.locator('.cartouche-object').first();
   await cart.waitFor({state:'visible',timeout:90000});
   const at=await cart.boundingBox();
@@ -60,12 +55,10 @@ for(const [label,browserType,width,height] of [
   await page.locator('#keyboard-panel').waitFor({state:'hidden'});
   await page.locator('#object-quick-actions').waitFor({state:'visible'});
   await page.locator('#object-action-edit').click();
-  await page.locator('#insert-screen-cartouche').waitFor({state:'visible',timeout:30000});
-  assert.equal(await page.locator('input[name="insert-cartouche-direction"]:checked').inputValue(),
-   'horizontal','Editing must preserve the existing cartouche orientation');
-  await page.locator('#insert-sheet-cancel').click();
-  await page.locator('#insert-dialog-backdrop').waitFor({state:'hidden'});
-  assert.equal(await cart.count(),1,'Cancel must preserve cartouche and text');
+  await page.locator('#keyboard-panel').waitFor({state:'visible'});
+  assert.equal(await page.locator('#insert-dialog-backdrop').isVisible(),false);
+  await page.locator('#wordcount').click();
+  assert.equal(await cart.count(),1);
   await page.locator('#object-quick-actions').waitFor({state:'visible'});
   await page.locator('#object-action-copy').click();
   await page.locator('#object-action-delete').click();

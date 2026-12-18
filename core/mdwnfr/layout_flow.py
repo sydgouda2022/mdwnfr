@@ -26,7 +26,6 @@ from .layout_geometry import (
     _logical_auto_flip,
     _physical_auto_flip,
     _quadrat_object_payload,
-    _table_width,
     column_width_mm,
     fixed_page_column_grid,
     linked_text_conflict,
@@ -467,9 +466,9 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                                          geometry['terminal_end'],geometry['stroke_mm'])
             return [(iw,ih,{'mask':mask},geometry)]
         if kind=='table':
-            iw = _table_width(item, width, capacity)
             try:
-                geo = typeset_table(item,width,iw,None,metrics,doc['direction'])
+                geo = typeset_table(item,width,capacity*width if capacity is not None else None,
+                                    None,metrics,doc['direction'])
                 fragments = paginate_table(geo,usable_height)
                 if register_projection and len(fragments)>1:
                     raise TableError('Table cannot split across a local register; enlarge the register or reduce the table')

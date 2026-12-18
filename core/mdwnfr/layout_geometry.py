@@ -21,7 +21,6 @@ from .silhouette import (
     free_sectors,
 )
 from .stage import stage_active
-from .tables import TableError
 
 MARGIN_MM = 18.0
 PT_TO_MM = 25.4 / 72.0
@@ -200,26 +199,6 @@ def fixed_page_column_grid(usable_width:float,nominal_width:float)->tuple[int,fl
 
 def column_width_mm(font_size_pt: float) -> float:
     return float(font_size_pt) * PT_TO_MM * 2.0
-
-
-def _table_width(item: dict, width: float, capacity: int | None) -> float:
-    """Resolve the same physical table width for layout and visible detail.
-
-    Paper is bounded by whole lanes. A continuous papyrus can have a table
-    that ends between lanes, including the default three-column width.
-    """
-    ncols = len(item["rows"][0])
-    desired = item.get("width_mm")
-    if desired is None:
-        target = 10 * width if capacity is None else min(capacity * width * .40, 14 * width)
-        desired = max(ncols * max(width * 3.5, 14.0), target)
-    maximum = desired if capacity is None else capacity * width
-    if ncols * 6 > maximum + 1e-8:
-        raise TableError("Too many table columns for this writing frame")
-    if capacity is None:
-        return desired
-    lanes = ceil((min(max(ncols * 6, desired), maximum) - 1e-8) / width)
-    return min(maximum, lanes * width)
 
 
 def _art_x(column_x: float, column_width: float, image_width: float,

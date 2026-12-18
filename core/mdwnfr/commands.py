@@ -17,8 +17,8 @@ TABLE_CHANGES = (
     "set_table_cell", "table_insert_row", "table_delete_row",
     "table_insert_column", "table_delete_column", "set_table_width",
 )
-TABLE_EDITS = (*TABLE_CHANGES, "set_table_spec", "replace_table")
-CARTOUCHE_EDITS = ("set_cartouche_orientation", "set_cartouche_words", "replace_cartouche")
+TABLE_EDITS = ("edit_table_words", *TABLE_CHANGES, "set_table_spec", "replace_table")
+CARTOUCHE_EDITS = ("edit_cartouche_words", "set_cartouche_orientation", "set_cartouche_words", "replace_cartouche")
 REGISTER_EDITS = ("replace_register", "append_register_word", "edit_register")
 ITEM_UPDATES = (
     "replace_signs", "set_word_style", "set_clipart", "set_image", "set_nested_position",
