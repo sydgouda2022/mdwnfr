@@ -163,6 +163,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
     origin_cache = {}
     slot = len(columns)  # restart only at certified complete text-only lanes
     pending = []             # (object, quadrat, y) in one reading-order lane
+    trailing_frames = []     # (column seed, obstacle index) since last word
     adaptive=papyrus and doc.get('style_profile') is not None
     variants={}              # chosen row plans for this lane only
     lane_start = top
@@ -184,6 +185,46 @@ def _layout(doc: dict, glyph_metrics: dict | None,
         word_ink_by_slot = {}
         origin_cache.clear()
 
+    def align_trailing_frames():
+        """Move a closing run of inline names as a unit, keeping its text rigid.
+
+        The word compositor will distribute the released space above the run.
+        Leave manually placed objects alone and never move through other ink.
+        """
+        shift = bottom - lane_cursor
+        if shift <= 1e-7:
+            return None
+        moving = {index for _, index in trailing_frames}
+        first = obstacles[trailing_frames[0][1]]
+        left, right, start = first[4], first[4] + first[2], first[6]
+
+        def in_path(x, y, w, h):
+            return (x < right + gap and x + w > left - gap
+                    and y < bottom + gap and y + h > start - gap)
+
+        # Use the full swept rectangle, including the clearance on each side.
+        # Contact with a protected illustration keeps the old placement.
+        if any(in_path(x,y,w,h) for i,(_,_,w,h,x,_,y) in enumerate(obstacles)
+               if i not in moving):
+            return None
+        if any(in_path(*box) for box in _anchor_word_ink(
+                word_ink_by_slot, left, right-left, gap, width)):
+            return None
+
+        for seed, index in trailing_frames:
+            obstacle = obstacles[index]
+            y = obstacle[6] + shift
+            obstacles[index] = (*obstacle[:6], y)
+            seed['text_top'] = round(y, 5)
+            seed['text_bottom'] = round(y + obstacle[3], 5)
+            pos = seed['placements'][0]
+            if compact:
+                seed['placements'][0] = (pos[0], round(y, 5), *pos[2:])
+            else:
+                pos['y'] = round(y, 5)
+        origin_cache.clear()
+        return start + shift - gap
+
     def finish_lane(overflow=False):
         """Justify each uninterrupted text sector without crossing artwork.
 
@@ -194,6 +235,12 @@ def _layout(doc: dict, glyph_metrics: dict | None,
         whitespace budget, preserving sign size and document order.
         """
         nonlocal pending, slot, lane_cursor
+        text_limit = bottom
+        if overflow and pending and trailing_frames:
+            limit = align_trailing_frames()
+            if limit is not None:
+                text_limit = limit
+        trailing_frames.clear()
         if not pending:
             return
         left = slot * width
@@ -250,7 +297,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
         for index, entries in enumerate(sectors):
             # No glyph in one sector may consume the next sector's origin.
             bound = (sectors[index + 1][0][2] if index + 1 < len(sectors)
-                     else bottom)
+                     else text_limit)
             final_quadrat = entries[-1][1]
             final_ink = (entries[-1][2] + final_quadrat.height -
                          final_quadrat.flexible_gaps[-1])
@@ -333,6 +380,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
         if pending:
             finish_lane(overflow)
         else:
+            trailing_frames.clear()
             # An enclosure can fill a lane without any ordinary words.
             columns.append({'placements':[],'kind':'words','span':1,
                             'text_top':top,'text_bottom':top})
@@ -398,7 +446,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                     origin=first_origin(candidate,item,lane_cursor)
                     if origin is not None and (chosen is None or origin<chosen-gap+1e-6):
                         choices.append((cost,origin,abs(candidate.height-shape.height),0,code,candidate,None))
-                if pending and pending[-1][0]['id'] not in variants:
+                if pending and not trailing_frames and pending[-1][0]['id'] not in variants:
                     previous,old,old_y=pending[-1]
                     # Only the immediately preceding word in this same lane
                     # may be regrouped; preserve its origin and all prior words.
@@ -418,6 +466,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                         variants[previous['id']]=list(code)
             if chosen is not None:
                 if plan is not None:variants[item['id']]=list(plan)
+                trailing_frames.clear()
                 pending.append((item,chosen_shape,round(chosen,5)))
                 lane_cursor=round(chosen+chosen_shape.height,5)
                 return
@@ -425,7 +474,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                 # If the incoming whole word cannot fit, prefer a legitimate
                 # expansion of the last word over arbitrary whitespace. Keep
                 # its origin and never cross the actual obstacle boundary.
-                if adaptive:
+                if adaptive and not trailing_frames:
                     previous,old,old_y=pending[-1]
                     if previous['id'] not in variants:
                         choices=[(cost,candidate.height-old.height,code,candidate)
@@ -763,6 +812,8 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                 reserved.setdefault(item['id'],[]).append((anchor,seed))
                 reserved_obstacles.append(new_obstacle)
             stats['computed_columns']+=1
+            if inline:
+                trailing_frames.append((seed, len(obstacles)))
             obstacles.append(new_obstacle)
             origin_cache.clear()
             # Keep pending quadrats, current slot and their natural y cursor.

@@ -66,6 +66,25 @@ for(const [engine,width,height] of [[chromium,390,844],[webkit,1024,768]]){
   await frames(4);
   await paste('𓅃𓅆 𓇋𓏠𓈖 𓅓𓏏');
   await frames(7);
+
+  // A long following word wraps. The fitted name and both adjacent rules
+  // must now reach the same baseline as the other complete columns.
+  await find('#library').click();
+  await find('#create-document').click();
+  await find('#pages .paper').first().waitFor();
+  await paste('𓅓 '.repeat(108)+'𓇋𓏠𓈖𓏏𓅱𓏏𓋹 '+'𓅓'.repeat(7)+' 𓅓'.repeat(72));
+  await frames(1);
+  const result=await find('#pages .cartouche-object').evaluate(frame=>{
+   const page=frame.closest('.paper');
+   const unit=parseFloat(page.style.height)/300;
+   const end=node=>(parseFloat(node.style.top)+parseFloat(node.style.height))/unit;
+   const center=node=>parseFloat(node.style.left)+parseFloat(node.style.width)/2;
+   const nearest=[...page.querySelectorAll('.divider-line')].sort((a,b)=>
+    Math.abs(center(a)-center(frame))-Math.abs(center(b)-center(frame))).slice(0,2);
+   return {end:end(frame),edges:nearest.map(end),sides:nearest.map(n=>Math.sign(center(n)-center(frame))).sort()};
+  });
+  assert.deepEqual(result.sides,[-1,1]);
+  for(const end of [result.end,...result.edges])assert.ok(Math.abs(end-282)<0.01,JSON.stringify(result));
   assert.deepEqual(errors,[]);
   console.log('PASS',engine.name(),width,'suggestion, paste, history, overrides, scan, custom name and reload');
  }finally{await browser.close();}
