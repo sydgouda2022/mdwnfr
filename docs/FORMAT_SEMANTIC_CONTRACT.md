@@ -142,6 +142,8 @@ The name reads from the rounded end toward the straight bar. Vertical names read
 
 An independent vertical cartouche fits in one writing column, including the outline and closing bar. It follows the preceding word and moves intact to the next column when necessary. New cartouches are vertical, inserted directly into the stream and automatically grow or shrink at the active text size. Levels use their own grid. Legacy horizontal records remain readable. No separate cartouche keyboard, orientation selector, or resize handle remains. Tables use content-sized rows and columns and share the same keyboard in each cell. Structural edits are contextual to the selected cell; the initial insertion asks only for row and column counts.
 
+When a following word or name wraps, a completed column ending in one or more inline cartouches distributes the remaining space through the preceding writing. The frames move together so the last bar reaches the lower writing boundary. Their contents and internal spacing stay fixed. An unfinished column keeps natural spacing. Protected artwork and manually positioned enclosures keep their anchors.
+
 On ruled surfaces the frame counts as occupied writing for its full height. Shared dividers continue alongside it wherever adjacent columns contain writing. Unruled styles and empty neighboring columns acquire no extra rules. Horizontal enclosures and explicitly linked compositions retain their own placement rules.
 
 ## Automatic cartouches

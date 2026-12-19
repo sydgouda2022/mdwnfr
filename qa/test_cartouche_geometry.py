@@ -71,6 +71,69 @@ class JoinedCartoucheGeometryTests(unittest.TestCase):
                                  and r['y2'] >= entry['y']+entry['height']]
                         self.assertLess(entry['width_mm']+stroke+rule['thickness_mm'], width)
 
+    def test_wrapped_word_justifies_the_run_above_an_inline_name(self):
+        for direction in ('rtl', 'ltr'):
+            with self.subTest(direction=direction):
+                doc = new_document('Column end', direction, 'papyrus', 16)
+                doc['style_profile'] = default_style_profile()
+                seal = cartouche('vertical', [list('𓇋𓏠𓈖𓏏𓅱𓏏𓋹')])
+                preceding = [word(['𓅓']) for _ in range(63)]
+                doc['items'] = preceding + [seal]
+
+                def placements(page):
+                    return {p['id']:p for c in page['columns'] for p in c['placements']}
+
+                # No following word yet. The unfinished column must stay natural.
+                natural = placements(layout_document(doc)['pages'][0])
+                original = natural[seal['id']]
+                self.assertLess(original['y'] + original['height'], 270)
+                following = word(['𓅓']*5)
+                doc['items'] += [following] + [word(['𓅓']) for _ in range(56)]
+                layout = layout_document(doc)
+                page = layout['pages'][0]
+                by_id = placements(page)
+                entry = by_id[seal['id']]
+                bottom = page['height'] - layout['margins_mm']['bottom']
+                self.assertAlmostEqual(entry['y'] + entry['height'], bottom, places=4)
+                self.assertEqual(entry['cartouche'], original['cartouche'])
+                self.assertEqual(by_id[following['id']]['y'], layout['margins_mm']['top'])
+                prior = [by_id[w['id']] for w in preceding[-10:]]
+                # No hole above the frame and no resizing of the preceding glyphs.
+                steps = [b['y'] - a['y'] for a,b in zip(prior,prior[1:])]
+                self.assertLess(max(steps)-min(steps), .0001)
+                self.assertGreater(steps[0], natural[preceding[-1]['id']]['y']
+                                   - natural[preceding[-2]['id']]['y'])
+                self.assertLess(entry['y'] - prior[-1]['y'], max(steps)+.0001)
+                self.assertEqual(prior[-1]['quadrat']['signs'], natural[preceding[-1]['id']]['quadrat']['signs'])
+                for edge in (prior[-1]['x'], prior[-1]['x']+layout['column_width_mm']):
+                    rule, = [r for r in page['dividers'] if abs(r['x']-edge)<1e-4]
+                    self.assertAlmostEqual(rule['y2'],bottom,places=4)
+                compact, _ = LayoutSession(compact=True).calculate(doc)
+                expanded = expand_compact_layout(compact, {i['id']:i for i in doc['items']})
+                self.assertEqual(page['dividers'],expanded['pages'][0]['dividers'])
+                self.assertEqual(entry,placements(expanded['pages'][0])[seal['id']])
+                printed = [placements(s['page'])[seal['id']] for s in print_plan(layout)['sheets']
+                           if seal['id'] in placements(s['page'])]
+                self.assertEqual([p['y'] for p in printed],[entry['y']])
+                # A small replacement fits below the original frame again.
+                doc['items'] = preceding + [seal,word(['𓅓'])]
+                reopened = placements(layout_document(doc)['pages'][0])
+                self.assertEqual(reopened[seal['id']]['y'],original['y'])
+
+    def test_consecutive_inline_names_end_a_level_as_a_rigid_group(self):
+        frames = [cartouche('vertical', [list('𓇋𓏠𓈖𓏏𓅱𓏏𓋹')]) for _ in range(2)]
+        level = register(150,items=[word(['𓅓']) for _ in range(101)]+frames)
+        def names():
+            return [c['placements'][0] for c in typeset_register(level)['columns']
+                    if c['kind']=='cartouche']
+        before = names()
+        level['items'].append(word(['𓅓']*5))
+        after = names()
+        self.assertLess(before[-1]['y'],after[-1]['y'])
+        self.assertAlmostEqual(after[-1]['y']+after[-1]['height'],142.5,places=4)
+        self.assertAlmostEqual(after[0]['y']-before[0]['y'],after[1]['y']-before[1]['y'],places=4)
+        self.assertEqual([p['cartouche'] for p in before],[p['cartouche'] for p in after])
+
     def test_print_keeps_name_with_text_after_artwork_forces_reflow(self):
         for direction in ('rtl', 'ltr'):
             doc = new_document('Reflow', direction, 'papyrus', 16)
