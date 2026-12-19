@@ -28,7 +28,7 @@ for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
    const insert=async(kind)=>{
     if(!await page.locator('#format-panel').isVisible())await page.locator('#format-toggle').click();
     await page.locator('#insert-'+kind).click();
-    if(kind==='register'){
+    if(kind==='register'||kind==='cartouche'){
      await waitPersist(d=>d.items.some(o=>o.type===kind));
      return;
     }
@@ -52,6 +52,19 @@ for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
     await node.waitFor({state:'visible',timeout:90000});
     if(kind==='table')await node.locator('.table-cell-view').first().click();
     else await node.click();
+    if(kind==='table'||kind==='cartouche'){
+     // Content-fitted writing surfaces use the same keyboard as ordinary words.
+     await page.locator('#keyboard-panel').waitFor({state:'visible'});
+     assert.equal(await page.locator('#insert-dialog-backdrop').isVisible(),false);
+     assert.equal(await node.locator('.art-resize,.art-move').count(),0);
+     await page.locator('#wordcount').click();
+     await page.locator('#keyboard-panel').waitFor({state:'hidden'});
+     assert.equal(await node.locator('.art-resize,.art-move').count(),0);
+     assert.equal(await page.locator('#linked-resize-handle').isVisible(),false);
+     assert.equal((await saved()).revision,doc.revision,'Selecting a writing surface must not change its contents');
+     console.log('PASS:',name,width,kind,'direct writing without manual resize grips');
+     continue;
+    }
     // Format floats over the page; dismiss it before direct manipulation.
     if(await page.locator('#format-panel').isVisible())
      await page.locator('#wordcount').click();
@@ -62,7 +75,7 @@ for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
     // Playwright-visible element need not be inside the touchable viewport.
     await handle.scrollIntoViewIfNeeded({timeout:30000});
     await page.waitForTimeout(180);
-    const previous=kind==='cartouche'?(obj.enclosure_padding_mm||0):(obj.width_mm||0);
+    const previous=obj.width_mm||0;
     let rect,x,y,hit;
     for(let attempt=0;attempt<4;attempt++){
      rect=await handle.boundingBox();
@@ -99,7 +112,7 @@ for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
     }).slice(0,1000));
     const updated=await waitPersist(d=>{
      const o=d.items.find(v=>v.id===obj.id);
-     return (kind==='cartouche'?(o?.enclosure_padding_mm||0):(o?.width_mm||0))>previous;
+     return (o?.width_mm||0)>previous;
     });
     assert.ok(updated.items.find(o=>o.id===obj.id),'Object ID must be stable');
     if(kind==='register'){
@@ -152,9 +165,7 @@ for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
      kind+' pointercancel must not change object geometry or identity');
     assert.equal(await page.locator('.draft-page-layer').count(),0,
      kind+' pointercancel must remove any transient preview');
-    // Every embedded object has a deliberate, finger-sized moving grip.
-    // This matters for tables: editable cells cover the entire object body,
-    // so grabbing the word cells must not be the only way to move the table.
+    // Artwork and Levels retain their finger-sized move grips.
     const mover=page.locator('[data-id="'+obj.id+'"] .art-move').first();
     await mover.waitFor({state:'visible',timeout:90000});
     const moveTarget=await mover.boundingBox();
