@@ -50,6 +50,13 @@ def handle(request: dict) -> dict:
         return _document_session.edit(request["action"])
     if name=="session_history":
         return _document_session.history(request["direction"])
+    if name=="word_xml":
+        from .external_import import word_xml
+        return {"xml":word_xml(request["data"])}
+    if name=="convert_document":
+        from .external_import import convert
+        document = handle({"method":"new","name":request["name"]})["document"]
+        return {"document":convert(document,request)}
     if name=="new":
         document = new_document(request.get("name","Untitled"), surface="papyrus")
         document["style_profile"] = default_style_profile()

@@ -68,7 +68,7 @@ visual issue on every device. This table supersedes earlier feature choices.
 | F38–F40 | Keep color validation and empty-selection feedback. Check native picker behavior on physical devices. |
 | F41–F42 | Keep provisional style status and derived direction. Review period rules before adding selectors. |
 | F43–F44 | Confirm distinct insertion icons and input-neutral empty-state text in visual review. |
-| F45 | Linked browser acceptance checks changed and no-op feedback. Eight drawings have provisional measurements. Review the remaining artwork and reference scenes. |
+| F45 | Linked browser acceptance checks changed and no-op feedback. 49 drawings have provisional measurements. Group scale and placement pass the scene tests. Review the remaining artwork and reference scenes. |
 | F46–F48 | Verify personal deletion, empty artwork results and loading feedback in desktop and tablet review. |
 
 ## Retired editor paths

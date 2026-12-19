@@ -23,7 +23,7 @@ from .geometry import (
     default_style_profile,
     validate_style_profile,
 )
-from .tables import MAX_COLS, MAX_ROWS, cell, cell_at, table, validate_table
+from .tables import MAX_COLS, MAX_ROWS, cell, cell_at, shift_references, table, validate_table
 
 
 def insert_register(document: dict, items: list[dict], action: dict) -> None:
@@ -266,6 +266,8 @@ def edit_table(items: list[dict], action: dict) -> None:
                 raise DocumentError("Cannot remove final table column")
             for row in rows:
                 row.pop(pos)
+    if op in ('table_insert_row','table_delete_row','table_insert_column','table_delete_column'):
+        shift_references(rows, 0 if op.endswith('_row') else 1, pos, op.startswith('table_insert_'))
     validate_table(obj)
     items[idx] = obj
 
@@ -308,6 +310,16 @@ def edit_nested_words(items: list[dict], action: dict) -> None:
     index = len(words) if target_id is None else _locate(words, target_id)
     if index < 0:
         raise DocumentError("Selected nested word no longer exists")
+    count = int(target_id is not None)
+    if "index" in action:
+        index = action["index"]
+        selected = action.get("selected_ids")
+        if (type(index) is not int or not 0 <= index <= len(words)
+                or not isinstance(selected, list) or len(selected) > len(words)
+                or [w["id"] for w in words[index:index+len(selected)]] != selected
+                or target_id != (selected[0] if selected else None)):
+            raise DocumentError("The selected word range has changed")
+        count = len(selected)
     entries = action.get("words")
     if not isinstance(entries, list) or len(entries) > 128:
         raise DocumentError("Invalid nested word edit")
@@ -315,14 +327,14 @@ def edit_nested_words(items: list[dict], action: dict) -> None:
     for j, entry in enumerate(entries):
         if not isinstance(entry, dict):
             raise DocumentError("Invalid nested word")
-        existing = words[index] if target_id is not None and j == 0 and len(entries) == 1 else None
+        existing = words[index+j] if count == len(entries) else None
         w = replace_nested_word(existing, entry.get("signs"))
         for key in ("color", "bold", "lexicon_ref"):
             if key in entry:
                 w[key] = entry[key]
         validate_cartouche_word(w)
         replacement.append(w)
-    words[index:index + (target_id is not None)] = replacement
+    words[index:index + count] = replacement
     if kind == "table":
         validate_table(obj)
     else:

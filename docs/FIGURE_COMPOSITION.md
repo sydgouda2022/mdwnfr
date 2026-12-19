@@ -6,6 +6,15 @@ Choose a body scale in local grid squares and a placement, then press
 geometry and captions together. Undo once to restore the scene with those
 choices still pending. Undo the earlier Format edits to remove the choices.
 
+When at least two independent calibrated figures are available in the active
+writing area, **Format → Group figures** lists them in reading order. Select
+any subset (or Select all), set a shared body scale and placement, and confirm.
+The selected figures' individual choices are replaced together in one undoable
+transaction. Then press Adjust. Unselected figures keep their choices, even when
+they depict the same person. The list is limited to the current document or
+entered Level. Figures linked to another owner still use the individual controls.
+The size of a figure is independent of its narrative rank.
+
 A manual resize cancels the request. A vertical drag releases the line
 while keeping the chosen scale. Horizontal movement and facing edits keep
 the line. Existing artwork without a request keeps its original sizing
@@ -20,7 +29,7 @@ all matter.
 
 | Count | Context and measurement | Current use |
 | --- | --- | --- |
-| 18 | Middle Kingdom examples measure a standing body from soles to hairline. The seated comparison uses 14. | The 18/14 ratio gives a provisional standing equivalent for seated Tefnut. |
+| 18 | Middle Kingdom examples measure a standing body from soles to hairline. The seated comparison uses 14. | The 18/14 ratio gives a provisional standing equivalent for the seated drawings. |
 | 20 | The Amarna system changes the proportions of a standing figure. | No Amarna preset. The application's existing 20-row writing grid is a separate engineering choice. |
 | 21 | The Twenty-fifth Dynasty system uses the upper eyelid as its upper endpoint. | No automatic conversion to a hairline or writing grid. |
 
@@ -44,20 +53,65 @@ custom and unprofiled snapshots alone.
 The coordinates below are estimates from visual inspection of the original
 480-pixel PNGs in web/artwork. Count down from the top. The upper boundary
 uses the visible forehead or headdress edge as a hairline proxy. The eye
-coordinate is the drawn eye center. The ground is the sole, above the
-plinth for Osiris. Baked-in crowns, staffs and seats stay in the same image.
+coordinate is the drawn eye center. The ground is the sole, above a plinth where present. Baked-in crowns, staffs and seats stay in the same image.
 The body calculation excludes their extra height.
+The 49 available calibrations below are drawing-specific estimates, including
+41 added after the original eight. Complex, kneeling, composite or nonhuman
+drawings and those without legible anatomical anchors remain uncalibrated.
+These coordinates do not establish historical rules or certify the accuracy
+of the artwork.
 
 | Drawing | Pose | Upper boundary | Eye | Ground |
 | --- | --- | ---: | ---: | ---: |
 | Amun | standing | 149 | 156 | 477 |
 | Amun-Ra | standing | 89 | 100 | 477 |
-| Horus, anthropomorphic | standing | 80 | 91 | 477 |
+| Amunet | standing | 98 | 105 | 477 |
+| Anput | standing | 108 | 115 | 477 |
+| Anuket | standing | 104 | 111 | 477 |
+| Atum | standing | 89 | 99 | 477 |
+| Bastet | standing | 90 | 101 | 477 |
+| Bat | standing | 98 | 105 | 477 |
+| Geb | standing | 67 | 76 | 477 |
+| Hapi — With Offerings | standing | 95 | 103 | 477 |
+| Hathor | standing | 96 | 105 | 474 |
+| Hathor — Horned Form | standing | 125 | 131 | 477 |
+| Hathor — Mistress of the West | standing | 98 | 105 | 477 |
+| Horus — Falcon-Headed Form | standing | 80 | 91 | 477 |
+| Imhotep | standing | 31 | 42 | 477 |
 | Isis | standing | 88 | 102 | 477 |
+| Khnum | standing | 25 | 34 | 475 |
+| Khonsu | standing | 80 | 87 | 444 |
+| Khonsu — Falcon Form | standing | 86 | 99 | 477 |
+| Maahes | standing | 47 | 57 | 477 |
 | Maat | standing | 84 | 98 | 477 |
+| Maat — Alternate Form | standing | 73 | 80 | 477 |
+| Menhit | standing | 91 | 100 | 477 |
+| Min | standing | 136 | 141 | 450 |
+| Montu | standing | 139 | 151 | 477 |
+| Mut | standing | 100 | 108 | 477 |
+| Nefertem — Lion-Headed | standing | 88 | 99 | 477 |
+| Nefertum | standing | 100 | 108 | 477 |
+| Neith | standing | 99 | 105 | 477 |
+| Nekhbet — Woman Form | standing | 100 | 108 | 477 |
+| Neper | standing | 27 | 37 | 477 |
+| Nephthys | standing | 85 | 92 | 477 |
+| Nut | standing | 63 | 70 | 477 |
 | Osiris | standing | 79 | 90 | 460 |
+| Osiris — Black Form | seated | 121 | 131 | 474 |
+| Pakhet | standing | 93 | 103 | 477 |
 | Ptah | standing | 26 | 38 | 477 |
-| Tefnut | seated | 93 | 103 | 476 |
+| Ptah–Tatenen–Osiris | seated | 106 | 114 | 433 |
+| Satis | standing | 91 | 98 | 477 |
+| Sekhmet | standing | 74 | 85 | 477 |
+| Serket | standing | 81 | 88 | 477 |
+| Set | standing | 56 | 66 | 477 |
+| Shu | standing | 118 | 126 | 477 |
+| Sobek | standing | 122 | 129 | 477 |
+| Tatenen | standing | 117 | 124 | 477 |
+| Tefnut | standing | 93 | 100 | 477 |
+| Tefnut — Seated | seated | 93 | 103 | 476 |
+| Thoth | standing | 8 | 18 | 475 |
+| Wosret | standing | 138 | 145 | 477 |
 
 The [profile registry](../core/mdwnfr/figures.py) pins the PNG digest for
 each row. The portable snapshot's actual PNG hash must match. Preserve
@@ -85,12 +139,14 @@ separates unchanged protected and unmeasured artwork by scope path.
 A repeat without a change leaves the revision untouched.
 
 [Engine tests](../qa/test_figure_composition.py) exercise both reading
-directions, 42 equal figures, seated and crowned figures, platform and eye
-alignment, a larger central figure, smaller attendant, fixed captive,
+directions, 42 equal figures, all 49 calibrated drawings together at a shared
+body scale with ground, platform and eye alignment, seated and crowned figures,
+a larger central figure, smaller attendant, fixed captive,
 speaker and annotated object. The role tests use geometric stand-ins.
 The annotation keeps a safe, explicit anchor outside the protected silhouette.
 The suite covers import, print planning, nested styles, failed child rollback,
 manual overrides, layout replay and undo. [Browser tests](../qa/test_figure_browser.mjs)
 exercise the controls and rendered bounds. Authentic judge, king, servant
 and captive drawings and independent visual approval of the seven scenes
-remain open.
+remain open. The group controls are also exercised in a Level across browser
+engines, with the main document kept outside the selection.

@@ -144,6 +144,39 @@ def ref_location(ref:str):
     return int(match.group(2))-1,ord(match.group(1))-65
 
 
+_CELL = r'[A-L](?:2[0-4]|1[0-9]|[1-9])'
+_REFERENCE = re.compile(rf'\b({_CELL})\b(?:\s*:\s*\b({_CELL})\b)?', re.I)
+
+
+def shift_references(rows, axis, index, inserting):
+    """Follow moved cells and resize ranges. Deleted targets stay broken."""
+    def encode(coords):
+        return chr(65 + coords[1]) + str(coords[0] + 1)
+
+    def adjust(match):
+        start = list(ref_location(match[1]))
+        end = list(ref_location(match[2] or match[1]))
+        lo, hi = start[axis], end[axis]
+        if lo > hi or index > hi:
+            return match[0]
+        if inserting:
+            if index <= lo:
+                start[axis] += 1
+            end[axis] += 1
+        else:
+            if index == lo == hi:
+                return '#REF!'
+            if index < lo:
+                start[axis] -= 1
+            end[axis] -= 1
+        return encode(start) + (':' + encode(end) if match[2] else '')
+
+    for row in rows:
+        for entry in row:
+            if entry['mode'] == 'formula':
+                entry['formula'] = _REFERENCE.sub(adjust, entry['formula'])
+
+
 def evaluate_table(obj:dict) -> dict[tuple[int,int],int|Fraction|str]:
     """Safe formulas with arithmetic, references, and aggregate cell ranges."""
     cache={}; active=set(); rows=obj['rows']; nrows=len(rows); ncols=len(rows[0])
@@ -151,7 +184,10 @@ def evaluate_table(obj:dict) -> dict[tuple[int,int],int|Fraction|str]:
         if not (0<=r<nrows and 0<=c<ncols):raise TableError('Cell reference outside table')
         key=(r,c)
         if key in active:raise TableError('Circular formula reference')
-        if key in cache:return cache[key]
+        if key in cache:
+            if isinstance(cache[key], str):
+                raise TableError(cache[key].removeprefix('#ERR: '))
+            return cache[key]
         if len(active)>=MAX_REFERENCE_DEPTH:
             raise TableError('Formula reference depth exceeds 32 cells')
         active.add(key)
@@ -161,6 +197,8 @@ def evaluate_table(obj:dict) -> dict[tuple[int,int],int|Fraction|str]:
                 value=text_cell_number(entry)
             else:
                 formula=entry['formula'][1:].strip().upper()
+                if '#REF!' in formula:
+                    raise TableError('Deleted cell reference (#REF!)')
                 # Spreadsheet-style A1:B3 only allowed inside aggregate functions.
                 formula=re.sub(r'\b([A-L](?:[1-9]|1[0-9]|2[0-4]))\s*:\s*([A-L](?:[1-9]|1[0-9]|2[0-4]))\b',
                                lambda m: f'RANGE("{m.group(1)}","{m.group(2)}")',formula)

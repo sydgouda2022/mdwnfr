@@ -61,6 +61,85 @@ def body(art):
 
 
 class FigureComposition(unittest.TestCase):
+    def test_all_measured_figures_share_scale_and_alignment(self):
+        for placement in ("ground", "platform", "eyes"):
+            with self.subTest(placement=placement):
+                doc = scene(*(clipart(name) for name in LANDMARKS))
+                choices = {
+                    "op": "set_figure_group", "figure_units": 6, "placement": placement,
+                    "ids": [obj["id"] for obj in doc["items"]],
+                }
+                pending = transaction(doc, choices)
+                adjusted = transaction(pending, ADJUST)
+                pos = positions(layout_document(adjusted))
+                self.assertEqual(len(pos), len(LANDMARKS))
+                for obj in adjusted["items"]:
+                    box, stage = pos[obj["id"]], obj["stage"]
+                    anchor = stage["eye_y"] if placement == "eyes" else stage["ground_y"]
+                    expected = {"ground": 267, "platform": 252, "eyes": 123.6}[placement]
+                    self.assertAlmostEqual(body(obj), 90)
+                    self.assertAlmostEqual(box["y"] + box["height"] * anchor, expected, places=4)
+                self.assertIs(transaction(adjusted, ADJUST), adjusted)
+
+    def test_group_alignment_in_both_directions(self):
+        for direction in ("ltr", "rtl"):
+            doc = scene(*(clipart(key) for key in ("thoth", "osiris-black", "amun", "min")))
+            doc["direction"] = direction
+            choices = {"op": "set_figure_group", "figure_units": 6, "placement": "eyes",
+                       "ids": [obj["id"] for obj in doc["items"]]}
+            pending = transaction(doc, choices)
+            adjusted = transaction(pending, ADJUST)
+            pos = positions(layout_document(adjusted))
+            for i, obj in enumerate(adjusted["items"]):
+                self.assertAlmostEqual(body(obj), 90)
+                self.assertEqual(obj["stage"]["importance"], doc["items"][i]["stage"]["importance"])
+                box = pos[obj["id"]]
+                self.assertAlmostEqual(box["y"] + box["height"] * obj["stage"]["eye_y"],
+                                       18 + 264 * 0.4, places=4)
+            self.assertIs(transaction(adjusted, ADJUST), adjusted)
+
+    def test_group_rejects_mixed_invalid_choices_atomically(self):
+        a, b, prop = clipart("amun"), clipart("thoth"), clipart("ankh")
+        doc = scene(a, b, prop)
+        doc["relations"] = [relation(b, a, "attached", 1, 0)]
+        session = DocumentSession()
+        session.open(doc)
+        original = deepcopy(doc)
+        command = {"op": "set_figure_group", "figure_units": 4, "placement": "ground",
+                   "ids": [a["id"]]}
+        for invalid in ({"ids": []}, {"ids": [a["id"], b["id"]]}, {"ids": [a["id"], prop["id"]]},
+                        {"ids": [a["id"], a["id"]]}, {"ids": [a["id"], "missing"]},
+                        {"figure_units": True}, {"placement": ["ground"]}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                session.edit({**command, **invalid})
+            self.assertEqual(session.document, original)
+            self.assertEqual(len(session.undo), 0)
+
+    def test_group_stays_in_its_level_and_undo_restores_individual_choices(self):
+        a, b = measured("amun", 8, "platform"), clipart("thoth", 12)
+        level = register(120, items=[a, b])
+        outside = clipart("amun")
+        doc = scene(outside, level)
+        session = DocumentSession()
+        session.open(doc)
+        group = {"op": "set_figure_group", "ids": [a["id"], b["id"]],
+                 "figure_units": 4, "placement": "ground"}
+        command = {"op": "edit_register", "id": level["id"], "path": [level["id"]],
+                   "command": group}
+        session.edit(command)
+        self.assertIsNone(session.edit(command)["change"])
+        session.edit(ADJUST)
+        changed = deepcopy(session.document["items"])
+        self.assertEqual(changed[0], outside)
+        for obj in changed[1]["items"]:
+            self.assertAlmostEqual(body(obj), 24)
+        for _ in range(2):
+            session.history("undo")
+        self.assertEqual(session.document["items"], doc["items"])
+        for _ in range(2):
+            session.history("redo")
+        self.assertEqual(session.document["items"], changed)
+
     def test_pose_crowns_platform_and_eye_line(self):
         for direction in ("rtl", "ltr"):
             doc = scene(
@@ -314,7 +393,7 @@ class FigureComposition(unittest.TestCase):
     def test_independent_level_style_survives_reopen(self):
         from mdwnfr.geometry import draft_styles
 
-        original, unruled = draft_styles()
+        original, unruled = draft_styles()[:2]
         level = register(120, items=[word(["𓏏"]) for _ in range(45)])
         doc = scene(level)
         s = DocumentSession()

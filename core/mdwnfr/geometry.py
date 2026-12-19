@@ -66,10 +66,17 @@ def default_style_profile() -> dict:
 
 
 def draft_styles() -> list[dict]:
-    """Two reversible ruling choices on the same provisional writing grid."""
+    """Writing grids are authoring choices independent of anatomical endpoints."""
     ruled = default_style_profile()
-    return [ruled, {**ruled, "id": "middle-kingdom-unruled-draft-v1",
+    styles = [ruled, {**ruled, "id": "middle-kingdom-unruled-draft-v1",
                     "name": "Middle Kingdom (draft, unruled)", "divider_policy": "none"}]
+    for rows in (18, 20, 21):
+        for policy in ("occupied-columns", "none"):
+            title = "ruled" if policy != "none" else "unruled"
+            styles.append({**ruled, "id": f"writing-{rows}-{title}-v1", "period": "custom",
+                           "status": "custom", "grid_rows": rows, "divider_policy": policy,
+                           "name": f"{rows} squares · {title}"})
+    return styles
 
 
 def validate_style_profile(profile: dict) -> None:

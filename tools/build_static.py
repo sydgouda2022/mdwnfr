@@ -9,6 +9,8 @@ ROOT=Path(__file__).resolve().parents[1]
 DEST=ROOT/'dist'
 if DEST.exists():rmtree(DEST)
 copytree(ROOT/'web',DEST,ignore=ignore_patterns('__pycache__','*.pyc','.DS_Store'))
+from pdf_assets import install_pdfjs
+install_pdfjs(ROOT, DEST)
 package = ROOT / 'core/mdwnfr'
 python_files = python_inventory(package)
 for name in python_files:

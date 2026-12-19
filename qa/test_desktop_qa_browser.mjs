@@ -16,7 +16,7 @@ for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
   await page.waitForFunction(()=>!document.getElementById('create-document').disabled,null,{timeout:180000});
   assert.equal(await page.locator('#library-state').textContent(),'Ready','Library readiness must not expose Python implementation details');
   await page.locator('#library-import-file').setInputFiles({name:'bad.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF')});
-  await page.locator('#library-error').filter({hasText:'PDF and Word import are not available'}).waitFor();
+  await page.locator('#library-error').filter({hasText:'Cannot read this PDF'}).waitFor();
   await page.locator('#library-import-file').setInputFiles({name:'bad.mdwnfr',mimeType:'application/json',buffer:Buffer.from('{broken')});
   await page.locator('#library-error').filter({hasText:'not a readable MdwNfr backup'}).waitFor();
   await page.locator('#create-document').click();

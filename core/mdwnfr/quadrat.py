@@ -324,6 +324,23 @@ def compose(signs:list[str],column_width:float,
 
 
     @lru_cache(maxsize=None)
+    def overlay_pair(i:int):
+        # V71 has the attested alternate D36 overlaid with V28. Do not
+        # infer superimposition from shape alone for arbitrary spellings.
+        if i+1 >= len(signs) or frozenset(signs[i:i+2]) != {'𓂝','𓎛'}:
+            return None
+        pair = (i,i+1)
+        scale = min((width-2*gap)/max(ratios[j]*natural_heights[j] for j in pair),
+                    GROUP_HEIGHT_RATIO*width/max(natural_heights[j] for j in pair))
+        height = scale*max(natural_heights[j] for j in pair)
+        boxes = []
+        for j in pair:
+            h = scale*natural_heights[j]
+            w = ratios[j]*h
+            boxes.append((j,(width-w)/2,(height-h)/2,w,h))
+        return height,tuple(boxes)
+
+    @lru_cache(maxsize=None)
     def small_grid(i:int,count:int):
         """Place three or four compact signs in deterministic 2x2 tabulation."""
         if count not in (3,4) or i+count>len(signs):
@@ -463,7 +480,8 @@ def compose(signs:list[str],column_width:float,
             (2,vertical_pair(index)),
             (3,small_grid(index,3)),
             (4,small_grid(index,4)),
-            (3,tall_stack(index)))):
+            (3,tall_stack(index)),
+            (2,overlay_pair(index)))):
             if layout is None:
                 continue
             if regroup is not None:
@@ -494,15 +512,17 @@ def compose(signs:list[str],column_width:float,
     heights=[h for h,_ in layouts]
     gaps=[gap for _ in heights]
     placed=[None]*len(signs)
-    categories=None
     y=0.0
     for row_indices,(row_height,positions),row_gap in zip(rows,layouts,gaps):
+        front = None
+        if len(row_indices)==2 and overlay_pair(row_indices[0]) == (row_height,positions):
+            front = max(row_indices,key=lambda j:glyph_categories()[signs[j]])
         for index,x,dy,w,h in positions:
             ink_y=y+dy
             left,bottom,right,top=bounds[signs[index]]
             em=h/(top-bottom)
             placed[index]=SignBox(signs[index],x,ink_y,w,h,em,
-                                   x-left*em,ink_y+top*em,0)
+                                   x-left*em,ink_y+top*em,int(index==front))
         y+=row_height+row_gap
     return Quadrat(width,y,tuple(placed),tuple(rows),tuple(gaps))
 

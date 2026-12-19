@@ -3,7 +3,7 @@
 import unittest
 from copy import deepcopy
 
-from mdwnfr.document import new_document, transaction, word
+from mdwnfr.document import clipart, new_document, transaction, word
 from mdwnfr.geometry import default_style_profile
 from mdwnfr.layout import layout_document
 from mdwnfr.layout_sync import LayoutDocumentSession
@@ -36,6 +36,21 @@ class CommandReplayTests(unittest.TestCase):
         self.assertEqual(editor.document, {**changed, "revision": changed["revision"] + 2})
         self.assertEqual(document, original)
         return changed
+
+    def test_group_intent_only_updates_the_chosen_figures(self):
+        doc = new_document(surface="papyrus")
+        first, second = clipart("thoth"), clipart("osiris-black")
+        first.pop("stage")  # Older artwork may lack stage metadata.
+        doc["items"] = [first, word(["𓅓"]), clipart("amun"), second]
+        command = {"op": "set_figure_group", "ids": [second["id"], first["id"]],
+                   "figure_units": 6, "placement": "eyes"}
+        changed = self.check_round_trip(doc, command)
+        self.assertIs(transaction(changed, command), changed)
+        self.assertEqual(changed["items"][1:3], doc["items"][1:3])
+        for i in (0, 3):
+            item = changed["items"][i]
+            self.assertEqual(item["width_mm"], doc["items"][i]["width_mm"])
+            self.assertEqual(item["stage"]["adjust"]["placement"], "eyes")
 
     def test_resize_table_restores_removed_cells_and_reuses_new_ids(self):
         doc = new_document(surface="papyrus")
