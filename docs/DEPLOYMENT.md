@@ -114,3 +114,12 @@ Adjust time ends at the success message. The 100 ms heap sampler measures
 the Chromium window JavaScript heap. Native allocations, worker heaps, total
 device memory and physical touch latency need separate profiling. These
 instrumented runs disable service workers to isolate editor costs.
+
+
+## PDF rendering dependency
+
+The build uses npm to obtain pdfjs-dist 5.4.624 when a verified local package
+is unavailable. The build copies only the legacy module, worker and license.
+All three SHA-256 values are pinned in tools/pdf_assets.py. The offline
+inventory and release check require both executable files. Runtime imports
+resolve on the application origin. No document is sent to the npm registry.

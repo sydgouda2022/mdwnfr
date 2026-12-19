@@ -881,3 +881,14 @@ button:disabled{opacity:.42;cursor:not-allowed}
 @media(pointer:coarse) and (min-width:720px) and (min-height:681px){
  .nested-keyboard-actions button,.table-structure-actions button{min-height:44px}
 }
+
+#import-options{width:min(390px,90vw);padding:18px;border:1px solid var(--lib-line);border-radius:18px;background:var(--lib-bg,#fff);color:inherit}
+#import-options::backdrop{background:rgb(9 28 50 / 40%)}
+#import-options h2{font-size:19px;margin:0 0 10px}
+#import-options button{display:block;width:100%;text-align:start;padding:12px;min-height:44px;border:0;border-radius:10px;background:transparent;color:inherit;font-size:16px;font-weight:600}
+#import-options button:is(:hover,:focus-visible){background:var(--lib-hover,#eaf2f8)}
+#import-options small{display:block;opacity:.8;font-size:13px;line-height:1.45;margin-top:4px;font-weight:400}
+#import-options #import-dismiss{color:var(--lib-accent,#125891);text-align:center}
+#import-progress{padding:12px;display:flex;align-items:center;justify-content:space-between}
+#import-progress[hidden]{display:none}
+#import-cancel{min-height:44px}

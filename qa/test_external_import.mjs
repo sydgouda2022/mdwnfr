@@ -31,6 +31,9 @@ for(const engine of [chromium,webkit]){
   await page.goto('http://127.0.0.1:8123/');
   const ready=()=>page.waitForFunction(()=>!document.getElementById('library-import').disabled,null,{timeout:180000});
   await ready();
+  await page.locator('#library-import').click();
+  assert.equal(await page.locator('#import-options button').count(),4);
+  await page.locator('#import-dismiss').click();
   const input=page.locator('#library-import-file');
   const stored=()=>page.evaluate(async()=>{
    const {list,load}=await import('/storage.js');

@@ -330,15 +330,42 @@ def compose(signs:list[str],column_width:float,
         if i+1 >= len(signs) or frozenset(signs[i:i+2]) != {'𓂝','𓎛'}:
             return None
         pair = (i,i+1)
-        scale = min((width-2*gap)/max(ratios[j]*natural_heights[j] for j in pair),
-                    GROUP_HEIGHT_RATIO*width/max(natural_heights[j] for j in pair))
-        height = scale*max(natural_heights[j] for j in pair)
-        boxes = []
-        for j in pair:
-            h = scale*natural_heights[j]
-            w = ratios[j]*h
-            boxes.append((j,(width-w)/2,(height-h)/2,w,h))
-        return height,tuple(boxes)
+        dimensions = [single_dimensions(j) for j in pair]
+        height = max(h for _,h in dimensions)
+        return height,tuple((j,(width-w)/2,(height-h)/2,w,h)
+                            for j,(w,h) in zip(pair,dimensions))
+
+    @lru_cache(maxsize=None)
+    def corner_insertion(i:int):
+        # Unicode chapter 11 examples, coordinates in the unmirrored font.
+        # Reserve the guest's whole rectangle and one standard gap on both
+        # axes. Scan every nearby host band to reject unsafe configurations.
+        if i+1 >= len(signs):
+            return None
+        corners = {"𓄂𓏏": "top-start", "𓆓𓀀": "bottom-start",
+                   "𓂇𓏏": "top-end", "𓅜𓏏": "bottom-end"}
+        corner = corners.get(signs[i]+signs[i+1])
+        if not corner:
+            return None
+        host_h = min(width,(width-2*gap)/ratios[i])
+        host_w = ratios[i]*host_h
+        x0 = (width-host_w)/2
+        guest_w,guest_h = single_dimensions(i+1)
+        start,top = corner.endswith("start"),corner.startswith("top")
+        for percent in range(80,19,-2):
+            w,h = guest_w*percent/100,guest_h*percent/100
+            if min(w,h)<width*.09 or w>host_w or h>host_h:
+                continue
+            x = 0 if start else host_w-w
+            y = 0 if top else host_h-h
+            for band, span in enumerate(ink_scans[signs[i]]):
+                if not span or (band+1)*host_h/64<=y-gap or band*host_h/64>=y+h+gap:
+                    continue
+                if span[1]*host_w/64>x-gap and span[0]*host_w/64<x+w+gap:
+                    break
+            else:
+                return host_h,((i,x0,0,host_w,host_h),(i+1,x0+x,y,w,h))
+        return None
 
     @lru_cache(maxsize=None)
     def small_grid(i:int,count:int):
@@ -481,8 +508,11 @@ def compose(signs:list[str],column_width:float,
             (3,small_grid(index,3)),
             (4,small_grid(index,4)),
             (3,tall_stack(index)),
-            (2,overlay_pair(index)))):
+            (2,overlay_pair(index)),
+            (2,corner_insertion(index)))):
             if layout is None:
+                continue
+            if mode == 1 and corner_insertion(index) is not None and regroup is None:
                 continue
             if regroup is not None:
                 at,selected=regroup

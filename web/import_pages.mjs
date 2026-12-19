@@ -45,10 +45,13 @@ async function readPdf(file,signal,progress){
    const page=await pdf.getPage(i),base=page.getViewport({scale:1});
    const viewport=page.getViewport({scale:1500/Math.max(base.width,base.height)});
    const canvas=document.createElement('canvas');
-   canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
-   if(!canvas.width||!canvas.height||canvas.width>1501||canvas.height>1501)throw Error('Invalid page size');
+   // Avoid a one-pixel fringe when an exact integral side is represented
+   // as e.g. 1000.0000000000001 after PDF point conversion.
+   canvas.width=Math.round(viewport.width);canvas.height=Math.round(viewport.height);
+   if(!canvas.width||!canvas.height||canvas.width>1500||canvas.height>1500)throw Error('Invalid page size');
    try{
-    await page.render({canvasContext:canvas.getContext('2d'),viewport,background:'#ffffff'}).promise;
+    const transform=[canvas.width/viewport.width,0,0,canvas.height/viewport.height,0,0];
+    await page.render({canvasContext:canvas.getContext('2d'),viewport,transform,background:'#ffffff'}).promise;
     const url=canvas.toDataURL('image/png');
     bytes+=url.length;
     if(bytes>32000000)throw Error('Rendered PDF is too large. Import fewer pages.');

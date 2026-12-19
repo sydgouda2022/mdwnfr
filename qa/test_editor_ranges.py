@@ -99,10 +99,31 @@ class EditorRanges(unittest.TestCase):
         for text in ("𓎛𓂝","𓂝𓎛"):
             q = compose(list(text),14)
             self.assertEqual([s.sign for s in q.signs],list(text))
+            for atom in q.signs:
+                single = compose([atom.sign],14).signs[0]
+                self.assertEqual((atom.width,atom.height),(single.width,single.height))
             a,b = q.signs
             self.assertAlmostEqual(a.x+a.width/2,b.x+b.width/2)
             self.assertAlmostEqual(a.y+a.height/2,b.y+b.height/2)
             self.assertEqual(sorted(s.paint_order for s in q.signs),[0,1])
+
+    def test_insertion_keeps_a_full_gap_from_the_host_ink(self):
+        from mdwnfr.quadrat import glyph_scanlines
+        for text in ("𓄂𓏏","𓆓𓀀","𓂇𓏏"):
+            for width in (8,16,30):
+                q = compose(list(text),width)
+                self.assertEqual(q.rows,((0,1),))
+                host,guest = q.signs
+                self.assertGreaterEqual(guest.x,host.x-1e-6)
+                self.assertLessEqual(guest.x+guest.width,host.x+host.width+1e-6)
+                gap = width*.1-1e-6
+                for band,span in enumerate(glyph_scanlines()[text[0]]):
+                    if not span:
+                        continue
+                    self.assertTrue((band+1)*host.height/64 <= guest.y-gap or
+                                    band*host.height/64 >= guest.y+guest.height+gap or
+                                    host.x+span[0]*host.width/64 >= guest.x+guest.width+gap or
+                                    host.x+span[1]*host.width/64 <= guest.x-gap)
 
     def test_docx_bounds_and_conversion(self):
         def read(xml):

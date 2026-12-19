@@ -32,6 +32,13 @@
    <div class="library-view-controls" role="group" aria-label="Document view"><button id="library-view-list" type="button" aria-label="List view" title="List view" aria-pressed="false"><svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3" cy="6" r="1" fill="currentColor"/><circle cx="3" cy="12" r="1" fill="currentColor"/><circle cx="3" cy="18" r="1" fill="currentColor"/></svg></button><button id="library-view-grid" type="button" aria-label="Grid view" title="Grid view" aria-pressed="false"><svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></button></div>
   </div>
   <input id="library-import-file" type="file" accept=".mdwnfr,.json,application/json,.pdf,.docx" hidden aria-label="Choose an editable backup, PDF pages or DOCX hieroglyphs"/>
+  <dialog id="import-options" aria-labelledby="import-label">
+   <h2 id="import-label">Import a document</h2>
+   <button type="button" id="import-backup">Editable backup <small>MdwNfr or JSON · Keep the complete document</small></button>
+   <button type="button" id="import-pdf">PDF pages <small>Import up to 24 pages as images. Text stays part of the image.</small></button>
+   <button type="button" id="import-docx">Word document <small>DOCX · Edit hieroglyphs from the body text. Original formatting is skipped.</small></button>
+   <button type="button" id="import-dismiss">Cancel</button>
+  </dialog>
   <div id="import-progress" hidden><output id="import-status"></output> <button id="import-cancel" type="button">Cancel import</button></div>
   <p class="library-error" id="library-error" role="alert" hidden></p>
   <p class="offline-notice" id="offline-notice" role="status" hidden></p>

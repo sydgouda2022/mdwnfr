@@ -4312,6 +4312,9 @@ installStripNavigation($('suggestions'));
  function refreshPages(){
   const show=strip.childElementCount>1&&strip.clientWidth>0&&strip.scrollWidth>strip.clientWidth+1;
   prev.hidden=next.hidden=!show;
+  const total=strip.childElementCount;
+  prev.title='Previous suggestions · '+total+' choices';
+  next.title='Next suggestions · '+total+' choices';
   prev.disabled=strip.scrollLeft<1;
   next.disabled=strip.scrollLeft+strip.clientWidth>=strip.scrollWidth-1;
  }
@@ -4413,7 +4416,9 @@ function renderComposer(){
   strip.setAttribute('aria-busy','false');
   for(const candidate of answer.suggestions)
    if(candidate.source!=='user'&&!names.some(n=>n.signs.join('')===candidate.signs.join('')))strip.append(suggestionButton(candidate));
-
+  const available=strip.childElementCount-1;
+  $('word-suggestions-toggle').title=available?available+' other spellings. Lock to your spelling':'No other spellings found';
+  $('keyboard-help').textContent=available?'Your spelling and '+available+' alternatives. Swipe or page to browse.':'No other spellings found. Tap your spelling to insert.';
  }).catch(e=>{
   if(current!==predVersion)return;
   strip.setAttribute('aria-busy','false');
@@ -4778,7 +4783,14 @@ async function downloadEditableBackup(record){
  document.body.append(anchor);anchor.click();anchor.remove();
  setTimeout(()=>URL.revokeObjectURL(url),60000);
 }
-$('library-import').onclick=()=>$('library-import-file').click();
+$('library-import').onclick=()=>$('import-options').showModal();
+$('import-dismiss').onclick=()=>$('import-options').close();
+for(const [kind,accept] of Object.entries({backup:'.mdwnfr,.json,application/json',pdf:'.pdf,application/pdf',docx:'.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document'})){
+ $('import-'+kind).onclick=()=>{
+  $('import-options').close();
+  const input=$('library-import-file');input.accept=accept;input.click();
+ };
+}
 $('library-import-file').onchange=async event=>{
  const file=event.target.files?.[0];event.target.value='';
  if(!file||!ready||libraryBusy)return;

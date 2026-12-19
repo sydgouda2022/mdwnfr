@@ -32,7 +32,8 @@ A source archive alone cannot recreate the byte-identical live font.
   that the emergency download opens under a fresh ID with embedded artwork.
   This simulates a failed write. Actual OS storage pressure remains a device test.
 - Open work includes physical iPad and iPhone Safari, signed-off historical profiles, complete
-  reference scenes, print review and a rollback rehearsal. Browser emulation
+  reference scenes and physical print review. The release rollback test exercises
+  cache retention with a damaged upgrade and a simulated return to the prior build. Browser emulation
   alone cannot certify these.
 
 ## Earlier proposals
@@ -41,7 +42,7 @@ A source archive alone cannot recreate the byte-identical live font.
 |---|---|
 | #57 | Ported the extent-based placement idea. The new implementation uses the actual aligned displacement and tests both sides of the old cutoff. Compare before closing the draft. |
 | #35 | Adopted the persistent two-tab scenario independently. Keep the separate offline restart test. Evaluate remaining cache diagnostics only against a reproduced device failure. |
-| #32 | Defer overlay semantics for the composition review. Current import deliberately discards the obsolete overlay field. A future change needs an explicit schema and ordering decision. |
+| #32 | Automatic composition handles a centered D36 and V28 pair. Legacy overlay fields remain discarded. |
 | #16 | Review remaining visual differences individually using ink-bounded divider, nested entry and cartouche geometry tests. Keep the later closed-interior protection rule. |
 
 ## Desktop audit crosswalk
@@ -52,7 +53,7 @@ visual issue on every device. This table supersedes earlier feature choices.
 
 | Findings | Current disposition and next verification |
 |---|---|
-| F01 | Native import errors covered by desktop QA. PDF and Word ingestion remain out of scope for this wave. |
+| F01 | Native backups, PDF page images and DOCX body words are covered by library tests. |
 | F02–F03 | Verify grouped horizontal cartouches in cartouche geometry and the two Horus identities in artwork review. |
 | F04–F06 | Desktop QA covers formulas. Nested entry checks direct writing and the contextual Edit path. |
 | F07 | Retain wider desktop panels. Inspect tablet split view during interface review. |
