@@ -35,10 +35,39 @@ placement and compact/full geometry parity on phone (375/390 px) and tablet
 
 Writing containers are content-fitted, not manually resized. Existing document backups retain their stored data, but legacy explicit table widths no longer control rendering.
 
-Current safety UI: Documents has Import/Export and recoverable Trash; local-only
-snapshots are not an external backup. Phone editing defaults to readable zoom,
-with horizontally scrollable numerals, a preserved keyboard launcher position,
-and a taller nested-text sheet. These are viewport controls, not additional layout
-or compatibility engines.
+## Writing and selection
 
-The main keyboard has one spelling-candidate strip and two controls only (Suggestions and Backspace). No duplicate composer, Clear or Done. Choosing a candidate is the sole keyboard word-commit action. Keyboard and Format use outside-tap dismissal with no dedicated close buttons; their launchers and shortcuts open rather than toggle. The editor has no Pages panel or page thumbnails: each document is a continuous papyrus. Paper sizes and sheet division belong to print/export only. Personal vocabulary management is in Format. Explicit contextual actions that enter a separate canvas-placement or Insert workflow still transition out of their inspector.
+Tap a cell or cartouche to write with the app keyboard. Tap a word to load its
+spelling, or choose Before or After for an insertion point. Previous and Next
+step between positions. Extend includes the following word. Select all works
+in the active cell, cartouche or Level. On a narrow screen, swipe the action row
+to reach additional commands. A table also has Previous cell and Next cell.
+To return to ordinary Level text choose Write word in the Level inspector.
+
+The first candidate always preserves the spelling just entered. Lock suggestions
+to hide alternatives. Page arrows appear when choices overflow. The strip also
+supports swiping, Home, End, Page Up and Page Down. Only choosing a spelling
+commits a word. Personal words are managed in Format.
+
+## Import and recovery
+
+Documents → Import offers three options. Each creates a fresh document after
+validation and a unique-name check. Cancellation leaves the library untouched.
+
+- **Editable backup** restores a current MdwNfr or JSON file up to 120 MiB.
+  This is the format for saving and exchanging complete editable documents.
+- **PDF pages** accepts unlocked PDFs up to 25 MiB and 24 pages. Pages are
+  rendered onto white PNGs at 1500 pixels along the longer side. The total
+  encoded image payload must fit 32 million characters. Images retain their
+  orientation and can be moved like other embedded images. There is no OCR.
+- **Word document** accepts DOCX up to 10 MiB with a main XML part up to
+  8 MiB. Supported Unicode signs in body paragraphs and table text are joined
+  across formatting runs. Whitespace and unsupported characters separate
+  words. Review the skipped-character count before accepting. Headers,
+  footnotes, drawings and original formatting are omitted. The limits are
+  10,000 words, 50,000 signs and 256 signs per word. Save older DOC files as
+  DOCX first.
+
+Documents, Trash and recovery snapshots are local to the browser profile.
+Export an editable backup before clearing website data or changing devices.
+Print settings divide the continuous papyrus into sheets only for output.

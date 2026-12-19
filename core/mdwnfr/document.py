@@ -76,6 +76,7 @@ def _edit_register(items: list[dict], action: dict) -> None:
         "set_nested_position",
         "set_stage",
         "adjust_scene",
+        "set_figure_group",
         "set_document",
         "resolve_linked_text",
         "adjust_pending_links",
@@ -203,6 +204,20 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
     result["items"] = items
     if op == "edit_register":
         _edit_register(items, action)
+        if action["command"]["op"] == "set_figure_group" and items == document["items"]:
+            return document
+    elif op == "set_figure_group":
+        from .figures import configure_group
+
+        configure_group(result, action)
+        if items == document["items"]:
+            return document
+    elif op == "restore_figure_stages":
+        from .figures import restore_stages
+
+        restore_stages(items, action.get("stages"))
+        if items == document["items"]:
+            return document
     elif op == "splice":
         edit_stream.splice(document, result, action)
     elif op == "set_stage":

@@ -42,6 +42,20 @@ for(const [label,engine,width,height] of [
   await commit(second);
   await page.waitForFunction(id=>{const w=document.querySelector('[data-nested-word-id="'+id+'"]');return w&&!document.querySelector('#suggestions .user-choice');},id);
   assert.equal(await cart.locator('.cartouche-word').count(),2);
+  // Insert before the first word, then remove only the new word.
+  await cart.locator('.cartouche-word').first().tap();
+  await page.locator('#nested-before').click();
+  await commit(first);
+  await cart.locator('.cartouche-word').nth(2).waitFor();
+  assert.equal(await cart.locator('.cartouche-word').nth(1).getAttribute('data-nested-word-id'),id);
+  await cart.locator('.cartouche-word').first().tap();
+  await page.locator('#nested-extend').click();
+  assert.equal(await cart.locator('.nested-word-selected').count(),2);
+  await page.keyboard.press('Control+a');
+  assert.equal(await cart.locator('.nested-word-selected').count(),3);
+  await cart.locator('.cartouche-word').first().tap();
+  await page.locator('#nested-word-delete').click();
+  await cart.locator('.cartouche-word').nth(2).waitFor({state:'detached'});
   await cart.locator('.cartouche-word').nth(1).tap();
   await page.locator('#nested-word-delete').click();
   await cart.locator('.cartouche-word').nth(1).waitFor({state:'detached'});

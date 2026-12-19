@@ -1,3 +1,4 @@
+import {installFigureGroup} from './figure_group.mjs';
 import {checkRaster,checkBackupDepth} from './import_limits.mjs';
 import {installStripNavigation} from './keyboard_navigation.mjs';
 import {createLayoutDetailGuard} from './layout_detail.mjs';
@@ -680,7 +681,7 @@ function paintPageContent(slot,p,shell,scope=null,registerPath=[]){
   for(const node of paper.querySelectorAll('[data-id]')){
    node.dataset.childId=node.dataset.id;node.dataset.registerPath=JSON.stringify(registerPath);
    node.classList.toggle('local-selected',localDocumentId===doc?.id&&node.dataset.registerPath===JSON.stringify(localPath)&&
-     (node.dataset.childId===localSelectedId||localRangeWords().some(w=>w.id===node.dataset.childId)));
+     (localAll||node.dataset.childId===localSelectedId||localRangeWords().some(w=>w.id===node.dataset.childId)));
    delete node.dataset.id;delete node.dataset.index;
   }
   for(const node of paper.querySelectorAll('.word')){
@@ -773,6 +774,19 @@ function placeArtworkInspector(){
  if(covered(panel.getBoundingClientRect())>=covered(box))delete panel.dataset.artSide;
 }
 function switchPanel(name=null){
+ if(name==='keyboard'&&!activeNestedTarget()&&!personalEditingValue){
+  const local=currentLocalRegister();
+  const item=local?local.items.find(i=>i.id===localSelectedId):selectedEmbeddedObject();
+  if(item?.type==='cartouche'||item?.type==='table'){
+   if(local)localNestedWrite=true;else rootNestedWrite=true;
+   if(item.type==='table'){
+    const first={row:0,column:0,cellId:item.rows[0][0].id};
+    if(local&&localCell?.id!==item.id)localCell={id:item.id,...first};
+    if(!local&&selectedTableCell?.tableId!==item.id)selectedTableCell={tableId:item.id,...first};
+   }
+   clearNestedRange();updateFormatState();renderComposer();
+  }
+ }
  if(activePanel===name)return;
  hideEditMenu();
  setFormatView('main');
@@ -1050,7 +1064,7 @@ function setCanvasLoading(loading){
 }
 function editableStyleWords(selection=selectedItems()){
  const nested=activeNestedTarget();
- if(nested&&nestedWordId)return nested.words.filter(w=>w.id===nestedWordId);
+ if(nested)return nestedSelection(nested).items;
  const local=currentLocalRegister();
  if(local){
   const words=localSelectedWords(local);
@@ -1087,11 +1101,12 @@ function updateFormatState(){
  $('clipart-controls').hidden=!clip;
  if(clip)$('clipart-flip').value=clip.flip;
  updateFigureOptions(clip,local);
+ refreshFigureGroup(local||doc,Boolean(local));
 
  const words=editableStyleWords(selection);
  updateHeadingControl();
  const hasWords=words.length>0;
- const target=activeNestedTarget(),editable=target?target.words.filter(w=>w.id===nestedWordId):scopedEditItems();
+ const target=activeNestedTarget(),editable=target?nestedSelection(target).items:scopedEditItems();
  refreshNestedActions();
  $('delete').disabled=!editable.length;
  $('color-black').disabled=!hasWords;$('color-red').disabled=!hasWords;
@@ -1102,7 +1117,7 @@ function updateFormatState(){
  $('copy-selection').disabled=!editable.length;
  $('cut-selection').disabled=!editable.length;
  $('paste-selection').disabled=!doc;
- $('select-all').disabled=local?!local.items.length||local.items.some(i=>i.type!=='word'):!doc?.items.length;
+ $('select-all').disabled=target?!target.words.length:local?!local.items.length:!doc?.items.length;
  $('selection-summary').textContent=editable.length
    ? editable.length+' selected' : 'No selection';
 }
@@ -1541,9 +1556,18 @@ async function prepareImportedImage(file, trustedCatalogue=false){
 // Table data is a nested word list. All edits are sent as one Python
 // transaction and the page only mirrors the resulting geometry.
 $('insert-cartouche').onclick=()=>insertWritingContainer('cartouche');
-let rootNestedWrite=false,nestedWordId=null;
+let rootNestedWrite=false,nestedWordId=null,nestedRangeEnd=null,nestedCaret=null,localCaret=null,localAll=false;
+function clearNestedRange(index=null){
+ nestedWordId=null;nestedRangeEnd=null;nestedCaret=index;buffer=[];
+}
+function nestedSelection(target){
+ const words=target.words,a=words.findIndex(w=>w.id===nestedWordId);
+ if(a<0)return {index:Math.min(nestedCaret??words.length,words.length),items:[]};
+ const b=words.findIndex(w=>w.id===nestedRangeEnd),end=b<0?a:b;
+ return {index:Math.min(a,end),items:words.slice(Math.min(a,end),Math.max(a,end)+1)};
+}
 function resetLocalEditor(){
- rootNestedWrite=false;nestedWordId=null;selectedTableCell=null;
+ rootNestedWrite=false;nestedWordId=nestedRangeEnd=nestedCaret=localCaret=null;localAll=false;selectedTableCell=null;
  localPath=[];localSelectedId=null;localWordEdit=false;localDocumentId=null;localFieldsKey=null;linkPlacement=null;
  localCell=null;localNestedWrite=false;localRangeAnchor=null;localRangeFocus=null;
 }
@@ -1571,6 +1595,7 @@ function localSelectedWords(scope=currentLocalRegister()){
 }
 function localEditRange(scope=currentLocalRegister()){
  if(!scope)return null;
+ if(localAll)return {start:0,end:scope.items.length};
  const words=localRangeWords(scope);
  const first=words[0]?.id||localSelectedId;
  const start=scope.items.findIndex(i=>i.id===first);
@@ -1585,9 +1610,9 @@ function scopedEditItems(){
 function clipboardContext(forPaste=false){
  const nested=activeNestedTarget();
  if(nested){
-  const word=nested.words.find(w=>w.id===nestedWordId);
-  return {id:doc?.id,revision:doc?.revision,path:nested.local?localPath.slice():[],ids:word?[word.id]:[],
-   index:word?nested.words.indexOf(word):nested.words.length,count:word?1:0,nested:{id:nested.owner.id,cell:nested.cell?.id,word:word?.id||null},forPaste};
+  const {index,items}=nestedSelection(nested);
+  return {id:doc?.id,revision:doc?.revision,path:nested.local?localPath.slice():[],ids:items.map(w=>w.id),
+   index,count:items.length,nested:{id:nested.owner.id,cell:nested.cell?.id},forPaste};
  }
  const local=currentLocalRegister(),range=local?localEditRange(local):selectedRange();
  // A selected register is a writing destination, like the keyboard's
@@ -1598,7 +1623,7 @@ function clipboardContext(forPaste=false){
   path:[...(local?localPath:[]),target.id],ids:[],index:target.items.length,
   count:0,nestedWrite:false,forPaste:true};
  return {id:doc?.id,revision:doc?.revision,path:local?localPath.slice():[],
-  ids:scopedEditItems().map(i=>i.id),index:range?.start??(local?local.items.length:caretIndex),
+  ids:scopedEditItems().map(i=>i.id),index:range?.start??(local?localCaret??local.items.length:caretIndex),
   count:range?range.end-range.start:0,nestedWrite:Boolean(local&&localNestedWrite),forPaste};
 }
 function clipboardContextCurrent(context){
@@ -1607,7 +1632,7 @@ function clipboardContextCurrent(context){
 function scopedClipboardApply(context,objects,receipt=null){
  const target=context.nested?activeNestedTarget():null;
  if(context.nested&&(!target||target.cell?.mode==='formula'||objects.some(o=>o.type!=='word'))){status('Only words can be pasted into a text cell or cartouche',true);return false;}
- const command=target?nestedWordsAction(target,objects,context.nested.word):{op:'splice',index:context.index,delete_count:context.count,objects};
+ const command=target?nestedWordsAction(target,objects):{op:'splice',index:context.index,delete_count:context.count,objects};
  const action=context.path.length?{op:'edit_register',id:context.path[0],path:context.path,command}:command;
  return apply(action,()=>clipboardContextCurrent(context),receipt);
 }
@@ -1618,7 +1643,7 @@ function protectedClipboardSelection(context){
  return (scope?.relations||[]).some(r=>ids.has(r.source_id)||ids.has(r.target_id));
 }
 function finishClipboardEdit(context,inserted=0){
- if(context.nested){nestedWordId=null;buffer=[];updateFormatState();renderComposer();return;}
+ if(context.nested){clearNestedRange(context.index+inserted);updateFormatState();renderComposer();return;}
  if(context.path.length){
   // An implicit paste target becomes the active local writing scope only
   // after the authoritative edit succeeds. Failed fits keep prior focus.
@@ -1627,7 +1652,7 @@ function finishClipboardEdit(context,inserted=0){
    localDocumentId=doc.id;localPath=context.path.slice();
    selectedId=localPath[0];selectionAnchorId=selectedId;selectionFocusId=selectedId;
   }
-  selectLocalItem(null);return;
+  selectLocalItem(null);localCaret=context.index+inserted;refreshNestedActions();return;
  }
  clearSelection();editingId=null;buffer=[];caretIndex=context.index+inserted;updateSelection();renderComposer();
 }
@@ -1711,7 +1736,7 @@ function refreshLocalEditor(){
   $('local-link-remove').disabled=!links.length;$('local-link-place').disabled=!link||Boolean(link?.pending);
  }
  for(const node of $('pages').querySelectorAll('[data-register-path]')){
-  const active=node.dataset.registerPath===JSON.stringify(localPath)&&(node.dataset.childId===localSelectedId||rangeWords.some(w=>w.id===node.dataset.childId));
+  const active=node.dataset.registerPath===JSON.stringify(localPath)&&(localAll||node.dataset.childId===localSelectedId||rangeWords.some(w=>w.id===node.dataset.childId));
   node.classList.toggle('local-selected',active);
   markLocalInputTarget(node);
   if(node.classList.contains('table-object'))for(const cell of node.querySelectorAll('.table-cell-view'))
@@ -1734,7 +1759,7 @@ function selectLocalItem(id,extend=false){
   localSelectedId=item?.id||null;
   localRangeAnchor=item?.type==='word'?id:null;localRangeFocus=localRangeAnchor;
  }
- nestedWordId=null;localWordEdit=false;localCell=null;localNestedWrite=false;buffer=[];editingId=null;
+ nestedWordId=nestedRangeEnd=nestedCaret=localCaret=null;localAll=false;localWordEdit=false;localCell=null;localNestedWrite=false;buffer=[];editingId=null;
  updateFormatState();updateObjectQuickActions();renderComposer();drawSelectionHandles();return true;
 }
 function localHitAtPoint(root,x,y,wordsOnly=false){
@@ -1794,7 +1819,7 @@ $('pages').addEventListener('dblclick',event=>{
 function editLocalSelection(){
  const local=currentLocalRegister();
  const item=local?.items.find(i=>i.id===localSelectedId);
- if(item?.type==='register'){localPath=[...localPath,item.id];localSelectedId=null;localRangeAnchor=null;localRangeFocus=null;localCell=null;localNestedWrite=false;updateFormatState();renderComposer();return;}
+ if(item?.type==='register'){localAll=false;localCaret=null;localPath=[...localPath,item.id];localSelectedId=null;localRangeAnchor=null;localRangeFocus=null;localCell=null;localNestedWrite=false;updateFormatState();renderComposer();return;}
  if(item?.type==='table'){
   if(localCell?.id!==item.id){status('Choose a cell on the papyrus first',true);return;}
   localNestedWrite=true;openNestedKeyboard();return;
@@ -1829,7 +1854,7 @@ $('local-object').onchange=e=>selectLocalItem(e.target.value);
 $('local-enter').onclick=editLocalSelection;
 $('local-up').onclick=()=>{
  if(localPath.length<2)return;
- localSelectedId=localPath.pop();localRangeAnchor=null;localRangeFocus=null;localWordEdit=false;localCell=null;localNestedWrite=false;buffer=[];updateFormatState();renderComposer();
+ localAll=false;localCaret=null;localSelectedId=localPath.pop();localRangeAnchor=null;localRangeFocus=null;localWordEdit=false;localCell=null;localNestedWrite=false;buffer=[];updateFormatState();renderComposer();
 };
 $('local-edit-word').onclick=editLocalSelection;
 $('local-write').onclick=()=>{selectLocalItem(null);openNestedKeyboard();};
@@ -1857,7 +1882,7 @@ $('local-link-remove').onclick=()=>{
 };
 async function insertWritingContainer(kind,rows=2,columns=2){
  const local=currentLocalRegister();
- const index=local?(localEditRange(local)?.end??local.items.length):insertIndex();
+ const index=local?(localCaret??localEditRange(local)?.end??local.items.length):insertIndex();
  const command=kind==='table'?{op:'insert_table',rows,columns,index}:{op:'insert_cartouche',orientation:'vertical',index};
  if(!await (local?editLocal(command):apply(command)))return false;
  const child=(local?currentLocalRegister():doc)?.items[index];
@@ -2338,7 +2363,7 @@ function selectedTable(){
  const table=selectedItems();return table.length===1&&table[0]?.type==='table'?table[0]:null;
 }
 function openNestedKeyboard(wordId=null){
- editingId=null;nestedWordId=null;
+ editingId=null;clearNestedRange();
  const target=activeNestedTarget(),word=target?.words.find(w=>w.id===wordId);
  nestedWordId=word?.id||null;buffer=word?.signs.slice()||[];
  drawKeys();updateFormatState();renderComposer();
@@ -2367,9 +2392,10 @@ function activeNestedTarget(){
  if(!cell||cell.id!==cellId)return null;
  return {owner,cell,row,column,words:cell.mode==='text'?cell.items:[],local:Boolean(local)};
 }
-function nestedWordsAction(target,words,wordId=nestedWordId){
+function nestedWordsAction(target,words){
+ const {index,items}=nestedSelection(target);
  return {op:target.cell?'edit_table_words':'edit_cartouche_words',id:target.owner.id,
-  ...(target.cell?{row:target.row,column:target.column,cell_id:target.cell.id}:{}),word_id:wordId,
+  ...(target.cell?{row:target.row,column:target.column,cell_id:target.cell.id}:{}),word_id:items[0]?.id??null,index,selected_ids:items.map(w=>w.id),
   words:words.map(({signs,color,bold,lexicon_ref})=>({signs,...(color!==undefined?{color}:{}),...(bold!==undefined?{bold}:{}),...(lexicon_ref!==undefined?{lexicon_ref}:{})}))};
 }
 function selectTableCell(tableId,row,column,wordId=null){
@@ -2380,8 +2406,27 @@ function selectTableCell(tableId,row,column,wordId=null){
 }
 function refreshNestedActions(){
  const target=activeNestedTarget();
- if(nestedWordId&&!target?.words.some(w=>w.id===nestedWordId)){nestedWordId=null;buffer=[];}
- $('nested-keyboard-actions').hidden=!target;
+ if(nestedWordId&&!target?.words.some(w=>w.id===nestedWordId))clearNestedRange();
+ const local=currentLocalRegister(),range=target?nestedSelection(target):null;
+ const levelRange=local&&!target?localEditRange(local):null;
+ const total=target?target.words.length:local?.items.length||0;
+ const first=range?.index??levelRange?.start??localCaret??total;
+ const last=range?first+range.items.length:levelRange?.end??first;
+ const formula=target?.cell?.mode==='formula';
+ $('nested-keyboard-actions').hidden=!target&&!local;
+ $('nested-position').textContent=formula?'Formula':(first===last?first:(first+1)+'–'+last)+' / '+total;
+ for(const id of ['nested-before','nested-after'])$(id).disabled=formula||first===last;
+ $('nested-previous').disabled=formula||first===0;
+ $('nested-next').disabled=formula||last>=total;
+ $('nested-extend').disabled=formula||last>=total||first===last;
+ $('nested-all').disabled=!total;
+ $('nested-add').hidden=!target;
+ $('nested-word-delete').hidden=!target;
+ for(const id of ['cell-previous','cell-next'])$(id).hidden=!target?.cell;
+ if(target?.cell){
+  $('cell-previous').disabled=!target.row&&!target.column;
+  $('cell-next').disabled=target.row===target.owner.rows.length-1&&target.column===target.owner.rows[0].length-1;
+ }
  $('nested-add').disabled=!target||target.cell?.mode==='formula';
  $('nested-word-delete').disabled=!nestedWordId;
  $('table-format-open').hidden=!target?.cell;
@@ -2402,8 +2447,53 @@ function refreshNestedActions(){
   const parent=box.closest('.table-object');
   box.classList.toggle('active',Boolean(target?.cell&&(parent?.dataset.id||parent?.dataset.childId)===target.owner.id&&Number(box.dataset.row)===target.row&&Number(box.dataset.column)===target.column));
  }
- for(const word of $('pages').querySelectorAll('[data-nested-word-id]'))word.classList.toggle('nested-word-selected',word.dataset.nestedWordId===nestedWordId);
+ const ids=new Set(range?.items.map(w=>w.id));
+ for(const node of $('pages').querySelectorAll('[data-register-path].local-word-hit,[data-register-path].local-writing-hit')){
+  const here=local&&!target&&localCaret!==null&&node.dataset.registerPath===JSON.stringify(localPath);
+  node.classList.toggle('nested-caret-before',Boolean(here&&node.dataset.childId===local.items[localCaret]?.id));
+  node.classList.toggle('nested-caret-after',Boolean(here&&localCaret===total&&node.dataset.childId===local.items.at(-1)?.id));
+ }
+ for(const word of $('pages').querySelectorAll('[data-nested-word-id]')){
+  word.classList.toggle('nested-word-selected',ids.has(word.dataset.nestedWordId));
+  word.classList.toggle('nested-caret-before',Boolean(target&&!ids.size&&word.dataset.nestedWordId===target.words[first]?.id));
+  word.classList.toggle('nested-caret-after',Boolean(target&&!ids.size&&first===total&&word.dataset.nestedWordId===target.words.at(-1)?.id));
+ }
 }
+function moveWritingCaret(move){
+ const target=activeNestedTarget(),local=currentLocalRegister();
+ if((!target&&!local)||target?.cell?.mode==='formula')return;
+ const words=target?target.words:local.items;
+ const range=target?nestedSelection(target):null,level=target?null:localEditRange(local);
+ const start=range?.index??level?.start??localCaret??words.length;
+ const end=range?start+range.items.length:level?.end??start;
+ const index=Math.max(0,Math.min(words.length,({before:start,after:end,previous:start-1,next:end+1,home:0,end:words.length})[move]));
+ if(target)clearNestedRange(index);
+ else{selectLocalItem(null);localCaret=index;}
+ updateFormatState();renderComposer();
+}
+function extendWritingSelection(delta){
+ const target=activeNestedTarget(),local=currentLocalRegister();
+ if(!target&&!local)return;
+ const words=target?target.words:local.items;
+ const focus=target?nestedRangeEnd||nestedWordId:localRangeFocus;
+ const i=focus?words.findIndex(w=>w.id===focus)+delta:((target?nestedCaret:localCaret)??words.length)+(delta<0?-1:0);
+ if(words[i]?.type!=='word')return;
+ if(!target){selectLocalItem(words[i].id,Boolean(focus));return;}
+ nestedWordId??=words[i].id;nestedRangeEnd=words[i].id;buffer=[];updateFormatState();renderComposer();
+}
+function moveTableCell(delta){
+ const t=activeNestedTarget();if(!t?.cell)return;
+ const width=t.owner.rows[0].length,index=t.row*width+t.column+delta;
+ const row=Math.floor(index/width),column=index%width,cell=t.owner.rows[row]?.[column];
+ if(!cell)return;
+ if(t.local){localCell={id:t.owner.id,row,column,cellId:cell.id};openNestedKeyboard();}
+ else selectTableCell(t.owner.id,row,column);
+}
+for(const name of ['before','after','previous','next'])$('nested-'+name).onclick=()=>moveWritingCaret(name);
+$('nested-extend').onclick=()=>extendWritingSelection(1);
+$('nested-all').onclick=()=>selectAll();
+$('cell-previous').onclick=()=>moveTableCell(-1);
+$('cell-next').onclick=()=>moveTableCell(1);
 $('nested-add').onclick=()=>openNestedKeyboard();
 $('nested-word-delete').onclick=()=>deleteSelection();
 $('table-format-open').onclick=()=>{switchPanel('format');$('table-actions').closest('details')?.setAttribute('open','');$('table-actions').scrollIntoView({block:'nearest'});};
@@ -2420,7 +2510,7 @@ async function changeTableStructure(axis,change,offset=0){
  const cellId=table.rows[r][c].id;
  if(local){localCell={id:owner.id,row:r,column:c,cellId};localNestedWrite=true;}
  else{selectedTableCell={tableId:owner.id,row:r,column:c,cellId};rootNestedWrite=true;}
- nestedWordId=null;buffer=[];updateFormatState();renderComposer();
+ clearNestedRange();updateFormatState();renderComposer();
 }
 for(const axis of ['row','column']){
  $('table-'+axis+'-before').onclick=()=>changeTableStructure(axis,'insert');
@@ -2434,14 +2524,27 @@ $('table-formula-save').onclick=async()=>{
  if(formula&&cell.mode==='text'&&cell.items.length){status('Clear the text cell before replacing it with a formula',true);return;}
  if(!formula&&cell.mode==='text')return;
  const command={op:'set_table_cell',id:owner.id,row,column,...(formula?{mode:'formula',formula}:{mode:'text',words:[]})};
- if(await (local?editLocal(command):apply(command))){nestedWordId=null;buffer=[];updateFormatState();renderComposer();}
+ if(await (local?editLocal(command):apply(command))){clearNestedRange();updateFormatState();renderComposer();}
 };
 $('insert-image').onclick=()=>beginInsertSheet('image');
+function measuredFigure(clip){
+ if(clip.type!=='clipart')return false;
+ const digest=clip.asset_snapshot?.sha256||artworkById.get(clip.artwork_id)?.sha256;
+ return Boolean(digest&&figureDigests[clip.artwork_id]===digest);
+}
+const refreshFigureGroup=installFigureGroup({
+ measured:measuredFigure,nameOf:localObjectName,
+ save:async command=>{
+  const target=doc;
+  const changed=await (currentLocalRegister()?editLocal(command):
+   apply(command,()=>doc===target&&!currentLocalRegister()));
+  if(changed)$('composition-result').textContent='Figure settings saved. Choose Adjust to apply them.';
+ }
+});
 function updateFigureOptions(clip,local){
  $('figure-options').hidden=!clip;
  if(!clip)return;
- const digest=clip.asset_snapshot?.sha256||artworkById.get(clip.artwork_id)?.sha256;
- const measured=clip.type==='clipart'&&digest&&figureDigests[clip.artwork_id]===digest;
+ const measured=measuredFigure(clip);
  $('figure-measured').hidden=!measured;
  const policy=clip.stage?.adjust;
  $('figure-units').value=policy?.units??'';
@@ -3202,6 +3305,10 @@ function apply(action,guard=null,receipt=null){
      ||(command.op==='splice'&&command.objects?.length&&command.fresh_ids!==false);
    const answer=await rpc('session_edit',{action:{...action,base_revision:doc.revision,
      ...(recognize?{name_defaults:deviceNames()}:{})}});
+   if(command.op==='set_figure_group'&&answer.change===null){
+    $('composition-result').textContent='These settings are already selected. Choose Adjust to apply them.';
+    return false;
+   }
    if(command.op==='enclose_names'&&answer.change===null){receipt?.(answer);return false;}
    if(action.op==='adjust_document'&&answer.document_id===doc.id&&answer.revision===doc.revision&&answer.change===null){
     showAdjustment(answer);
@@ -3225,7 +3332,10 @@ function replayHistory(kind){
   if(!doc || !(kind==='undo'?canUndo:canRedo))return false;
   try{
    const answer=await rpc('session_history',{direction:kind});
+   if(activeNestedTarget())clearNestedRange();
+   localCaret=null;localAll=false;
    receiveSessionResult(answer);
+   renderComposer();
    // Previous styles/signs may be restored during undo; the layout worker
    // measures any newly present signs when preparing the next snapshot.
    
@@ -3243,9 +3353,14 @@ document.addEventListener('keydown',e=>{
  if(editorScreen.hidden||!doc||e.isComposing||e.altKey||editingField(e.target))return;
  const mod=e.ctrlKey||e.metaKey;
  const code=e.code||'';
+ if(!mod&&activePanel==='keyboard'&&(activeNestedTarget()||currentLocalRegister())&&!e.target.closest?.('#suggestions')&&(!buffer.length||nestedWordId)){
+  const move={ArrowUp:'previous',ArrowDown:'next',Home:'home',End:'end'}[e.key];
+  if(move){e.preventDefault();if(e.shiftKey)extendWritingSelection(move==='previous'||move==='home'?-1:1);else moveWritingCaret(move);return;}
+ }
  if(!mod&&!e.shiftKey&&activePanel==='keyboard'&&e.key==='Backspace'){
   e.preventDefault();
   if(buffer.length)$('backspace').click();
+  else if(activeNestedTarget()&&nestedWordId)deleteSelection();
   return;
  }
  if(!mod&&!e.shiftKey&&['Delete','Backspace'].includes(code||e.key)&&scopedEditItems().length){
@@ -3466,10 +3581,17 @@ function selectWord(id,extend=false){
 
 }
 function selectAll(){
+ const target=activeNestedTarget();
+ if(target){
+  if(!target.words.length)return;
+  nestedWordId=target.words[0].id;nestedRangeEnd=target.words.at(-1).id;
+  buffer=[];updateFormatState();renderComposer();return;
+ }
  const local=currentLocalRegister();
  if(local){
-  if(!local.items.length||local.items.some(i=>i.type!=='word')){
-   status('Select a contiguous word range in this register',true);return;
+  if(!local.items.length)return;
+  if(local.items.some(i=>i.type!=='word')){
+   selectLocalItem(null);localAll=true;updateFormatState();renderComposer();drawSelectionHandles();return;
   }
   selectLocalItem(local.items[0].id);
   if(local.items.length>1)selectLocalItem(local.items.at(-1).id,true);
@@ -3638,8 +3760,8 @@ function nearestWordToScreenPoint(x,y){
 }
 async function copySelection(event=null){
  const context=clipboardContext();
- const items=context.nested?(activeNestedTarget()?.words.filter(w=>w.id===nestedWordId)||[]):scopedEditItems();if(!items.length)return false;
- const plain=items.map(item=>item.type==='word'?item.signs.join(''):item.type==='register'?textForSharing(item.items):'').filter(Boolean).join(' ');
+ const items=context.nested?nestedSelection(activeNestedTarget()).items:scopedEditItems();if(!items.length)return false;
+ const plain=textForSharing(items);
  const rich=JSON.stringify({format:'mdwnfr-fragment-v1',objects:items});
  internalClipboard={text:plain,objects:items,systemWritten:false};
  if(event?.clipboardData){
@@ -3751,7 +3873,7 @@ function showEditMenu(x,y,target,preserveSelection=false){
  const localHit=local&&(localHitAtPoint(linkNode([],localPath[0]),x,y,true)||localHitAtPoint(linkNode([],localPath[0]),x,y));
  const item=target?.closest('.selectable-item');
  const nestedNode=target?.closest('.cartouche-object,.table-object'),nestedWord=target?.closest('[data-nested-word-id]')?.dataset.nestedWordId;
- if(!preserveSelection&&nestedNode){
+ if(!preserveSelection&&nestedNode&&!activeNestedTarget()?.words.some(w=>w.id===nestedWord&&nestedSelection(activeNestedTarget()).items.includes(w))){
   if(nestedNode.dataset.registerPath){
    const path=JSON.parse(nestedNode.dataset.registerPath);
    if(JSON.stringify(localPath)!==JSON.stringify(path)){selectWord(path[0]);localDocumentId=doc.id;localPath=path;refreshLocalEditor();}
@@ -3762,6 +3884,8 @@ function showEditMenu(x,y,target,preserveSelection=false){
    const cell=target.closest('.table-cell-view');
    if(cell)selectTableCell(nestedNode.dataset.id,Number(cell.dataset.row),Number(cell.dataset.column),nestedWord);
   }
+ }else if(nestedNode&&activeNestedTarget()){
+  // Preserve the range when opening its menu.
  }else if(local){
   if(!preserveSelection&&localHit&&!localSelectedWords(local).some(w=>w.id===localHit.dataset.childId))
    selectLocalItem(localHit.dataset.childId);
@@ -4183,6 +4307,26 @@ let keyboardColumns=0;
 installStripNavigation($('keys'),()=>keyboardColumns);
 installStripNavigation($('numbers'));
 installStripNavigation($('suggestions'));
+{
+ const strip=$('suggestions'),prev=$('suggest-previous'),next=$('suggest-next');
+ function refreshPages(){
+  const show=strip.childElementCount>1&&strip.clientWidth>0&&strip.scrollWidth>strip.clientWidth+1;
+  prev.hidden=next.hidden=!show;
+  const total=strip.childElementCount;
+  prev.title='Previous suggestions · '+total+' choices';
+  next.title='Next suggestions · '+total+' choices';
+  prev.disabled=strip.scrollLeft<1;
+  next.disabled=strip.scrollLeft+strip.clientWidth>=strip.scrollWidth-1;
+ }
+ const schedule=()=>requestAnimationFrame(refreshPages);
+ for(const [button,delta] of [[prev,-1],[next,1]])button.onclick=()=>{
+  strip.scrollBy({left:delta*Math.max(40,strip.clientWidth-24),behavior:'instant'});
+  refreshPages();
+ };
+ strip.addEventListener('scroll',schedule,{passive:true});
+ new ResizeObserver(schedule).observe(strip);
+ new MutationObserver(schedule).observe(strip,{childList:true});
+}
 installStripNavigation($('keyboard-panel').querySelector('.keyboard-tabs'));
 function columnCount(){
  const w=Math.min(window.innerWidth,document.documentElement.clientWidth);
@@ -4272,7 +4416,9 @@ function renderComposer(){
   strip.setAttribute('aria-busy','false');
   for(const candidate of answer.suggestions)
    if(candidate.source!=='user'&&!names.some(n=>n.signs.join('')===candidate.signs.join('')))strip.append(suggestionButton(candidate));
-
+  const available=strip.childElementCount-1;
+  $('word-suggestions-toggle').title=available?available+' other spellings. Lock to your spelling':'No other spellings found';
+  $('keyboard-help').textContent=available?'Your spelling and '+available+' alternatives. Swipe or page to browse.':'No other spellings found. Tap your spelling to insert.';
  }).catch(e=>{
   if(current!==predVersion)return;
   strip.setAttribute('aria-busy','false');
@@ -4375,14 +4521,15 @@ async function commit(candidate){
   const selectedWord=nestedWordId;
   const command=nestedWordsAction(target,[{signs:candidate.signs,lexicon_ref:candidate.lexicon_ref||null}]);
   if(!await (target.local?editLocal(command):apply(command)))return;
-  if(activeNestedTarget()?.owner.id===target.owner.id&&activeNestedTarget()?.cell?.id===target.cell?.id&&nestedWordId===selectedWord){nestedWordId=null;buffer=[];renderComposer();updateFormatState();}
+  if(activeNestedTarget()?.owner.id===target.owner.id&&activeNestedTarget()?.cell?.id===target.cell?.id&&nestedWordId===selectedWord){clearNestedRange(command.index+1);renderComposer();updateFormatState();}
   await rememberChoice(candidate);return;
  }
  const local=currentLocalRegister();
  if(local){
   const selected=local.items.find(i=>i.id===localSelectedId);
-  let command=localWordEdit&&selected?.type==='word'?{op:'replace_signs',id:selected.id,signs:candidate.signs,lexicon_ref:candidate.lexicon_ref||null}:{op:'insert_word',index:local.items.length,signs:candidate.signs,lexicon_ref:candidate.lexicon_ref||null};
+  let command=localWordEdit&&selected?.type==='word'?{op:'replace_signs',id:selected.id,signs:candidate.signs,lexicon_ref:candidate.lexicon_ref||null}:{op:'insert_word',index:localCaret??localEditRange(local)?.end??local.items.length,signs:candidate.signs,lexicon_ref:candidate.lexicon_ref||null};
   if(!await editLocal(command))return;
+  if(command.op==='insert_word'){selectLocalItem(null);localCaret=command.index+1;}
   await rememberChoice(candidate);buffer=[];localWordEdit=false;editingId=null;renderComposer();return;
  }
  const register=selectedRegister();
@@ -4424,10 +4571,12 @@ function headingSelection(){
 }
 function updateHeadingControl(){
  const {words,profile}=headingSelection(),control=$('heading-role');
- const supported=profile?.period==='middle-kingdom';
+ const supported=['middle-kingdom','custom','book-of-dead'].includes(profile?.period);
  const role=!words.length?'none':words.every(w=>(w.heading||'')===(words[0].heading||''))?(words[0].heading||''):'mixed';
  control.replaceChildren(new Option('Normal text',''));
  if(supported)control.add(new Option('Rubric — section heading','rubric'));
+ if(profile?.period==='book-of-dead'||role==='spell-heading')control.add(new Option('Spell heading','spell-heading'));
+ if(profile?.period==='book-of-dead'||role==='opening-formula')control.add(new Option('Opening formula','opening-formula'));
  if(role==='mixed')control.add(new Option('Mixed selection','mixed'));
  if(role==='none')control.add(new Option('Select text','none'));
  control.value=role;
@@ -4435,16 +4584,18 @@ function updateHeadingControl(){
 }
 $('heading-role').onchange=async e=>{
  const {local,words,profile}=headingSelection(),role=e.target.value;
- if(!doc||!words.length||profile?.period!=='middle-kingdom'||role==='mixed')return;
+ if(!doc||!words.length||!profile||role==='mixed')return;
  const id=doc.id,revision=doc.revision,path=local?localPath.slice():[];
  const command={op:'set_styles',styles:words.map(w=>({id:w.id,heading:role||null}))};
  if(!await apply(local?{op:'edit_register',id:path[0],path,command}:command,
      ()=>doc?.id===id&&doc.revision===revision&&JSON.stringify(currentLocalRegister()?localPath:[])===JSON.stringify(path)))updateHeadingControl();
 };
 function styleSelected(patch){
- const target=activeNestedTarget(),word=target?.words.find(w=>w.id===nestedWordId);
- if(word){
-  const command=nestedWordsAction(target,[{...word,...patch}]);
+ const target=activeNestedTarget();
+ if(target){
+  const words=nestedSelection(target).items;
+  if(!words.length)return false;
+  const command=nestedWordsAction(target,words.map(word=>({...word,...patch})));
   return target.local?editLocal(command):apply(command);
  }
  const local=currentLocalRegister();
@@ -4632,25 +4783,45 @@ async function downloadEditableBackup(record){
  document.body.append(anchor);anchor.click();anchor.remove();
  setTimeout(()=>URL.revokeObjectURL(url),60000);
 }
-$('library-import').onclick=()=>$('library-import-file').click();
+$('library-import').onclick=()=>$('import-options').showModal();
+$('import-dismiss').onclick=()=>$('import-options').close();
+for(const [kind,accept] of Object.entries({backup:'.mdwnfr,.json,application/json',pdf:'.pdf,application/pdf',docx:'.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document'})){
+ $('import-'+kind).onclick=()=>{
+  $('import-options').close();
+  const input=$('library-import-file');input.accept=accept;input.click();
+ };
+}
 $('library-import-file').onchange=async event=>{
  const file=event.target.files?.[0];event.target.value='';
  if(!file||!ready||libraryBusy)return;
  setLibraryBusy(true);showLibraryError();
+ const abort=new AbortController(),signal=abort.signal;
+ $('import-cancel').onclick=()=>abort.abort();
+ const progress=value=>{$('import-progress').hidden=false;$('import-status').textContent=value;};
  try{
-  if(/\.(pdf|docx?)$/i.test(file.name))throw Error('Choose an editable .mdwnfr or .json backup. PDF and Word import are not available.');
-  if(file.size>BACKUP_MAX_BYTES)throw Error('Backup exceeds the 120 MiB file limit');
-  let value;
-  const text=await file.text();
-  checkBackupDepth(text);
-  try{value=JSON.parse(text);}
-  catch{throw Error('This file is not a readable MdwNfr backup. Export an editable .mdwnfr file and try again.');}
-  // The raw form is supported for emergency backups produced by MdwNfr.
-  const record=value?.format===BACKUP_FORMAT&&value.schema===1?value.document:value;
-  if(record?.schema!==1||!Array.isArray(record?.items))
-   throw Error('Not a current MdwNfr document backup');
-  const response=await rpc('import_document',{document:record});
-  let imported=response.document,name=record.name;
+  let imported,name;
+  if(/\.(pdf|docx)$/i.test(file.name)){
+   progress(/\.pdf$/i.test(file.name)?'Reading PDF as page images…':'Reading Word text…');
+   const {convertFile}=await import('./import_pages.mjs');
+   imported=await convertFile(file,rpc,signal,progress,modal);
+   if(!imported||signal.aborted)return;
+   name=imported.name;
+  }else{
+   if(/\.doc$/i.test(file.name))throw Error('Save this Word document as DOCX first');
+   if(file.size>BACKUP_MAX_BYTES)throw Error('Backup exceeds the 120 MiB file limit');
+   let value;
+   const text=await file.text();
+   checkBackupDepth(text);
+   try{value=JSON.parse(text);}
+   catch{throw Error('This file is not a readable MdwNfr backup. Export an editable .mdwnfr file and try again.');}
+   // The raw form is supported for emergency backups produced by MdwNfr.
+   const record=value?.format===BACKUP_FORMAT&&value.schema===1?value.document:value;
+   if(record?.schema!==1||!Array.isArray(record?.items))
+    throw Error('Not a current MdwNfr document backup');
+   const response=await rpc('import_document',{document:record});
+   imported=response.document;name=record.name;
+  }
+  $('import-progress').hidden=true;
   for(;;){
    try{await checkName(name);break;}
    catch(error){
@@ -4662,8 +4833,8 @@ $('library-import-file').onchange=async event=>{
   if(imported.name!==name)imported=(await rpc('transact',{document:imported,action:{op:'set_document',name,base_revision:imported.revision}})).document;
   await save(imported,null);
   await renderDocList();
- }catch(error){showLibraryError('Import failed: '+error.message);}
- finally{setLibraryBusy(false);}
+ }catch(error){if(!signal.aborted)showLibraryError('Import failed: '+error.message);}
+ finally{$('import-progress').hidden=true;$('import-cancel').onclick=null;setLibraryBusy(false);}
 };
 let trashBusy=false;
 async function showTrash(){

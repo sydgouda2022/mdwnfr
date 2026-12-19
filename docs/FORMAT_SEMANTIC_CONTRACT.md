@@ -5,8 +5,8 @@ The author selects intent; the canonical Python engine solves geometry. No paral
 
 [Figure composition](FIGURE_COMPOSITION.md) supersedes the earlier caption-only
 status notes below. Size changes require a measured drawing and an explicit
-body scale in Format. The two draft styles vary only in their automatic
-column rules. Unmarked artwork retains its earlier behavior.
+body scale in Format. The two Middle Kingdom drafts differ in their automatic
+column rules. Additional writing grids are custom authoring choices. Unmarked artwork retains its earlier behavior.
 
 ## Authoring surface
 - Continuous papyrus; 300 mm default height, editable. Automatic symmetric margins and style-owned grid. Font size is an internal constant for new documents, not a user setting; no Bold command. Font menu contains only implemented Hieroglyphic today, with Hieratic/Demotic added only after real font and writing support. Preserve existing saved documents without silently changing their ink or geometry.
@@ -88,10 +88,20 @@ For compositions rooted in newly fixed-size artwork, alignment now derives from 
 The linked-word resolver now explores alternate candidate anchors within each composition tree, rolling back a tentative word when later words cannot fit. Candidate search is capped at 4,096 attempts and 256 canonical layout validations per tree. Full word rectangles constrain width and height; exact glyph rectangle intersections still govern word ink collisions. The final candidate is checked in the complete current scope. During activation, new words with the same immediate owner and original anchor form an implicit range, ordered by stream position: align the leading edge and continue downward, or advance to a new column in the resolved facing direction. Existing authored captions are immutable during activation and are not forced into that order. This is a deterministic engineering reading-order policy, not a historically verified universal caption convention; independent selections sharing an identical anchor cannot yet be distinguished. No global cross-tree backtracking or persistent absolute-position lock is claimed. New tests cover directional order and nested deterministic adjustment with full/compact parity. The initial provisional composition may still fail before search if it exceeds the writing height.
 
 ## Local table and cartouche authoring
-Register-scoped transactions now accept the canonical table and cartouche command families, preserving nested cell/word identities and history. Existing Format Insert table/cartouche actions target the active register and create a conservative 24 mm two-by-two table or vertical cartouche. Tap a local cell or cartouche to compose with the same keyboard; local Write explicitly returns to ordinary register text. Cell identity checks protect against stale structure changes; formula cells are not overwritten by direct typing. Tables that would fragment across a register's vertical writing frame are rejected instead of projecting only part of their contents. Existing root table pagination is unchanged. New core and touch browser tests cover nested authoring and atomic overflow. Local full structural inspectors, formula editing, direct resizing/movement and headings remain separate work. The prior reading-order regression now tests both facings using the same left-facing asset and its mirror because the installed catalogue has no native right-facing asset.
 
-## Local structural Format and gestures
-Selected local tables/cartouches now use the same scope-aware move/resize handles as other independent local objects. Table resize changes requested width; cartouche resize changes enclosure padding rather than stretching glyphs. The ghost is approximate; Python remains authoritative. The local Format inspector exposes table rows/columns/border, selected-cell formulas, and cartouche orientation. The shared ink controls address local words and selected table cells/cartouches. Reducing rows/columns with populated removed cells and replacing a populated text cell with a formula are refused in this UI; formula-to-empty-text conversion requires explicit Apply. Local queued actions guard the originating revision and scope. Existing root inspectors are unchanged; local table style controls do not yet offer all root border/padding settings. Tests cover canonical structure edits, content identity, history, and browser orientation/row changes and handle visibility. Actual new gesture drags and full formula UX remain to be verified.
+Root and Level containers use the same commands. Insert puts a vertical
+cartouche in the current writing stream or creates a table with the chosen
+dimensions. The opening curve leads and the closing bar follows the text.
+Word scale and direction come from the containing scope. Both shapes size
+to their contents. Edits that exceed the available height fail atomically.
+
+The app keyboard owns composition. A contiguous selection carries the IDs
+of the words being replaced, its starting index and, for cells, a stable
+cell ID. Stale ranges are rejected. Row and column insertion preserves
+references to existing cells and extends a range when inserted inside it.
+Deletion contracts a surviving range. A deleted single target produces
+`#REF!` and dependent cells report the error. History restores the original
+table in one step.
 
 ## Shared Format controls and scope-aware register insertion
 The common ink toolbar and Facing selector now act on the selected local word, table cell, cartouche or artwork as applicable. Local selection and cell changes refresh the complete contextual Format state rather than only the local inspector. Removed duplicate local ink/save and facing/save controls. The existing Insert Register action appends a root register or child register according to the active scope; removed the duplicate child-create button. Linked root registers use existing direct resize handles instead of the former numeric width/height inspector. Local Write clears the selected nested object before composing ordinary local text. Legacy numeric relation controls remain intentionally available because semantic relationship kinds and certain explicit anchor edits have no complete visual equivalent yet. Regression acceptance now uses the common red-ink and Insert Register actions and asserts the obsolete controls are absent. The preceding commit passed both core and browser suites; this change requires fresh acceptance.
@@ -115,7 +125,10 @@ A target pick stays active until the guarded canonical edit returns successfully
 The visible Format panel now has stacking priority over the movable keyboard launcher; normal launcher access outside the panel and after dismissal remains unchanged. Visual link picking temporarily disables local word hit regions, and contextual selection strips/handles no longer cover either target picking or anchor placement. The register acceptance regression now explicitly checks that the Unlink button receives pointer input and exercises shared Place with an actual touch tap, rather than modifying numeric anchor fields. The preceding core suite passed; browser acceptance passed group selection/linking, kind change and same-target no-op but failed at the shared Unlink click because the keyboard launcher intercepted pointer events. A separate object-gesture test lost its browser context at initialization after passing earlier gesture cases; cause not established. Both must be rerun. Old coordinate controls remain available pending complete acceptance.
 
 ## Keyboard clearance and direct nested writing input
-Production acceptance at ec888b0 exposed two regressions: Format intercepted the keyboard launcher (keyboard test line 68), and a local cartouche tap did not open writing (register test line 324). Format retains stacking priority, but the movable launcher temporarily clears the panel or selected local writing object; its saved drag position is unchanged. Active-scope tables, cells and cartouches receive direct input with path validation and visual link-pick precedence. Keyboard reveal scrolls to the selected cell/object rather than the enclosing register. Browser regressions assert independent Format/launcher hit areas and restoration, and use actionable local cell/cartouche taps. Proposed fixes pending fresh browser acceptance; no document format or layout algorithm changes.
+
+The active word, cell or Level stays above the floating keyboard. A tap on
+a word inside a Level uses that exact Level path. Opening the keyboard with
+a newly inserted table selected targets its first cell.
 
 ## Protected illustration interiors (2026-12-06)
 Every source illustration reserves its closed body, regardless of interior color or alpha. Python derives a filled footprint by flooding only frame-connected transparent pixels on the existing 256×256 grid. Open exterior spaces such as the gaps between legs remain available. The raw portable PNG and stored mask remain intact; closure occurs before union of separate components, so the composition envelope itself is not filled. Ordinary text, divider clipping and object collision consume the same derived footprint; authored linked overlays retain their explicit relationship semantics. A missing/open contour is not inferred from color; visual verification of the reported dense Apis document remains required.
@@ -140,3 +153,18 @@ Typing, choosing a suggestion, editing a word, or pasting commits whole words. P
 **Enclose names in existing text** scans the current writing scope in one undoable action. Enter a Level to scan its contents. Changing preferences alone leaves existing text untouched. Undo and redo replay the committed objects independently of later preferences.
 
 This is a starter list of exact hieroglyphic spellings. It does not infer a person's identity from titles, translate Latin letters, or determine a deity's religious context. The switches are editorial choices. The spelling references include the [bundled lexicon](../web/lexicon/lexicon.json), [royal name sign lists](https://learnegyptiansymbols.com/pharaohs/), [Nefertiti](https://hierolens.com/learn/nefertiti-in-hieroglyphs/), [Nefertari](https://hierolens.com/learn/nefertari-in-hieroglyphs/), [Neferure's cartouche at The Met](https://www.metmuseum.org/art/collection/search/549192), and [Cathie Spieser on the uses of cartouches](https://escholarship.org/uc/item/3g726122).
+
+
+The additional royal forms follow the [Abydos king list](https://en.wikipedia.org/wiki/Abydos_King_List)
+numbers 59–74, including the separate throne names of Thutmose I–IV.
+The catalogue uses the order of signs in this witness and keeps divine
+names opt-in. A match alone cannot establish identity in a historical text.
+
+## Writing grids and spell rubrics
+
+The custom ruled and unruled grids use 18, 20 or 21 rows. The historical
+[figure proportions](https://www.ucl.ac.uk/museums-static/digitalegypt/art/artgrids.html)
+do not establish a universal number of rows for writing. The Book of the
+Dead preset uses the same engineering grid with additional semantic roles.
+Spell heading and Opening formula use red ink at ordinary size. Removing
+the role reveals the original ink. See [Book of the Dead production](https://oi-idb-static.uchicago.edu/multimedia/239131/oimp39.pdf#page=70).

@@ -18,9 +18,14 @@ missing control references and alternate application entrypoints.
 The editor stores a sequence of identified quadrats and other objects. Python
 authorizes every transaction and determines page, column, silhouette and glyph
 geometry. The browser renders the resulting positions and handles touch.
-Creation and editing of images, artwork, tables and cartouches belong to the
-four respective Insert screens. The Format inspector owns typography, color,
-paper, direction, history and selected-object controls.
+Insert places a cartouche directly and asks only for the initial table dimensions.
+The same keyboard edits the document, Levels, cartouches and cells. Tap a word
+to change it, or choose Before or After to insert beside it. Artwork and personal
+images retain their placement preview. Format holds style, history and object controls.
+
+Documents → Import accepts native backups, PDF page images and Unicode
+hieroglyphs from DOCX body text. Conversion runs on the device. See
+[Editor UX](docs/EDITOR_UX.md) for conversion limits and recovery.
 
 Native hieroglyphic signs and predictions are consumed from the separately
 maintained `hieroglyphic-keyboard` headless API, pinned by

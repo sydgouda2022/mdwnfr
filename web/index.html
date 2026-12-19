@@ -28,10 +28,18 @@
   <div class="library-toolbar"><h2 class="visually-hidden">Sort and view</h2>
    <label class="library-sort-control" for="library-sort"><svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M6 12h12M9 18h6"/></svg><span id="library-sort-label" aria-hidden="true">Last opened</span><select id="library-sort" aria-label="Sort documents"><option value="recent">Last opened</option><option value="name">Name (A–Z)</option></select></label>
    <span id="library-count" class="library-count" aria-live="polite"></span>
-   <button title="Import an editable .mdwnfr or .json backup; PDF and Word imports are not available" id="library-import" class="library-import-text" type="button" disabled aria-label="Import document">Import</button>
+   <button title="Import an editable backup, PDF page images or DOCX hieroglyphs" id="library-import" class="library-import-text" type="button" disabled aria-label="Import document">Import</button>
    <div class="library-view-controls" role="group" aria-label="Document view"><button id="library-view-list" type="button" aria-label="List view" title="List view" aria-pressed="false"><svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3" cy="6" r="1" fill="currentColor"/><circle cx="3" cy="12" r="1" fill="currentColor"/><circle cx="3" cy="18" r="1" fill="currentColor"/></svg></button><button id="library-view-grid" type="button" aria-label="Grid view" title="Grid view" aria-pressed="false"><svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></button></div>
   </div>
-  <input id="library-import-file" type="file" accept=".mdwnfr,.json,application/json" hidden aria-label="Choose MdwNfr editable backup"/>
+  <input id="library-import-file" type="file" accept=".mdwnfr,.json,application/json,.pdf,.docx" hidden aria-label="Choose an editable backup, PDF pages or DOCX hieroglyphs"/>
+  <dialog id="import-options" aria-labelledby="import-label">
+   <h2 id="import-label">Import a document</h2>
+   <button type="button" id="import-backup">Editable backup <small>MdwNfr or JSON · Keep the complete document</small></button>
+   <button type="button" id="import-pdf">PDF pages <small>Import up to 24 pages as images. Text stays part of the image.</small></button>
+   <button type="button" id="import-docx">Word document <small>DOCX · Edit hieroglyphs from the body text. Original formatting is skipped.</small></button>
+   <button type="button" id="import-dismiss">Cancel</button>
+  </dialog>
+  <div id="import-progress" hidden><output id="import-status"></output> <button id="import-cancel" type="button">Cancel import</button></div>
   <p class="library-error" id="library-error" role="alert" hidden></p>
   <p class="offline-notice" id="offline-notice" role="status" hidden></p>
    <button id="offline-retry" class="offline-retry" type="button" hidden>Retry offline setup</button>
@@ -115,6 +123,15 @@
           </div>
           <p id="figure-note" class="composition-help"></p>
         </div>
+        <details id="figure-group" hidden>
+          <summary>Group figures</summary>
+          <p id="group-caption" class="composition-help"></p>
+          <label><input type="checkbox" id="group-all">Select all figures</label>
+          <div id="group-list" role="group" aria-label="Figures in reading order"></div>
+          <div class="format-line"><label for="group-scale">Body scale</label><select id="group-scale"></select></div>
+          <div class="format-line"><label for="group-placement">Placement</label><select id="group-placement"></select></div>
+          <button id="group-save" class="format-control" type="button" disabled>Select figures</button>
+        </details>
         <p class="composition-help">Adjust applies your figure choices and places linked text across all levels. Artwork keeps its size unless you choose a body scale.</p><button id="adjust-document" class="format-control" type="button" aria-label="Adjust document composition">Adjust</button><output id="composition-result" class="composition-help" aria-live="polite"></output>
         <details id="name-settings">
           <summary>Automatic cartouches</summary>
@@ -219,9 +236,11 @@
     <button type="button" id="keyboard-toggle" class="keyboard-launcher panel-trigger" aria-label="Keyboard panel" aria-controls="keyboard-panel" aria-expanded="false" title="Keyboard (Ctrl/Cmd+Shift+1)"><img src="/icons/keyboard_icon.svg" alt="" aria-hidden="true"/></button>
     <aside class="composer-section keyboard-panel" id="keyboard-panel" aria-label="Hieroglyphic keyboard" hidden>
       <p id="keyboard-help" class="keyboard-help">Choose signs, then choose a spelling above to insert the word. Backspace erases the pending spelling.</p>
-      <div id="nested-keyboard-actions" class="nested-keyboard-actions" hidden><button id="nested-add" type="button">New word</button><button id="nested-word-delete" type="button">Delete word</button><button id="table-format-open" type="button">Rows &amp; columns</button></div>
+      <div id="nested-keyboard-actions" class="nested-keyboard-actions" hidden><button id="nested-add" type="button">New word</button><button id="nested-word-delete" type="button">Delete word</button><button id="table-format-open" type="button">Rows &amp; columns</button><output id="nested-position" aria-label="Writing position"></output><button id="nested-before" type="button">Before</button><button id="nested-after" type="button">After</button><button id="nested-previous" type="button">Previous</button><button id="nested-next" type="button">Next</button><button id="nested-extend" type="button">Extend</button><button id="nested-all" type="button">Select all</button><button id="cell-previous" type="button">Previous cell</button><button id="cell-next" type="button">Next cell</button></div>
       <div class="keyboard-candidate-row">
+        <button id="suggest-previous" class="suggest-page" type="button" aria-label="Previous suggestions" hidden>‹</button>
         <div class="suggestions" id="suggestions" role="group" aria-describedby="keyboard-help" aria-label="Choose a spelling to insert"></div>
+        <button id="suggest-next" class="suggest-page" type="button" aria-label="Next suggestions" hidden>›</button>
         <button id="word-suggestions-toggle" class="suggestions-toggle" type="button" aria-label="Word suggestions" aria-pressed="true" title="Toggle dictionary suggestions"><span>Suggestions</span><span id="word-suggestions-state">On</span></button>
         <button id="backspace" type="button" class="keyboard-backspace" aria-label="Backspace" title="Erase one sign" disabled>⌫</button>
       </div>

@@ -29,7 +29,7 @@ def inventory(dist):
         hashes[path] = item["sha256"]
     required = {"/index.html", "/worker.js", "/app.js", "/keyboard-prediction-worker.mjs",
                 "/vendor/pyodide/pyodide.asm.wasm", "/lexicon/lexicon.json", "/runtime-status.json",
-                "/core/mdwnfr/api.py"}
+                "/core/mdwnfr/api.py", "/pdfjs/pdf.min.mjs", "/pdfjs/pdf.worker.min.mjs"}
     required.update("/core/mdwnfr/" + name for name in runtime["python_files"])
     if missing := required - hashes.keys():
         raise ValueError(f"Missing offline assets {sorted(missing)}")

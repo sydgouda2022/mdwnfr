@@ -18,6 +18,7 @@ class ReleaseIntegrityTests(unittest.TestCase):
                      "runtime-status.json": b'{"offline_ready":true,"python_files":["api.py"]}',
                      "worker.js": b"worker", "app.js": b"app", "core/mdwnfr/api.py": b"api",
                      "keyboard-prediction-worker.mjs": b"keyboard",
+                     "pdfjs/pdf.min.mjs": b"pdf", "pdfjs/pdf.worker.min.mjs": b"renderer",
                      "vendor/pyodide/pyodide.asm.wasm": b"wasm", "lexicon/lexicon.json": b"{}"}
             for name, data in files.items():
                 (dist / name).parent.mkdir(parents=True, exist_ok=True)
