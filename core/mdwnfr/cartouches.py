@@ -5,7 +5,7 @@ The page renderer is intentionally passive: it draws the supplied SVG path.
 """
 from __future__ import annotations
 
-from math import ceil, isfinite
+from math import isfinite
 from .quadrat import compose, gap_for_column
 
 MAX_CARTOUCHE_WORDS = 48
@@ -51,54 +51,35 @@ def typeset_cartouche(obj: dict, sign_width: float, available_width: float,
         raise CartoucheError('Invalid cartouche writing frame')
     horizontal=obj['orientation']=='horizontal'
     words=obj['items']
-    # Padded clear area between signs and the enclosing oval.
-    extra=obj.get('enclosure_padding_mm',0.0)
-    pad_cross=.22*sign_width+extra
-    # Extra enclosure space does not scale or stretch document glyphs.
-    pad_long=.85*sign_width+extra
-    gap=.15*sign_width
-    if horizontal:
-        word_width=sign_width
-        quadrats=[compose(w['signs'],word_width,metrics) for w in words]
-        natural_w=sum(q.width for q in quadrats)+gap*max(0,len(quadrats)-1)
-        natural_h=max((q.height for q in quadrats),default=sign_width*.75)
-        # Horizontal loop ends have semicircular crowns. At either end the
-        # signs must clear the entire cap radius plus a sign-size inset.
-        pad_long=max(pad_long,(natural_h+2*pad_cross)*.5+.12*sign_width)
-        required_w=natural_w+2*pad_long+.28*sign_width
-        required_h=natural_h+2*pad_cross
-    else:
-        word_width=sign_width
-        quadrats=[compose(w['signs'],word_width,metrics) for w in words]
-        natural_w=max((q.width for q in quadrats),default=word_width)
-        natural_h=sum(q.height for q in quadrats)+gap*max(0,len(quadrats)-1)
-        if not words:natural_h=sign_width*.75
-        # Leave room for the rope and both gutters inside one writing lane.
-        available_width=min(available_width, sign_width-2*gap_for_column(sign_width)
-                            - max(.26, .045*sign_width))
-        # Extra padding can lengthen the loop without shrinking the signs past
-        # the legibility floor or widening the frame into the next column.
-        pad_cross=min(pad_cross,max(.22*sign_width,(available_width/.40-natural_w)/2))
-        pad_long=max(pad_long,(natural_w+2*pad_cross)*.5+.12*sign_width)
-        required_w=natural_w+2*pad_cross
-        required_h=natural_h+2*pad_long+.28*sign_width
-    scale=min(1.0,available_width/required_w,available_height/required_h)
-    if scale<.40-1e-8:
-        raise CartoucheError('Cartouche cannot fit this writing surface without becoming illegible')
-    # Composition is solved at the final sign width, so the shape ratios remain
-    # exact rather than scaling a stale glyph layout in the page renderer.
-    content_width=round(word_width*scale,8)
-    quadrats=[compose(w['signs'],content_width,metrics) for w in words]
-    pad_cross*=scale;pad_long*=scale;gap*=scale
+    # The normal quadrat already reserves 10% of the lane on each side.
+    # Keep its exact glyph geometry and use that clearance for the outline.
+    # Existing horizontal records remain readable, but new cartouches are
+    # vertical. Never reduce the font to solve enclosure overflow.
+    scale=1.0
+    stroke=round(.025*sign_width,5)
+    quadrats=[compose(w['signs'],sign_width,metrics) for w in words]
+    gap=gap_for_column(sign_width)
     if horizontal:
         inner_w=sum(q.width for q in quadrats)+gap*max(0,len(quadrats)-1)
-        inner_h=max((q.height for q in quadrats),default=sign_width*.75*scale)
-        cw=inner_w+2*pad_long;ch=inner_h+2*pad_cross
+        inner_h=max((q.height for q in quadrats),default=sign_width*.75)
+        pad_cross=.12*sign_width
+        pad_long=(inner_h+2*pad_cross)*.5+.12*sign_width
+        cw=inner_w+2*pad_long
+        ch=inner_h+2*pad_cross
     else:
-        inner_w=max((q.width for q in quadrats),default=content_width)
+        cw=sign_width*.86
+        inner_w=sign_width
         inner_h=sum(q.height for q in quadrats)+gap*max(0,len(quadrats)-1)
-        if not words:inner_h=sign_width*.75*scale
-        cw=inner_w+2*pad_cross;ch=inner_h+2*pad_long
+        if not words:inner_h=sign_width*.75
+        pad_cross=(cw-inner_w)/2
+        pad_long=cw/2+.08*sign_width
+        ch=inner_h+2*pad_long
+    terminal_gap=max(.14*sign_width,stroke*.8)
+    terminal_space=terminal_gap+stroke*1.8
+    required_w=cw+(terminal_space if horizontal else 0)+stroke
+    required_h=ch+(0 if horizontal else terminal_space)+stroke
+    if required_w>available_width+1e-7 or required_h>available_height+1e-7:
+        raise CartoucheError('Cartouche exceeds the writing frame at the current text size')
     placements=[]
     if horizontal:
         cursor=pad_long
@@ -120,9 +101,6 @@ def typeset_cartouche(obj: dict, sign_width: float, available_width: float,
     # Preserve the established object bounds and word positions. The terminal
     # is part of the same continuous stroke, but its reserved space remains
     # outside the loop so following page content does not reflow unexpectedly.
-    stroke=round(max(.26,.045*sign_width*scale),5)
-    terminal_gap=max(.14*sign_width*scale,stroke*.8)
-    terminal_space=terminal_gap+stroke*1.8
     if horizontal:
         loop_w=cw;loop_h=ch;r=loop_h/2
         w=loop_w+terminal_space;h=loop_h

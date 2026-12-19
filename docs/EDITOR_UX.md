@@ -7,9 +7,7 @@ publishing suite. The document is the canvas; Python owns its geometry.
 - **Editor:** one selected object/word at a time or a defined multi-word
   selection; contextual Edit/Copy/Delete actions appear only when relevant.
 - **Format:** font catalog, Egyptian colors, undo/redo, papyrus height and historical style. No manual font size, bold, global direction, margins or grid-count controls. Register insertion is a fifth Insert command. Existing composition tools remain during the transition to the semantic contract in FORMAT_SEMANTIC_CONTRACT.md.
-- **Insert:** four separate touch-friendly sheets for artwork, images,
-  tables and cartouches. A draft uses the actual writing surface and saves
-  only on Done. Cancel and outside-tap discard the draft.
+- **Insert:** artwork and images retain on-page drafts. Table insertion asks only for the initial row and column counts. Cartouche insertion immediately creates a vertical enclosure in the writing stream. Tap a cell or cartouche word to write or edit using the sole application keyboard. The selected cell exposes row and column actions, and existing formulas remain editable through Format.
 - **Keyboard:** four groups (Unilaterals, Bilaterals, Trilaterals and Other)
   share one spelling strip and a persistent numeral row. Landscape phones
   place numerals beside the group buttons to leave room for signs.
@@ -35,8 +33,7 @@ Test touch, cancellation, revision conflicts, nested text entry, keyboard
 placement and compact/full geometry parity on phone (375/390 px) and tablet
 (1024 px) widths using Chromium and WebKit.
 
-The read-only live user-journey audit exercises the Insert sheet for both
-creation and editing of existing tables, with actual on-page drag/resize checks.
+Writing containers are content-fitted, not manually resized. Existing document backups retain their stored data, but legacy explicit table widths no longer control rendering.
 
 Current safety UI: Documents has Import/Export and recoverable Trash; local-only
 snapshots are not an external backup. Phone editing defaults to readable zoom,

@@ -288,3 +288,43 @@ def position_nested(items: list[dict], action: dict) -> None:
         items.insert(target, changed)
     else:
         items[idx] = changed
+
+
+def edit_nested_words(items: list[dict], action: dict) -> None:
+    idx = _locate(items, action.get("id", ""))
+    kind = "table" if action["op"] == "edit_table_words" else "cartouche"
+    if idx < 0 or items[idx]["type"] != kind:
+        raise DocumentError("Selected writing container not found")
+    obj = deepcopy(items[idx])
+    if kind == "table":
+        target = cell_at(obj, action.get("row"), action.get("column"))
+        if target["id"] != action.get("cell_id") or target["mode"] != "text":
+            raise DocumentError("Select a text cell")
+        words = target["items"]
+    else:
+        obj.pop("auto_name", None)
+        words = obj["items"]
+    target_id = action.get("word_id")
+    index = len(words) if target_id is None else _locate(words, target_id)
+    if index < 0:
+        raise DocumentError("Selected nested word no longer exists")
+    entries = action.get("words")
+    if not isinstance(entries, list) or len(entries) > 128:
+        raise DocumentError("Invalid nested word edit")
+    replacement = []
+    for j, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            raise DocumentError("Invalid nested word")
+        existing = words[index] if target_id is not None and j == 0 and len(entries) == 1 else None
+        w = replace_nested_word(existing, entry.get("signs"))
+        for key in ("color", "bold", "lexicon_ref"):
+            if key in entry:
+                w[key] = entry[key]
+        validate_cartouche_word(w)
+        replacement.append(w)
+    words[index:index + (target_id is not None)] = replacement
+    if kind == "table":
+        validate_table(obj)
+    else:
+        validate_cartouche(obj, validate_cartouche_word)
+    items[idx] = obj

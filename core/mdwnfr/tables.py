@@ -218,25 +218,27 @@ def evaluate_table(obj:dict) -> dict[tuple[int,int],int|Fraction|str]:
     return cache
 
 
-def typeset_table(obj:dict, sign_width:float, width_mm:float, usable_height:float,
+def typeset_table(obj:dict, sign_width:float, width_mm:float|None, usable_height:float|None,
                   metrics:dict|None=None, direction:str='rtl') -> dict:
-    """One authoritative nested compositor, using the normal word quadrats."""
-    from .quadrat import compose, _shape_ratio
+    """Fit rows and columns to unchanged normal-size quadrats.
+
+    width_mm is the available frame width, never a requested table size.
+    The formula evaluator and visible text share the same geometry.
+    """
+    from .quadrat import compose, gap_for_column
     from .document_types import symbol_ids_for_word
     values=evaluate_table(obj)
     ncols=len(obj['rows'][0]); nrows=len(obj['rows'])
     style=obj.get('style',{})
-    padding=style.get('cell_padding_mm',max(1.0,sign_width*.12))
+    padding=style.get('cell_padding_mm',max(.2,sign_width*.12))
     border_style=style.get('border_style','solid')
     border_color=style.get('border_color','#bba477')
     border_width=style.get('border_width_mm',.3)
-    each=width_mm/ncols
-    if each-2*padding<=2:raise TableError('Table columns too narrow for signs')
+    gap=gap_for_column(sign_width)
     calculated=[];heights=[]
+    widths=[sign_width*.7+2*padding]*ncols
     for ri,row in enumerate(obj['rows']):
-        # A blank table row must still be a useful, finger-selectable area.
-        # Content-heavy rows expand naturally according to their quadrats.
-        cells=[];row_height=max(sign_width*2.5,12)
+        cells=[];row_height=sign_width*.75+2*padding
         for ci,entry in enumerate(row):
             words=[];formula_error=None
             if entry['mode']=='text':
@@ -256,35 +258,43 @@ def typeset_table(obj:dict, sign_width:float, width_mm:float, usable_height:floa
                            for i in range(len(signs))]
                     words=[(entry['id'], signs, '#192433',False,atoms)]
             advance=padding; glyphs=[]
-            for oid,signs,color,bold,atom_ids in words:
-                ratios={s:_shape_ratio(s,metrics or {}) for s in signs}
-                # Cells inherit the document's glyph scale. A wide
-                # table cell increases whitespace, not the hieroglyph font.
-                q=compose(signs,min(sign_width,each-2*padding),ratios)
+            for k,(oid,signs,color,bold,atom_ids) in enumerate(words):
+                q=compose(signs,sign_width,metrics)
                 quad=q.payload()
                 for glyph,uid in zip(quad['signs'],atom_ids):
                     glyph['id']=uid
-                glyphs.append({'id':oid,
-                               'x':round(each-padding-q.width if direction=='rtl' else padding,5),
-                               'y':advance,'height':q.height,'quadrat':quad,
+                left=min(g.x for g in q.signs)
+                right=max(g.x+g.width for g in q.signs)
+                if direction=='rtl':left,right=q.width-right,q.width-left
+                widths[ci]=max(widths[ci],right-left+2*padding)
+                if k:advance+=gap
+                glyphs.append({'id':oid,'ink_left':left,'ink_right':right,
+                               'y':round(advance,5),'height':q.height,'quadrat':quad,
                                'color':color,'bold':bold})
-                advance+=q.height + padding*.5
-            row_height=max(row_height,advance+padding*.5)
+                advance+=q.height
+            row_height=max(row_height,advance+padding)
             cells.append({'cell_id':entry['id'],'mode':entry['mode'],'words':glyphs,
                           'error':(formula_error or values[(ri,ci)]) if entry['mode']=='formula' and
                      (formula_error or isinstance(values[(ri,ci)],str)) else None})
         calculated.append(cells);heights.append(round(row_height,5))
-    total=sum(heights)
-    if usable_height is not None and total>usable_height+1e-8:
-        raise TableError('Table exceeds page writing height; reduce font/rows or use taller surface')
+    widths=[round(w,5) for w in widths]
+    total=sum(heights);total_width=sum(widths)
+    if width_mm is not None and total_width>width_mm+1e-7:
+        raise TableError('Table exceeds the writing width at the current text size')
+    if usable_height is not None and total>usable_height+1e-7:
+        raise TableError('Table exceeds the writing height at the current text size')
     result=[];offset=0.0
     for ri,row in enumerate(calculated):
         for ci,entry in enumerate(row):
+            each=widths[ci]
+            for w in entry['words']:
+                left,right=w.pop('ink_left'),w.pop('ink_right')
+                w['x']=round(each-padding-right if direction=='rtl' else padding-left,5)
             result.append({**entry,'row':ri,'column':ci,
-                           'x':round((ncols-ci-1 if direction=='rtl' else ci)*each,5),'y':round(offset,5),
-                           'width':round(each,5),'height':heights[ri]})
+                           'x':round(sum(widths[ci+1:]) if direction=='rtl' else sum(widths[:ci]),5),
+                           'y':round(offset,5),'width':each,'height':heights[ri]})
         offset+=heights[ri]
-    return {'width_mm':round(width_mm,5),'height':round(total,5),
+    return {'width_mm':round(total_width,5),'height':round(total,5),
             'row_heights':heights,'columns':ncols,'rows':nrows,'cells':result,
             'border_style':border_style,'border_color':border_color,
             'border_width_mm':border_width,'cell_padding_mm':padding}

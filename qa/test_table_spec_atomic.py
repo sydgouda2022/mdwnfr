@@ -25,7 +25,7 @@ class AtomicTableSpecification(unittest.TestCase):
                         placement = page["columns"][0]["placements"][0]
                         self.assertEqual(placement["width_mm"], placement["table"]["width_mm"])
                         if surface == "papyrus" and width is not None:
-                            self.assertEqual(placement["width_mm"], width)
+                            self.assertLess(placement["width_mm"], width)
 
     def setUp(self):
         self.doc=new_document('table spec atomic',direction='rtl',surface='A3')

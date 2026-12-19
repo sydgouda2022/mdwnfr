@@ -307,7 +307,7 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   assert.equal(await page.locator('.register-word').count(),4);
   await openGeometry();
   await page.locator('#undo').click();
-  await nested.locator('.register-word').waitFor({state:'detached',timeout:90000});
+  await page.waitForFunction(id=>{const n=document.querySelector('[data-child-id="'+id+'"]');return n&&!n.querySelector('.register-word')&&document.querySelectorAll('.register-word').length===3;},nestedId,{timeout:90000});
   assert.equal(await page.locator('.register-word').count(),3);
   await page.locator('#local-up').click();
   await openGeometry();
@@ -351,6 +351,8 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   // Insert local structures through the existing Format Insert actions.
   await openFormat();
   await page.locator('#insert-table').click();
+  await page.locator('#insert-sheet-confirm').click();
+  await page.locator('#insert-dialog-backdrop').waitFor({state:'hidden'});
   const table=page.locator('.register-content .table-object[data-child-id]');
   await table.waitFor({state:'visible',timeout:90000});
   const tableId=await table.getAttribute('data-child-id');
@@ -372,20 +374,15 @@ for(const [name,engine,width,height] of [['chromium',chromium,390,844],['webkit'
   await page.locator('#suggestions button').first().click();
   await cart.locator('.cartouche-word').waitFor({state:'visible',timeout:90000});
   assert.equal(await table.getAttribute('data-child-id'),tableId);
-  await openGeometry();
-  const cartId=await cart.getAttribute('data-child-id');
-  await page.locator('#local-object').selectOption(cartId);
-  await page.locator('#local-cartouche-orientation').selectOption('horizontal');
-  await page.waitForFunction(id=>{const n=document.querySelector('[data-child-id="'+id+'"]');return n&&parseFloat(n.style.width)>parseFloat(n.style.height);},cartId,{timeout:90000});
-  await page.locator('#local-object').selectOption(tableId);
-  await page.locator('#local-table-rows').fill('3');
-  await page.locator('#local-table-border').selectOption('dashed');
-  await page.locator('#local-table-save').click();
+  await cell.tap();
+  await page.locator('#keyboard-panel').waitFor({state:'visible'});
+  await page.locator('#table-format-open').click();
+  await page.locator('#table-row-after').click();
   await table.locator('.table-cell-view[data-row="2"][data-column="0"]').waitFor({state:'visible',timeout:90000});
   assert.equal(await cell.locator('.table-cell-word').count(),1);
   await page.locator('#wordcount').click();
-  await page.locator('#linked-move-handle').waitFor({state:'visible',timeout:90000});
-  await page.locator('#linked-resize-handle').waitFor({state:'visible',timeout:90000});
+  await page.locator('#linked-move-handle').waitFor({state:'hidden',timeout:90000});
+  await page.locator('#linked-resize-handle').waitFor({state:'hidden',timeout:90000});
   assert.deepEqual(errors,[]);
   console.log('PASS '+name+' register wrap, local artwork, nested registers, tables, cartouches and direct writing');
   await context.close();

@@ -143,18 +143,10 @@ for(const config of configurations.filter(c=>!process.env.AUDIT_VARIANT||c.name=
   await closeDialog();
   return{thumbnail:visibleThumbnail,preview_papers:n,committed_after_cancel:await page.locator('.clipart-object').count()};
  });
- await check('table-config-style-preview-confirm',async()=>{
+ await check('table-dimensions-confirm',async()=>{
   await enterSheet('table');
   await page.locator('#insert-table-rows').fill('3');
-  await page.locator('#insert-table-rows').dispatchEvent('change');
   await page.locator('#insert-table-columns').fill('4');
-  await page.locator('#insert-table-columns').dispatchEvent('change');
-  await page.locator('#insert-table-border').selectOption('dashed');
-  await page.locator('#insert-table-color').fill('#217acc');
-  await page.locator('#insert-table-line').fill('1');
-  await page.locator('#insert-table-line').dispatchEvent('change');
-  const n=await readyPreview();
-  if(!n)throw Error('Table preview missing');
   const dimensions=await defaultHeight();
   await screenshot('table');
   await page.locator('#insert-sheet-confirm').click();
@@ -162,8 +154,7 @@ for(const config of configurations.filter(c=>!process.env.AUDIT_VARIANT||c.name=
   await page.locator('.table-object').first().waitFor({state:'visible',timeout:90000});
   const cells=await page.locator('.table-object').first().locator('.table-cell-view').count();
   if(cells!==12)throw Error('Expected 12 cells, got '+cells);
-  const tableStyle=await page.locator('.table-object').first().evaluate(el=>getComputedStyle(el).borderTopStyle);
-  return{preview_papers:n,cells,table_border_style:tableStyle,sheet:dimensions};
+  return{cells,sheet:dimensions};
  });
  await check('table-cell-direct-writing',async()=>{
   const table=page.locator('.table-object').first();
@@ -186,19 +177,16 @@ for(const config of configurations.filter(c=>!process.env.AUDIT_VARIANT||c.name=
   if(await visible('#format-panel'))await page.locator('#wordcount').click();
   await page.locator('#object-quick-actions').waitFor({state:'visible',timeout:15000});
   await page.locator('#object-action-edit').click();
-  await page.locator('#insert-screen-table').waitFor({state:'visible',timeout:30000});
-  const rows=await page.locator('#insert-table-rows').inputValue();
-  const cols=await page.locator('#insert-table-columns').inputValue();
-  const border=await page.locator('#insert-table-border').inputValue();
-  await closeDialog();
-  return{rows,columns:cols,border,opened_via_contextual_edit:true};
+  await page.locator('#keyboard-panel').waitFor({state:'visible'});
+  await page.locator('#table-format-open').click();
+  await page.locator('#table-actions').waitFor({state:'visible'});
+  const dimensions=await page.locator('#table-context').textContent();
+  await page.locator('#wordcount').click();
+  return{dimensions,opened_via_contextual_edit:true};
  });
- await check('cartouche-horizontal-preview-confirm-reopen',async()=>{
-  await enterSheet('cartouche');
-  await page.locator('input[name="insert-cartouche-direction"][value="horizontal"]').check();
-  await readyPreview();
-  await page.locator('#insert-sheet-confirm').click();
-  await page.locator('#insert-dialog-backdrop').waitFor({state:'hidden',timeout:90000});
+ await check('cartouche-vertical-direct-insertion',async()=>{
+  if(!await visible('#format-panel'))await page.locator('#format-toggle').click();
+  await page.locator('#insert-cartouche').click();
   const cart=page.locator('.cartouche-object').first();
   await cart.waitFor({state:'visible',timeout:90000});
   const rect=await cart.boundingBox();
@@ -229,11 +217,11 @@ for(const config of configurations.filter(c=>!process.env.AUDIT_VARIANT||c.name=
   await page.locator('#keyboard-panel').waitFor({state:'hidden'});
   await page.locator('#object-quick-actions').waitFor({state:'visible',timeout:15000});
   await page.locator('#object-action-edit').click();
-  await page.locator('#insert-screen-cartouche').waitFor({state:'visible',timeout:30000});
-  const direction=await page.locator('input[name="insert-cartouche-direction"]:checked').inputValue();
+  await page.locator('#keyboard-panel').waitFor({state:'visible'});
+  const direction=await cart.evaluate(el=>parseFloat(el.style.height)>parseFloat(el.style.width)?'vertical':'horizontal');
   await screenshot('cartouche');
-  await closeDialog();
-  if(direction!=='horizontal')throw Error('Cartouche orientation did not survive commit');
+  await page.locator('#wordcount').click();
+  if(direction!=='vertical')throw Error('New cartouche must be vertical');
   return{direction,direct_keyboard_entry:true,cartouche_words:await page.locator('.cartouche-word').count()};
  });
  await check('artwork-preview-drag',async()=>{

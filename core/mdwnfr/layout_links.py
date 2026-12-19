@@ -41,6 +41,12 @@ def validate_linked_geometry(before: dict | None, after: dict, *,
         height,width=_artwork_frame(after,register_projection)
         for obj in fixed_art:
             _artwork_dimensions(obj,height,width)
+    old_containers={o['id']:o for o in prior.get('items',[]) if o['type'] in ('table','cartouche')}
+    changed_frame=any(after.get(k)!=prior.get(k) for k in LAYOUT_PARAMETERS if k!='relations')
+    for item in after['items']:
+        if item['type'] in ('table','cartouche') and (changed_frame or item!=old_containers.get(item['id'])):
+            _layout({**after,'items':[item],'relations':[]},None,None,
+                    register_projection=register_projection)
     endpoints={r[k] for r in relations for k in ('source_id','target_id')}
     endpoints.update(obj['id'] for obj in after['items'] if stage_active(obj))
     if endpoints:

@@ -175,7 +175,7 @@ button:disabled{opacity:.42;cursor:not-allowed}
 .cartouche-object.selected{outline:2px solid #3188c4;outline-offset:3px}
 .cartouche-outline{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
 .cartouche-outline path{fill:none;stroke:#93672f;stroke-linejoin:round;stroke-linecap:round}
-.cartouche-word{position:absolute;pointer-events:none}
+.cartouche-word{position:absolute;pointer-events:auto}
 .cartouche-word .sign{position:absolute;white-space:nowrap;line-height:1;display:block;user-select:none}
 
 
@@ -362,27 +362,12 @@ button:disabled{opacity:.42;cursor:not-allowed}
 .insert-hint{margin:0;color:#587087;font-size:12px;line-height:1.4}
 .insert-object-name{color:#234b75;font-size:12px;min-height:18px}
 .insert-image-thumbnail{max-width:100%;max-height:90px;object-fit:contain;margin:auto;background:white;border-radius:8px}
-.insert-orientation{display:flex;gap:12px;flex-wrap:wrap;border:0;padding:0}
-.insert-orientation legend{font-size:12px;font-weight:600}
-.insert-orientation label{display:flex;gap:7px;align-items:center;min-height:44px}
 .insert-action{min-height:44px;padding:8px 12px;border-radius:10px;border:1px solid #b6c8d8;background:#f7f9fc;color:#163a62;font-weight:650;cursor:pointer}
 .insert-action:disabled{opacity:.45;cursor:default}
 .insert-primary{background:#133b67;border-color:#133b67;color:white}
 .insert-sheet-footer{display:grid;grid-template-columns:1fr 1fr;gap:8px;position:sticky;bottom:-12px;padding:8px 0 0;background:#fbfaf5}
  /* Position and size are direct on-page gestures. */
 .insert-content-editor{display:grid;gap:6px;border-top:1px solid #d9e3eb;padding-top:8px}
-.insert-screen textarea{width:100%;min-height:62px;resize:vertical;border:1px solid #b8cad9;border-radius:10px;padding:8px;color:#142f4f;background:#fff;font:21px/1.5 var(--gfont);box-sizing:border-box}
-.insert-table-cell-grid{display:grid;grid-template-columns:repeat(var(--draft-cols,2),minmax(0,1fr));gap:3px;max-height:125px;overflow:auto}
-.insert-table-cell-grid button{min-width:0;min-height:44px;border:1px solid #c2d2df;border-radius:7px;background:#fff;color:#173c62;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:13px var(--gfont)}
-.insert-table-cell-grid button[aria-pressed=true]{background:#dbebf9;border:2px solid #2e7cb0}
-.insert-glyph-keyboard{display:grid;gap:5px;border-top:1px solid #dde5ed;padding-top:7px}
-.insert-glyph-keyboard[hidden]{display:none}
-.insert-glyph-tabs{display:flex;gap:4px}
-.insert-glyph-tabs button,.insert-glyph-actions button{flex:1;min-width:0;min-height:36px;background:#eef3f7;border:1px solid #cad5df;border-radius:8px;color:#1c446a;font:600 12px system-ui}
-.insert-glyph-tabs button[aria-pressed=true]{background:#193e67;color:#fff}
-.insert-glyph-keys{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;max-height:120px;overflow-y:auto}
-.insert-glyph-keys button{min-width:0;min-height:40px;border:1px solid #c8d8e4;border-radius:7px;background:#fff;color:#173d64;font:25px var(--gfont)}
-.insert-glyph-actions{display:flex;gap:5px}
 .insert-screen .artwork-picker{display:grid;gap:8px}
 .insert-screen .artwork-grid{max-height:170px;overflow-y:auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .insert-screen .artwork-choice{min-width:0}
@@ -475,20 +460,11 @@ button:disabled{opacity:.42;cursor:not-allowed}
 .keyboard-launcher.is-active{z-index:50}
 
 /* One shared hieroglyphic key renderer for the main and nested input contexts. */
-.insert-glyph-numbers{display:flex;justify-content:safe center;align-items:center;gap:3px;overflow-x:auto;padding:2px 0}
-.insert-glyph-numbers .numkey{flex:0 0 42px;min-width:42px;min-height:44px;max-height:44px;padding:2px}
-.insert-glyph-numbers .numkey .glyph{font:17px/1 var(--gfont)}
-.insert-glyph-keys{display:flex;flex-direction:column;gap:3px;max-height:124px;overflow-y:auto}
-.insert-glyph-keys .key-row{display:flex;justify-content:center;gap:3px}
-.insert-glyph-keys .key{flex:0 1 44px;min-width:0;min-height:44px;font:22px var(--gfont);padding:2px}
 
-.keyboard-panel .numbers,.insert-glyph-numbers{scrollbar-width:auto;overscroll-behavior-inline:contain}
-.keyboard-panel .numbers::after,.insert-glyph-numbers::after{content:'⇆';position:sticky;right:0;flex:0 0 20px;pointer-events:none;text-align:right;color:#42688b;background:#f8fafbd9;font:18px system-ui}
-.insert-glyph-tabs button{min-height:44px}
+.keyboard-panel .numbers{scrollbar-width:auto;overscroll-behavior-inline:contain}
+.keyboard-panel .numbers::after{content:'⇆';position:sticky;right:0;flex:0 0 20px;pointer-events:none;text-align:right;color:#42688b;background:#f8fafbd9;font:18px system-ui}
 @media(max-width:720px){
  .icon-control{min-width:44px;min-height:44px}
- .insert-sheet:has(#insert-glyph-keyboard:not([hidden])){max-height:min(77dvh,calc(100dvh - 85px))}
- .insert-sheet:has(#insert-glyph-keyboard:not([hidden])) .insert-screen textarea{min-height:72px}
  .keyboard-panel .keys{min-height:55px}
 }
 
@@ -748,7 +724,7 @@ button:disabled{opacity:.42;cursor:not-allowed}
 .keyboard-help{flex:0 0 auto;margin:0;font:12px/1.4 system-ui;color:#4c657b}
 .keyboard-panel .suggestions button{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:4px}
 .candidate-detail{font:10px/1.2 system-ui;color:#526a80;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.table-errors,#color-error{padding:8px;border-radius:6px;background:#fff0ea;color:#9a301c;font:12px/1.5 system-ui}
+#color-error{padding:8px;border-radius:6px;background:#fff0ea;color:#9a301c;font:12px/1.5 system-ui}
 .table-cell-view.has-formula-error{background:#fff0ea}
 .table-cell-error{font:14px system-ui!important;color:#9a301c;background:white;border-radius:3px;min-width:16px}
 .artwork-empty{grid-column:1/-1;padding:16px;color:#526a80;font:13px system-ui}
@@ -765,8 +741,6 @@ button:disabled{opacity:.42;cursor:not-allowed}
  .editor-screen .format-panel[data-view=colors]{width:360px}
  .format-insert{grid-template-columns:repeat(5,minmax(44px,1fr))}
  .insert-sheet{width:520px;max-height:calc(100dvh - 160px);bottom:50px;grid-template-columns:minmax(0,1fr)}
- .insert-glyph-keyboard{max-height:none}
- #insert-glyph-keys{max-height:220px}
  .keyboard-panel{height:350px;max-height:calc(100dvh - 200px);bottom:50px;left:20px;right:20px}
  .editor-screen[data-panel=keyboard] .workspace{margin-bottom:366px}
  .keyboard-panel .numbers{flex-basis:46px;min-height:46px;max-height:46px}
@@ -788,12 +762,8 @@ button:disabled{opacity:.42;cursor:not-allowed}
 /* Keep the reading edge fixed as the papyrus grows during a gesture. */
 .editor-screen[data-writing-direction=rtl] .pages{align-items:flex-end}
 .editor-screen[data-writing-direction=ltr] .pages{align-items:flex-start}
-.insert-glyph-keys .key{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
 @media(min-width:1100px){
  .insert-screen .artwork-grid{max-height:340px;grid-template-columns:repeat(4,minmax(0,1fr))}
- .insert-table-cell-grid{max-height:230px}
- .insert-glyph-tabs button{font-size:12px}
- .insert-glyph-keys .key{min-height:52px;flex-basis:50px}
 }
 
 #local-art-search{min-width:0;max-width:100%;width:100%;min-height:34px;padding:7px 10px;border:1px solid #cbd9e3;border-radius:8px;background:white;color:#204a71;font:13px system-ui}
@@ -870,3 +840,23 @@ button:disabled{opacity:.42;cursor:not-allowed}
 #name-list button{width:auto;font-size:12px}
 #name-add>*+*{margin-top:6px}
 #name-notice:empty{display:none}
+.nested-keyboard-actions,.table-structure-actions{display:flex;gap:6px;flex-wrap:wrap}.nested-keyboard-actions[hidden]{display:none}.nested-keyboard-actions button,.table-structure-actions button{min-height:36px;padding:5px 10px;border:1px solid #cad5df;border-radius:7px;background:#eef3f7;color:#173d64}.nested-keyboard-actions button[hidden]{display:none}.nested-word-selected{outline:1.5px solid #3278b8;background:#8dbfea30;}
+
+.register-content .table-object[data-register-path],
+.register-content .cartouche-object[data-register-path],
+.register-content .table-cell-view,
+.register-content [data-nested-word-id]{pointer-events:auto!important;cursor:text}
+#pages.choosing-link-target .register-content .table-object,
+#pages.choosing-link-target .register-content .cartouche-object,
+#pages.choosing-link-target .register-content .table-cell-view,
+#pages.choosing-link-target .register-content [data-nested-word-id]{pointer-events:none!important}
+
+.nested-keyboard-actions{flex:0 0 auto}
+@media (orientation:landscape) and (max-height:520px){
+ .keyboard-panel:has(.nested-keyboard-actions:not([hidden])){grid-template-rows:36px 52px 46px minmax(48px,1fr)}
+ .keyboard-panel .nested-keyboard-actions{grid-area:1/1/2/-1}
+ .keyboard-panel:has(.nested-keyboard-actions:not([hidden])) .keyboard-candidate-row{grid-area:2/1/3/-1}
+ .keyboard-panel:has(.nested-keyboard-actions:not([hidden])) .keyboard-tabs{grid-area:3/1}
+ .keyboard-panel:has(.nested-keyboard-actions:not([hidden])) .numbers{grid-area:3/2}
+ .keyboard-panel:has(.nested-keyboard-actions:not([hidden])) .keys{grid-area:4/1/5/-1}
+}

@@ -78,12 +78,6 @@ for(const [name,engine,width,height] of [
   assert.equal(await page.locator('#pages .clipart-object').count(),0,'Cancel does not insert');
   await page.locator('#format-toggle').click();
   await page.locator('#insert-cartouche').click();
-  await page.locator('input[name="insert-cartouche-direction"][value="horizontal"]').check();
-  await page.waitForFunction(()=>!document.getElementById('insert-sheet-confirm').disabled,
-   null,{timeout:90000});
-  assert.ok(await page.locator('#pages .draft-page-layer .draft-object').count());
-  await page.locator('#insert-sheet-confirm').click();
-  await page.locator('#insert-dialog-backdrop').waitFor({state:'hidden'});
   await page.locator('#pages .cartouche-object').first().waitFor({state:'visible',timeout:90000});
   assert.deepEqual(errors,[],'No uncaught JavaScript exceptions');
   console.log('PASS:',name,'iPad-first inspector, on-page moving and resizing, cancel and Done');

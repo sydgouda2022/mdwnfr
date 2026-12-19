@@ -119,7 +119,7 @@ class ObjectSequenceLayout(unittest.TestCase):
         with self.assertRaises(DocumentError):
             assert_document(doc)
 
-    def test_default_table_uses_real_writing_space_with_editable_cell_heights(self):
+    def test_default_table_fits_blank_cells_at_current_text_size(self):
         from mdwnfr.tables import table
         from mdwnfr.geometry import default_style_profile
         for surface in ('A4','A3','A2','papyrus'):
@@ -138,15 +138,15 @@ class ObjectSequenceLayout(unittest.TestCase):
                     placement=slots[0]
                     geo=placement['table']
                     glyph_width=layout['column_width_mm']
-                    self.assertGreaterEqual(geo['width_mm'],glyph_width*10,
-                        'New 2-column tables must not be tiny unreadable boxes')
-                    self.assertGreaterEqual(geo['row_heights'][0],glyph_width*2.5)
+                    self.assertGreaterEqual(geo['width_mm'],glyph_width*1.4)
+                    self.assertLess(geo['width_mm'],glyph_width*3)
+                    self.assertGreaterEqual(geo['row_heights'][0],glyph_width*.75)
                     self.assertEqual(geo['columns'],2)
                     self.assertEqual(geo['rows'],2)
                     self.assertEqual(len(geo['cells']),4)
                     for cell in geo['cells']:
-                        self.assertGreaterEqual(cell['height'],glyph_width*2.5)
-                        self.assertGreaterEqual(cell['width'],glyph_width*2)
+                        self.assertGreaterEqual(cell['height'],glyph_width*.75)
+                        self.assertGreaterEqual(cell['width'],glyph_width*.7)
                         self.assertGreaterEqual(cell['x'],0)
                         self.assertLessEqual(cell['x']+cell['width'],
                                              geo['width_mm']+.0001)
@@ -156,7 +156,7 @@ class ObjectSequenceLayout(unittest.TestCase):
                     self.assertEqual(expand_compact_layout(compact,
                         {obj['id']:obj}),layout)
 
-    def test_table_explicit_width_is_retained_and_cell_text_remains_inside(self):
+    def test_legacy_width_does_not_override_content_fit(self):
         from mdwnfr.tables import table
         from mdwnfr.document import transaction
         doc=new_document('User-defined table size',direction='ltr',
@@ -168,16 +168,16 @@ class ObjectSequenceLayout(unittest.TestCase):
         fragment=next(p['table'] for page in layout['pages']
                       for c in page['columns'] if c['kind']=='table'
                       for p in c['placements'])
-        self.assertGreaterEqual(fragment['width_mm'],60)
-        self.assertLess(fragment['width_mm'],70)
+        self.assertLess(fragment['width_mm'],60)
+        self.assertEqual(obj['width_mm'],60)
         word_count=0
         for cell in fragment['cells']:
             for item in cell['words']:
                 word_count+=1
-                self.assertGreaterEqual(item['x'],0)
                 self.assertGreaterEqual(item['y'],0)
-                self.assertLessEqual(item['x']+item['quadrat']['width'],
-                                     cell['width']+.00001)
+                for sign in item['quadrat']['signs']:
+                    self.assertGreaterEqual(item['x']+sign['x'],0)
+                    self.assertLessEqual(item['x']+sign['x']+sign['width'],cell['width']+.0001)
                 self.assertLessEqual(item['y']+item['height'],
                                      cell['height']+.00001)
         self.assertEqual(word_count,2)

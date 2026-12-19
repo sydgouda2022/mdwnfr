@@ -336,9 +336,13 @@ class RegisterTests(unittest.TestCase):
         session=DocumentSession()
         session.open(doc)
         before=deepcopy(session.document)
+        from mdwnfr.tables import table
+        oversized=table(24,2)
+        for row in oversized['rows']:
+            row[0]['items']=[word(['𓅓']) for _ in range(5)]
         with self.assertRaisesRegex(ValueError,'Table cannot split across a local register'):
             session.edit({'op':'edit_register','id':block['id'],'path':[block['id']],
-                          'command':{'op':'insert_table','rows':24,'columns':2,'width_mm':24}})
+                          'command':{'op':'insert_existing','object':oversized,'index':0}})
         self.assertEqual(session.document,before)
         self.assertFalse(session.undo)
 
