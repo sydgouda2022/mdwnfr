@@ -9,7 +9,7 @@ from typing import Any
 from uuid import uuid4
 
 from .geometry import (
-    DEFAULT_PAPYRUS_HEIGHT_MM,
+    DEFAULT_PAPYRUS_HEIGHT_MM, RUBRICS,
 )
 
 SURFACES = {"A4": (297.0, 210.0), "A3": (420.0, 297.0), "A2": (594.0, 420.0)}
@@ -182,7 +182,7 @@ def validate_word_record(obj: dict) -> None:
         raise DocumentError("Invalid word color")
     if type(obj.get("bold")) is not bool:
         raise DocumentError("Word bold must be a boolean")
-    if "heading" in obj and obj["heading"] != "rubric":
+    if "heading" in obj and obj["heading"] not in RUBRICS:
         raise DocumentError("Invalid historical heading role")
     ref = obj.get("lexicon_ref")
     if ref is not None and (not isinstance(ref, str) or len(ref) > 512):

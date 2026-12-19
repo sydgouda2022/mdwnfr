@@ -231,7 +231,9 @@
       <p id="keyboard-help" class="keyboard-help">Choose signs, then choose a spelling above to insert the word. Backspace erases the pending spelling.</p>
       <div id="nested-keyboard-actions" class="nested-keyboard-actions" hidden><button id="nested-add" type="button">New word</button><button id="nested-word-delete" type="button">Delete word</button><button id="table-format-open" type="button">Rows &amp; columns</button><output id="nested-position" aria-label="Writing position"></output><button id="nested-before" type="button">Before</button><button id="nested-after" type="button">After</button><button id="nested-previous" type="button">Previous</button><button id="nested-next" type="button">Next</button><button id="nested-extend" type="button">Extend</button><button id="nested-all" type="button">Select all</button><button id="cell-previous" type="button">Previous cell</button><button id="cell-next" type="button">Next cell</button></div>
       <div class="keyboard-candidate-row">
+        <button id="suggest-previous" class="suggest-page" type="button" aria-label="Previous suggestions" hidden>‹</button>
         <div class="suggestions" id="suggestions" role="group" aria-describedby="keyboard-help" aria-label="Choose a spelling to insert"></div>
+        <button id="suggest-next" class="suggest-page" type="button" aria-label="Next suggestions" hidden>›</button>
         <button id="word-suggestions-toggle" class="suggestions-toggle" type="button" aria-label="Word suggestions" aria-pressed="true" title="Toggle dictionary suggestions"><span>Suggestions</span><span id="word-suggestions-state">On</span></button>
         <button id="backspace" type="button" class="keyboard-backspace" aria-label="Backspace" title="Erase one sign" disabled>⌫</button>
       </div>

@@ -76,6 +76,8 @@ def draft_styles() -> list[dict]:
             styles.append({**ruled, "id": f"writing-{rows}-{title}-v1", "period": "custom",
                            "status": "custom", "grid_rows": rows, "divider_policy": policy,
                            "name": f"{rows} squares · {title}"})
+    styles.append({**ruled, "id": "book-of-dead-rubrics-v1", "period": "book-of-dead",
+                   "status": "custom", "name": "Book of the Dead · rubric roles (custom grid)"})
     return styles
 
 
@@ -121,14 +123,23 @@ def writing_scale(document: dict) -> float:
     return document_grid(document).unit_mm / profile["reference_unit_mm"]
 
 
-# Historically attested rubrication is distinct from the provisional grid.
-# This first profile policy is intentionally small; no H1/H2 hierarchy.
+# The roles describe the function of the marked words. All retain the
+# original glyph size and underlying ink when a role is removed.
+RUBRICS = ("rubric", "spell-heading", "opening-formula")
+
+
 def heading_types(profile: dict | None) -> tuple[str, ...]:
-    return ("rubric",) if profile and profile.get("period") == "middle-kingdom" else ()
+    if not profile:
+        return ()
+    if profile.get("period") == "book-of-dead":
+        return RUBRICS
+    if profile.get("period") in ("middle-kingdom", "custom"):
+        return ("rubric",)
+    return ()
 
 
 def word_ink_color(item: dict) -> str:
-    return "#ac2533" if item.get("heading") == "rubric" else item.get("color", "#192433")
+    return "#ac2533" if item.get("heading") in RUBRICS else item.get("color", "#192433")
 
 
 def divider_policy(profile: dict | None) -> str:

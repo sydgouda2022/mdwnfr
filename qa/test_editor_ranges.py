@@ -81,6 +81,20 @@ class EditorRanges(unittest.TestCase):
             self.assertIn(document_grid(doc).rows,(18,20,21))
             self.assertEqual(profile["status"],"custom")
 
+    def test_spell_roles_keep_ordinary_ink_for_removal(self):
+        from mdwnfr.geometry import word_ink_color
+        doc = new_document(surface="papyrus")
+        doc["style_profile"] = draft_styles()[-1]
+        w = word(["𓅓"], color="#123456")
+        doc["items"] = [w]
+        session = DocumentSession()
+        session.open(doc)
+        for role in ("spell-heading","opening-formula",None):
+            session.edit({"op":"set_styles","styles":[{"id":w["id"],"heading":role}]})
+            item = session.document["items"][0]
+            self.assertEqual(word_ink_color(item),"#ac2533" if role else "#123456")
+            self.assertEqual(item["color"],"#123456")
+
     def test_overlay_preserves_input_order(self):
         for text in ("𓎛𓂝","𓂝𓎛"):
             q = compose(list(text),14)

@@ -873,3 +873,11 @@ button:disabled{opacity:.42;cursor:not-allowed}
 .nested-caret-before{box-shadow:inset 0 2px #3278b8}
 .nested-caret-after{box-shadow:inset 0 -2px #3278b8}
 @media print{.nested-caret-before,.nested-caret-after{box-shadow:none}}
+
+.suggest-page{flex:0 0 40px;padding:0;background:#edf3fa;color:#194771;border:1px solid #c9d7e5;border-radius:9px;font:24px system-ui}
+.suggest-page[hidden]{display:none}
+.suggest-page:disabled{opacity:.55}
+@media(max-width:420px){.suggest-page{flex-basis:31px}}
+@media(pointer:coarse) and (min-width:720px) and (min-height:681px){
+ .nested-keyboard-actions button,.table-structure-actions button{min-height:44px}
+}
