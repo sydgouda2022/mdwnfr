@@ -3641,6 +3641,7 @@ function paint(layout){
  // Preserve the editor viewport rather than jumping to document start on reflow.
  const scrollArea=$('canvas-area');
  const previousTop=scrollArea.scrollTop,previousLeft=scrollArea.scrollLeft;
+ const hadOverflow=scrollArea.scrollWidth>scrollArea.clientWidth;
  root.replaceChildren();
  itemIndexById=logicalIndexById;
  const fragment=document.createDocumentFragment();
@@ -3683,18 +3684,20 @@ function paint(layout){
    }
   },{root:scrollArea,rootMargin:'600px 600px'});
   for(const {shell} of pageSlots)pageObserver.observe(shell);
-  // First page must be usable immediately, before the observer fires.
-  renderPageDetails(0);
  }
  scrollArea.scrollTop=previousTop;scrollArea.scrollLeft=previousLeft;
  if(alignInitialWritingSurface){
   alignInitialWritingSurface=false;
   if(innerWidth<=720&&doc?.direction==='rtl')scrollArea.scrollLeft=scrollArea.scrollWidth;
  }
- if(doc?.surface==='papyrus'&&doc.direction==='rtl'&&previousLeft===0&&previousTop===0){
-  // The first RTL column is at the right-hand edge of the long papyrus.
+ if(doc?.surface==='papyrus'&&doc.direction==='rtl'&&!hadOverflow){
+  // Align the first overflow to the RTL start. On an existing roll, zero
+  // means the writer has deliberately reached the last column.
   scrollArea.scrollLeft=scrollArea.scrollWidth;
  }
+ // Request details after restoring scroll. A provisional request for the
+ // opposite edge would evict the worker's one retained column window.
+ if(pageObserver)renderPageDetails(0);
  if(doc?.surface==='papyrus')schedulePapyrusWindow();
  drawInsertionCaret();drawSelectionHandles();
  // Re-run only the preview that finished before our first page shell existed.

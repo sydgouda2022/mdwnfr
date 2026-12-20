@@ -29,12 +29,19 @@ for(const engine of [chromium,webkit]){
   await page.goto('http://127.0.0.1:8123/');
   await page.locator('#create-document').click({timeout:180000});
   await page.locator('.paper').waitFor();
+  // Guarantee real horizontal overflow independent of fit-height defaults.
+  await page.evaluate(async()=>{
+   const height=document.querySelector('#papyrus-height'),zoom=document.querySelector('#zoom');
+   height.value='100';await height.onchange({target:height});
+   zoom.value='2';zoom.dispatchEvent(new Event('change'));
+  });
   await page.evaluate(()=>{
    const data=new DataTransfer();
    data.setData('text/plain',Array(1500).fill('𓅓').join(' '));
    document.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
   });
   await page.locator('.paper .word[data-index="0"]').waitFor();
+  assert.ok(await page.locator('#canvas-area').evaluate(el=>el.scrollWidth>3*el.clientWidth));
   const visible=await page.locator('.paper .word').count();
   assert.ok(visible>0&&visible<1500,'Keep distant columns out of the DOM');
   // A repaint with unchanged zoom must retain the actual verified word nodes.
@@ -45,6 +52,8 @@ for(const engine of [chromium,webkit]){
   });
   await page.waitForFunction(()=>!window.oldPaper.isConnected&&document.querySelector('.word[data-index="0"]'));
   assert.ok(await page.evaluate(()=>window.firstWord===document.querySelector('.word[data-index="0"]')));
+  await page.locator('#canvas-area').evaluate(el=>{el.scrollLeft=0;});
+  await page.locator('.paper .word[data-index="1499"]').waitFor();
   await page.locator('#keyboard-toggle').click();
   await page.locator('#word-suggestions-toggle').click();
   const timings=await page.evaluate(()=>{
@@ -68,7 +77,7 @@ for(const engine of [chromium,webkit]){
   await page.evaluate(()=>window.resumeLayout());
   await page.waitForFunction(()=>!window.beforeTyping.isConnected&&document.querySelector('.paper .word'));
   assert.deepEqual(await page.evaluate(()=>window.batches),[1,29]);
-  await page.evaluate(()=>{document.querySelector('#canvas-area').scrollLeft=0;});
+  // The edit itself must not send a writer at the RTL end back to the start.
   await page.locator('.paper .word[data-index="1529"]').waitFor();
   assert.ok(await page.locator('.paper .word').count()<1500);
   assert.deepEqual(errors,[]);
