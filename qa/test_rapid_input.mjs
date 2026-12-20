@@ -100,6 +100,27 @@ for(const engine of [chromium,webkit]){
     assert.deepEqual(spellings(first.items),signs.slice(0,2));
     assert.deepEqual(spellings(second.items),[signs[2]]);
    }else assert.deepEqual(spellings(surface==='document'?items:items[0].items),signs,surface);
+   if(surface==='document'){
+    // Converting the edited word to a cartouche removes its original root ID.
+    // Its receipt must not discard or misplace the next pending spelling.
+    await ui('.word[data-index="0"]').press('Enter');
+    await ui('#backspace').click();
+    await ui('#word-suggestions-toggle').click();
+    await keys.filter({hasText:'𓇋'}).first().click();
+    await ui('[data-tab="bilaterals"]').click();
+    await keys.filter({hasText:'𓏠'}).first().click();
+    await page.evaluate(()=>{window.holdNext=true;});
+    await ui('#suggestions button[aria-label^="Tutankhamun"]').first().click();
+    await ui('[data-tab="unilaterals"]').click();
+    await ui('#word-suggestions-toggle').click();
+    await keys.first().click();
+    await page.evaluate(()=>window.releaseEdit());
+    await ui('.cartouche-object').waitFor();
+    assert.equal(await draft.textContent(),signs[0]);
+    await ui('#suggestions .user-choice').click();
+    await page.waitForFunction(()=>document.querySelector('#wordcount').textContent==='4 words');
+    await ui('.word[data-index="1"][aria-label="Word '+signs[0]+'"]').waitFor();
+   }
    await ui('#library').click();
    await ui('#library-screen').waitFor({state:'visible'});
   }

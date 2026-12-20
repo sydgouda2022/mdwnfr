@@ -1124,7 +1124,8 @@ function updateFormatState(){
  $('clipart-controls').hidden=!clip;
  if(clip)$('clipart-flip').value=clip.flip;
  updateFigureOptions(clip,local);
- refreshFigureGroup(local||doc,Boolean(local));
+ // The figure picker scans the whole surface. Populate it on opening Format.
+ if(activePanel==='format')refreshFigureGroup(local||doc,Boolean(local));
 
  const words=editableStyleWords(selection);
  updateHeadingControl();
@@ -1765,7 +1766,7 @@ function refreshLocalEditor(){
     Number(cell.dataset.row)===localCell.row&&Number(cell.dataset.column)===localCell.column);
  }
 }
-function selectLocalItem(id,extend=false,keepDraft=false){
+function selectLocalItem(id,extend=false){
  const local=currentLocalRegister();
  if(!local)return false;
  const item=local.items.find(i=>i.id===id);
@@ -1780,8 +1781,12 @@ function selectLocalItem(id,extend=false,keepDraft=false){
   localSelectedId=item?.id||null;
   localRangeAnchor=item?.type==='word'?id:null;localRangeFocus=localRangeAnchor;
  }
- nestedWordId=nestedRangeEnd=nestedCaret=localCaret=null;localAll=false;localWordEdit=false;localCell=null;localNestedWrite=false;if(!keepDraft)buffer=[];editingId=null;
+ resetLocalCaret();buffer=[];
  updateFormatState();updateObjectQuickActions();renderComposer();drawSelectionHandles();return true;
+}
+function resetLocalCaret(index=null){
+ nestedWordId=nestedRangeEnd=nestedCaret=null;localCaret=index;
+ localAll=false;localWordEdit=false;localCell=null;localNestedWrite=false;editingId=null;
 }
 function localHitAtPoint(root,x,y,wordsOnly=false){
  if(!root||!currentLocalRegister())return null;
@@ -3347,8 +3352,7 @@ async function createDocument(){
   await openDocument(entry.id);
  }catch(e){showLibraryError('Could not create document: '+e.message);status('Could not create document',true);setLibraryBusy(false);}
 }
-function finishDocumentChange(before,change){
- totalWords=updateDocumentIndex(logicalIndexById,totalWords,before,doc.items,change);
+function finishDocumentChange(){
  if(selectionAnchorId&&!logicalIndexById.has(selectionAnchorId))selectionAnchorId=null;
  if(selectionFocusId&&!logicalIndexById.has(selectionFocusId))selectionFocusId=null;
  selectedId=selectionAnchorId&&selectionAnchorId===selectionFocusId?selectionAnchorId:null;
@@ -3358,7 +3362,7 @@ function finishDocumentChange(before,change){
 }
 // The browser maintains only a read-only *mirror* of the Python session.
 // Deltas below are canonical results returned by Python; no edit policy lives here.
-function receiveSessionResult(answer){
+function receiveSessionResult(answer,receipt=null){
  $('composition-result').textContent='';
  if(!doc || answer.document_id!==doc.id || answer.revision!==doc.revision+1)
   throw new Error('Document session out of sync; reopen the document');
@@ -3398,7 +3402,11 @@ function receiveSessionResult(answer){
  }else throw new Error('Unknown document session delta');
  canUndo=answer.undo_available;canRedo=answer.redo_available;
  updateHistoryState();
- finishDocumentChange(before,change);
+ totalWords=updateDocumentIndex(logicalIndexById,totalWords,before,doc.items,change);
+ // Let typing advance its caret before generic selection cleanup can discard
+ // the new draft when recognition has replaced the edited word with a frame.
+ receipt?.(answer);
+ finishDocumentChange();
  // The delta comes from the authoritative Python editing worker. It contains
  // complete canonical records, so layout replay never invents IDs or spellings.
  layoutDeltas.push({document_id:answer.document_id,base_revision:previousRevision,
@@ -3465,9 +3473,8 @@ function apply(request,guard=null,receipt=null){
     showAdjustment(answer);
     return false;
    }
-   receiveSessionResult(answer);
+   receiveSessionResult(answer,receipt);
    scheduleAutosave();
-   receipt?.(answer);
    if(action.op==='adjust_document')showAdjustment(answer);
    reflow();return true;
   }catch(e){
@@ -4792,6 +4799,8 @@ function typingCommand(run,candidate){
  const word={signs:candidate.signs,lexicon_ref:candidate.lexicon_ref||null};
  const command=run.command.words?{...run.command,words:[word]}:{...run.command,...word};
  run.size=scope.items.length;
+ if(command.op==='replace_signs')run.replaceIndex=run.path.length
+  ?scope.items.findIndex(item=>item.id===command.id):logicalIndexById.get(command.id);
  return run.path.length?{op:'edit_register',id:run.path[0],path:run.path,command}:command;
 }
 function advanceTyping(run,{change}){
@@ -4805,11 +4814,13 @@ function advanceTyping(run,{change}){
  }else if(command.op!=='append_register_word'){
   // Recognition can collapse multiple words into a single cartouche.
   const after=!local&&change.kind==='splice'?change.index+change.objects.length
-   :command.op==='insert_word'?command.index+scope.items.length-run.size
-   :scope.items.findIndex(item=>item.id===command.id)+1;
+   :(command.op==='insert_word'?command.index:run.replaceIndex+1)+scope.items.length-run.size;
   run.command={op:'insert_word',index:after};
   if(focused){
-   if(local){selectLocalItem(null,false,true);localCaret=after;}
+   if(local){
+    localSelectedId=localRangeAnchor=localRangeFocus=null;
+    resetLocalCaret(after);
+   }
    else{
     if(command.op!=='replace_signs'||change.kind==='splice')clearSelection();
     caretIndex=after;editingId=null;
@@ -4818,7 +4829,7 @@ function advanceTyping(run,{change}){
  }
  if(focused){
   run.position=writingPosition();
-  updateFormatState();renderComposer();
+  renderComposer();
  }
 }
 async function commit(candidate){
