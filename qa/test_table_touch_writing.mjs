@@ -35,6 +35,14 @@ for(const [name,engine,width,height] of [
   await page.locator('#insert-table').click();
   await page.waitForFunction(()=>!document.getElementById('insert-sheet-confirm')?.disabled,
    null,{timeout:90000});
+  const pick=(r,c)=>page.locator('.size-grid [data-row="'+r+'"][data-column="'+c+'"]');
+  const start=await pick(1,1).boundingBox(),end=await pick(3,4).boundingBox();
+  await page.mouse.move(start.x+20,start.y+20);await page.mouse.down();
+  await page.mouse.move(end.x+20,end.y+20,{steps:8});await page.mouse.up();
+  assert.equal(await page.locator('.size-grid .filled').count(),12);
+  assert.equal(await page.locator('#insert-screen-table output').textContent(),'4 columns × 3 rows');
+  await pick(2,2).tap();
+  assert.equal(await page.locator('.size-grid .filled').count(),4);
   await page.locator('#insert-sheet-confirm').click();
   await page.locator('#insert-dialog-backdrop').waitFor({state:'hidden'});
   const cell=page.locator('.table-object .table-cell-view').first();

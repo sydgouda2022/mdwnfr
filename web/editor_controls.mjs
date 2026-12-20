@@ -53,7 +53,7 @@ export function installTablePicker(host, report){
   const b=document.createElement('button');
   b.type='button';b.dataset.row=r;b.dataset.column=c;
   b.setAttribute('aria-label',c+' columns, '+r+' rows');
-  b.onclick=e=>{if(!e.detail||pointer===undefined)pick(r,c);};
+  b.onclick=e=>{if(!e.detail)pick(r,c);};
   grid.append(b);buttons.push(b);
  }
  for(const choice of host.querySelectorAll('input'))choice.onchange=()=>pick(rows,columns);
@@ -62,6 +62,7 @@ export function installTablePicker(host, report){
  }
  function track(x,y){
   clearTimeout(timer);
+  if(!grid.clientWidth||!grid.clientHeight)return;
   const rect=grid.getBoundingClientRect();
   const dx=grid.dir==='rtl'?rect.right-x:x-rect.left;
   const dy=y-rect.top;
@@ -69,7 +70,7 @@ export function installTablePicker(host, report){
   const c=1+Math.floor((Math.abs(grid.scrollLeft)+dx)/Math.abs(step));
   const r=1+Math.floor((grid.scrollTop+dy)/(buttons[maxCols].offsetTop-buttons[0].offsetTop));
   pick(r,c);reveal();
-  if(dx<0||dy<0||dx>=grid.clientWidth||dy>=grid.clientHeight)
+  if((dx<0&&columns>1)||(dy<0&&rows>1)||(dx>=grid.clientWidth&&columns<maxCols)||(dy>=grid.clientHeight&&rows<maxRows))
    timer=setTimeout(()=>track(x,y),160);
  }
  grid.onpointerdown=e=>{
