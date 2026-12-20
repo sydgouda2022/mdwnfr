@@ -32,10 +32,24 @@ for(const [label,engine,width,height] of [
   await commit(first);
   await cart.locator('.cartouche-word').first().waitFor();
   const id=await cart.locator('.cartouche-word').first().getAttribute('data-nested-word-id');
+  const frame=()=>cart.locator('.cartouche-outline path').evaluate(path=>{
+   const box=path.ownerSVGElement.viewBox.baseVal;
+   const stroke=Number(path.getAttribute('stroke-width'));
+   const [loop,bar]=path.getAttribute('d').split(' Z M ');
+   const [x1,y1,x2,y2]=bar.replace('L ','').split(' ').map(Number);
+   const values=loop.split(' ').map(Number).filter(Number.isFinite);
+   const foot=Math.max(...values.filter((_,i)=>i%2));
+   return {width:box.width,stroke,joined:foot<y1&&foot+stroke>y1,
+     flat:y1===y2&&Math.abs(y1+stroke/2-box.height)<.0001,
+     full:Math.abs(x2-x1+stroke-box.width)<.0001};
+  });
+  const firstFrame=await frame();
+  assert.ok(firstFrame.joined&&firstFrame.flat&&firstFrame.full);
   const initial=await cart.boundingBox();
   await commit(second);
   await cart.locator('.cartouche-word').nth(1).waitFor();
   assert.ok((await cart.boundingBox()).height>initial.height);
+  assert.deepEqual(await frame(),firstFrame);
   await cart.locator('.cartouche-word').first().tap();
   assert.ok(await page.locator('#suggestions .user-choice').isVisible());
   await page.locator('#backspace').click();

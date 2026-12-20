@@ -126,42 +126,53 @@ def solid_object_mask() -> str:
 @lru_cache(maxsize=256)
 def cartouche_object_mask(width_mm: float, height_mm: float, orientation: str,
                          terminal_end: str, stroke_mm: float) -> str:
-    """Rasterize the solid footprint of the Egyptian rope-loop enclosure.
+    """Fill the same loop and end bar as the renderer, including their strokes."""
+    from .cartouches import cartouche_profile
 
-    The interior is occupied because it contains nested signs. The joined terminal lies at the capsule tangent with no empty gap;
-    the capsule and inner writing surface form one occupied footprint.
-    Geometry is derived only from the cartouche compositor's measured outline.
-    """
-    if width_mm <= 0 or height_mm <= 0 or orientation not in ('vertical','horizontal'):
+    vertical = orientation == 'vertical'
+    if width_mm <= 0 or height_mm <= 0 or orientation not in ('vertical', 'horizontal'):
         raise ValueError('Invalid cartouche mask dimensions')
-    from math import hypot
-    size=SIZE; rows=[]
-    for j in range(size):
-        y=(j+.5)/size*height_mm; bits=0
-        for k in range(size):
-            x=(k+.5)/size*width_mm
-            if orientation=='vertical':
-                # Same complete capsule bounds as typeset_cartouche.
-                # The joined tie crosses the lower tangent, with no
-                # extra disconnected terminal band in the object footprint.
-                r=min(width_mm/2,height_mm/2)
-                if y<r:
-                    inside=(x-width_mm/2)**2+(y-r)**2<=r*r
-                elif y>height_mm-r:
-                    inside=(x-width_mm/2)**2+(y-(height_mm-r))**2<=r*r
-                else:
-                    inside=True
-            else:
-                r=min(height_mm/2,width_mm/2)
-                if x<r:
-                    inside=(x-r)**2+(y-height_mm/2)**2<=r*r
-                elif x>width_mm-r:
-                    inside=(x-(width_mm-r))**2+(y-height_mm/2)**2<=r*r
-                else:
-                    inside=True
-            if inside:bits|=1<<(size-1-k)
-        rows.append(bits.to_bytes(32,'big'))
-    return base64.b64encode(b''.join(rows)).decode('ascii')
+    across, length = (width_mm, height_mm) if vertical else (height_mm, width_mm)
+    curves, bar = cartouche_profile(across, length, stroke_mm)
+    radius = stroke_mm / 2
+    # Each scan across the writing axis is symmetric. Record its half-width
+    # in pixels, conservatively covering stroke edges at subpixel sizes.
+    spans = [0] * SIZE
+
+    def mark(start, end, extent):
+        lo = max(0, floor((start-radius)*SIZE/length))
+        hi = min(SIZE, ceil((end+radius)*SIZE/length))
+        half = min(SIZE//2, ceil((extent+radius)*SIZE/across))
+        for i in range(lo, hi):
+            spans[i] = max(spans[i], half)
+
+    mark(curves[0][-1][1], curves[1][0][1], across/2)
+    mark(bar, bar, across/2)
+    for a,b,c,d in curves:
+        x,y = a
+        for i in range(1, 129):
+            t = i / 128
+            u = 1-t
+            nx = u**3*a[0] + 3*u*u*t*b[0] + 3*u*t*t*c[0] + t**3*d[0]
+            ny = u**3*a[1] + 3*u*u*t*b[1] + 3*u*t*t*c[1] + t**3*d[1]
+            mark(y, ny, max(x, nx))
+            x,y = nx,ny
+
+    if vertical:
+        rows = [((1 << (2*n))-1) << (SIZE//2-n) for n in spans]
+    else:
+        # Transpose the writing-axis spans and put the bar on the reading end.
+        edges = [0] * (SIZE//2+1)
+        for i, n in enumerate(spans):
+            bit = i if terminal_end == 'left' else SIZE-1-i
+            edges[n] |= 1 << bit
+        half_rows = []
+        bits = 0
+        for n in range(SIZE//2, 0, -1):
+            bits |= edges[n]
+            half_rows.append(bits)
+        rows = half_rows + half_rows[::-1]
+    return base64.b64encode(b''.join(row.to_bytes(SIZE//8,'big') for row in rows)).decode('ascii')
 
 
 @lru_cache(maxsize=8192)

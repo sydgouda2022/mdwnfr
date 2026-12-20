@@ -40,6 +40,12 @@ visible edge to reveal more squares, or focus the grid and use the arrow keys.
 New tables use horizontal writing by default. Older tables keep their vertical
 flow and original alignment. A cartouche always fits its own content.
 
+The rounded end starts the name. The other end curves directly into a
+full-width bar. The bar sits at the bottom in vertical writing and at the
+reading end in horizontal documents. The frame includes the entire stroke,
+so the bar stays inside the dividers. As the name grows, only the straight
+sides lengthen. This applies to existing names, automatic names and print.
+
 Tap a cell and use **Horizontal** or **Vertical** on the keyboard to change
 the entire table. The column order follows the document or enclosing Level.
 The same cells, signs and formulas remain in place when the writing changes.

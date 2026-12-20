@@ -9,7 +9,7 @@ from mdwnfr.silhouette import cartouche_object_mask, _mask_rows
 
 
 class JoinedCartoucheGeometryTests(unittest.TestCase):
-    def test_cartouche_outline_is_one_continuous_path(self):
+    def test_loop_meets_full_width_bar_in_writing_direction(self):
         for orientation in ('horizontal', 'vertical'):
             for direction in ('rtl', 'ltr'):
                 with self.subTest(orientation=orientation, direction=direction):
@@ -24,10 +24,36 @@ class JoinedCartoucheGeometryTests(unittest.TestCase):
                                  for p in column['placements'])
                     geometry = entry['cartouche']
                     path = geometry['outline_path']
-                    self.assertEqual(path.count('M '), 1,
-                                     'The rope and finishing tie must share one path')
-                    self.assertNotIn(' Z', path,
-                                     'A closed oval plus a detached tie is not one rope')
+                    loop, bar = path.split(' Z M ')
+                    self.assertEqual(loop.count('C '), 6)
+                    self.assertEqual(loop.count('L '), 2, 'Only two straight sides, no stem')
+                    self.assertEqual(bar.count('L '), 1)
+                    # Check the painted extent, including the round line caps.
+                    stroke = geometry['stroke_mm']
+                    w, h = geometry['width_mm'], geometry['height']
+                    x1, y1, x2, y2 = map(float, bar.replace('L ', '').split())
+                    coords = [float(v) for v in loop.split() if v not in ('M','C','L')]
+                    xs, ys = coords[::2], coords[1::2]
+                    if orientation == 'vertical':
+                        self.assertAlmostEqual(x1, stroke/2, places=4)
+                        self.assertAlmostEqual(x2, w-stroke/2, places=4)
+                        self.assertEqual(y1, y2)
+                        self.assertAlmostEqual(y1, h-stroke/2, places=4)
+                        overlap = max(ys)+stroke-y1
+                    else:
+                        self.assertAlmostEqual(y1, stroke/2, places=4)
+                        self.assertAlmostEqual(y2, h-stroke/2, places=4)
+                        self.assertEqual(x1, x2)
+                        if direction == 'rtl':
+                            self.assertAlmostEqual(x1, stroke/2, places=4)
+                            overlap = x1+stroke-min(xs)
+                        else:
+                            self.assertAlmostEqual(x1, w-stroke/2, places=4)
+                            overlap = max(xs)+stroke-x1
+                    self.assertAlmostEqual(overlap, stroke*(1-7/13.5), places=4)
+                    for values, extent in ((xs, w), (ys, h)):
+                        self.assertGreaterEqual(min(values), stroke/2-.00001)
+                        self.assertLessEqual(max(values), extent-stroke/2+.00001)
                     self.assertEqual(len(geometry['words']), 2)
                     self.assertEqual(
                         geometry['terminal_end'],
@@ -64,12 +90,12 @@ class JoinedCartoucheGeometryTests(unittest.TestCase):
                     width = layout['column_width_mm']
                     self.assertAlmostEqual(entry['x']+entry['width_mm']/2,
                                            before['x']+width/2, places=4)
-                    stroke = entry['cartouche']['stroke_mm']
                     for edge in (before['x'], before['x']+width):
                         rule, = [r for r in page['dividers'] if abs(r['x']-edge)<1e-4
                                  and r['y1'] <= entry['y']
                                  and r['y2'] >= entry['y']+entry['height']]
-                        self.assertLess(entry['width_mm']+stroke+rule['thickness_mm'], width)
+                        # The frame now includes both half strokes.
+                        self.assertLess(entry['width_mm']+rule['thickness_mm'], width)
 
     def test_wrapped_word_justifies_the_run_above_an_inline_name(self):
         for direction in ('rtl', 'ltr'):
@@ -128,6 +154,8 @@ class JoinedCartoucheGeometryTests(unittest.TestCase):
                     if c['kind']=='cartouche']
         before = names()
         level['items'].append(word(['𓅓']*5))
+        self.assertEqual(before, names(), 'The shorter foot leaves room for five signs')
+        level['items'][-1] = word(['𓅓']*6)
         after = names()
         self.assertLess(before[-1]['y'],after[-1]['y'])
         self.assertAlmostEqual(after[-1]['y']+after[-1]['height'],142.5,places=4)
@@ -180,9 +208,9 @@ class JoinedCartoucheGeometryTests(unittest.TestCase):
             width = col['width']/col['slot_width']
             center = entry['x']+entry['width_mm']/2
             self.assertAlmostEqual(((center-col['x'])/width)%1, .5, places=4)
-            self.assertLess(entry['width_mm']+entry['cartouche']['stroke_mm'], width)
+            self.assertLess(entry['width_mm'], width)
 
-    def test_cartouche_obstacle_mask_matches_joined_capsule(self):
+    def test_cartouche_obstacle_mask_protects_the_full_bar_only_at_the_end(self):
         for orientation in ('horizontal', 'vertical'):
             for direction in ('rtl', 'ltr'):
                 with self.subTest(orientation=orientation, direction=direction):
@@ -203,8 +231,14 @@ class JoinedCartoucheGeometryTests(unittest.TestCase):
                     center_bit = 1 << (256 - 1 - 128)
                     if orientation == 'horizontal':
                         self.assertEqual(rows[128], (1 << 256) - 1)
+                        end, start = (255, 0) if direction=='rtl' else (0, 255)
+                        self.assertTrue(all(row & (1 << end) for row in rows))
+                        self.assertFalse(rows[0] & (1 << start))
                     else:
                         self.assertTrue(all(row & center_bit for row in rows))
+                        self.assertEqual(rows[-1], (1 << 256) - 1)
+                        self.assertFalse(rows[0] & 1)
+                        self.assertFalse(rows[-32] & 1)
 
 
 if __name__ == '__main__':

@@ -963,7 +963,9 @@ button:disabled{opacity:.42;cursor:not-allowed}
 #close-preview{position:absolute;inset:8px 8px auto auto;font-size:20px}
 #favorite-sign{font-weight:600;padding:0 16px}
 #keys button,#numbers button,#sign-shelf button{-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
-.royal-choice .facing-sequence{border:1.5px solid #987638;border-radius:20px;padding:0 7px}
+.royal-choice .facing-sequence{position:relative;display:inline-flex;border:1.5px solid #987638;border-radius:20px;padding:0 7px}
+.royal-choice .facing-sequence::after{content:"";position:absolute;top:-1.5px;bottom:-1.5px;right:-2.25px;width:1.5px;border-radius:1px;background:#987638}
+.royal-choice .facing-sequence[data-writing-direction=rtl]::after{right:auto;left:-2.25px}
 .keyboard-panel .keyboard-help{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 @media(max-height:520px) and (min-width:480px){
  .keyboard-panel .key-tools{grid-area:2/2}

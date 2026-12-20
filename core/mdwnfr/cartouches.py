@@ -9,6 +9,7 @@ from math import isfinite
 from .quadrat import compose, gap_for_column
 
 MAX_CARTOUCHE_WORDS = 48
+_BAR_OFFSET = 7 / 13.5
 
 class CartoucheError(ValueError):
     pass
@@ -37,6 +38,52 @@ def _tag_quadrat(q,item):
     return payload
 
 
+def cartouche_profile(across, length, stroke):
+    """Right half of the loop in writing coordinates, from crown to base.
+
+    The two caps follow the approved 250-unit drawing. Only the straight
+    sides grow with the name. Points describe stroke centers, so the whole
+    drawing, including round bar ends, lies within the measured box.
+    """
+    unit = (across - stroke) / 250
+    top = stroke / 2
+    bar = length - top
+    # The strokes overlap at the center. No connector or gap below the loop.
+    foot = bar - stroke * _BAR_OFFSET
+    crown = ((0, top), (77*unit, top), (125*unit, top+34*unit), (125*unit, top+102*unit))
+    shoulder = ((125*unit, foot-105*unit), (125*unit, foot-65*unit),
+                (110*unit, foot-39*unit), (78*unit, foot-22*unit))
+    base = (shoulder[-1], (56*unit, foot-11*unit), (26*unit, foot-unit), (0, foot))
+    return (crown, shoulder, base), bar
+
+
+def _outline(across, length, stroke, ending):
+    curves, bar = cartouche_profile(across, length, stroke)
+
+    def point(x, y):
+        x += across / 2
+        if ending == 'right':
+            x, y = y, x
+        elif ending == 'left':
+            x, y = length-y, x
+        return f'{x:.5f} {y:.5f}'
+
+    # Trace the loop and the touching bar as two strokes in one SVG path.
+    previous = curves[0][0]
+    path = ['M', point(*previous)]
+    for side in (1, -1):
+        for curve in (curves if side == 1 else reversed(curves)):
+            a, b, c, d = curve[::side]
+            if a != previous:
+                path.extend(('L', point(side*a[0], a[1])))
+            previous = d
+            path.append('C')
+            path.extend(point(side*x, y) for x, y in (b, c, d))
+    radius = (across - stroke) / 2
+    path.extend(('Z', 'M', point(-radius, bar), 'L', point(radius, bar)))
+    return ' '.join(path)
+
+
 def typeset_cartouche(obj: dict, sign_width: float, available_width: float,
                       available_height: float, metrics: dict | None = None,
                       direction: str = 'rtl') -> dict:
@@ -56,99 +103,48 @@ def typeset_cartouche(obj: dict, sign_width: float, available_width: float,
     # Existing horizontal records remain readable, but new cartouches are
     # vertical. Never reduce the font to solve enclosure overflow.
     scale=1.0
-    stroke=round(.025*sign_width,5)
+    stroke=round(.034*sign_width,5)
     quadrats=[compose(w['signs'],sign_width,metrics) for w in words]
     gap=gap_for_column(sign_width)
     if horizontal:
         inner_w=sum(q.width for q in quadrats)+gap*max(0,len(quadrats)-1)
         inner_h=max((q.height for q in quadrats),default=sign_width*.75)
-        pad_cross=.12*sign_width
-        pad_long=(inner_h+2*pad_cross)*.5+.12*sign_width
-        cw=inner_w+2*pad_long
-        ch=inner_h+2*pad_cross
+        across=round(inner_h+.24*sign_width,5)
+        content=inner_w
+        ending='left' if direction=='rtl' else 'right'
     else:
-        cw=sign_width*.86
-        inner_w=sign_width
         inner_h=sum(q.height for q in quadrats)+gap*max(0,len(quadrats)-1)
         if not words:inner_h=sign_width*.75
-        pad_cross=(cw-inner_w)/2
-        pad_long=cw/2+.08*sign_width
-        ch=inner_h+2*pad_long
-    terminal_gap=max(.14*sign_width,stroke*.8)
-    terminal_space=terminal_gap+stroke*1.8
-    required_w=cw+(terminal_space if horizontal else 0)+stroke
-    required_h=ch+(0 if horizontal else terminal_space)+stroke
-    if required_w>available_width+1e-7 or required_h>available_height+1e-7:
+        # Leave room for both column dividers and the full-size glyphs.
+        across=round(.89*sign_width,5)
+        content=inner_h
+        ending='bottom'
+    unit=(across-stroke)/250
+    inset=stroke/2+.06*sign_width
+    start_pad=102*unit+inset
+    end_pad=105*unit+inset+stroke*_BAR_OFFSET
+    length=round(start_pad+content+end_pad,5)
+    cw,ch=(length,across) if horizontal else (across,length)
+    if cw>available_width+1e-7 or ch>available_height+1e-7:
         raise CartoucheError('Cartouche exceeds the writing frame at the current text size')
     placements=[]
     if horizontal:
-        cursor=pad_long
+        cursor=end_pad if ending=='left' else start_pad
         arranged=list(reversed(list(zip(words,quadrats)))) if direction=='rtl' else list(zip(words,quadrats))
         for item,q in arranged:
             placements.append({'id':item['id'],'signs':item['signs'],'color':item.get('color','#192433'),
                'bold':item.get('bold',False),'x':round(cursor,5),
-               'y':round(pad_cross+(inner_h-q.height)/2,5),'height':round(q.height,5),
+               'y':round((across-q.height)/2,5),'height':round(q.height,5),
                'quadrat':_tag_quadrat(q,item)})
             cursor+=q.width+gap
     else:
-        cursor=pad_long
+        cursor=start_pad
         for item,q in zip(words,quadrats):
             placements.append({'id':item['id'],'signs':item['signs'],'color':item.get('color','#192433'),
-               'bold':item.get('bold',False),'x':round(pad_cross+(inner_w-q.width)/2,5),
+               'bold':item.get('bold',False),'x':round((across-q.width)/2,5),
                'y':round(cursor,5),'height':round(q.height,5),'quadrat':_tag_quadrat(q,item)})
             cursor+=q.height+gap
-    cw=round(cw,5);ch=round(ch,5)
-    # Preserve the established object bounds and word positions. The terminal
-    # is part of the same continuous stroke, but its reserved space remains
-    # outside the loop so following page content does not reflow unexpectedly.
-    if horizontal:
-        loop_w=cw;loop_h=ch;r=loop_h/2
-        w=loop_w+terminal_space;h=loop_h
-        tie_left=direction=='rtl'
-        x0=terminal_space if tie_left else 0.0
-        x1=x0+loop_w
-        # Begin at the tie junction, trace the entire loop, return to that
-        # same point, then continue outward into the terminal tie.
-        if tie_left:
-            terminal_x=x0-terminal_gap
-            path=(f'M {x0:.5f} {r:.5f} '
-                  f'C {x0:.5f} {r*.42:.5f} {x0+r*.42:.5f} 0 {x0+r:.5f} 0 '
-                  f'L {x1-r:.5f} 0 '
-                  f'C {x1-r*.42:.5f} 0 {x1:.5f} {r*.42:.5f} {x1:.5f} {r:.5f} '
-                  f'C {x1:.5f} {h-r*.42:.5f} {x1-r*.42:.5f} {h:.5f} {x1-r:.5f} {h:.5f} '
-                  f'L {x0+r:.5f} {h:.5f} '
-                  f'C {x0+r*.42:.5f} {h:.5f} {x0:.5f} {h-r*.42:.5f} {x0:.5f} {r:.5f} '
-                  f'H {terminal_x:.5f} V {h*.06:.5f} V {h*.94:.5f}')
-            for placement in placements:
-                placement['x']=round(placement['x']+x0,5)
-        else:
-            terminal_x=x1+terminal_gap
-            path=(f'M {x1:.5f} {r:.5f} '
-                  f'C {x1:.5f} {r*.42:.5f} {x1-r*.42:.5f} 0 {x1-r:.5f} 0 '
-                  f'L {x0+r:.5f} 0 '
-                  f'C {x0+r*.42:.5f} 0 {x0:.5f} {r*.42:.5f} {x0:.5f} {r:.5f} '
-                  f'C {x0:.5f} {h-r*.42:.5f} {x0+r*.42:.5f} {h:.5f} {x0+r:.5f} {h:.5f} '
-                  f'L {x1-r:.5f} {h:.5f} '
-                  f'C {x1-r*.42:.5f} {h:.5f} {x1:.5f} {h-r*.42:.5f} {x1:.5f} {r:.5f} '
-                  f'H {terminal_x:.5f} V {h*.06:.5f} V {h*.94:.5f}')
-        ending='left' if tie_left else 'right'
-    else:
-        loop_w=cw;loop_h=ch;r=loop_w/2
-        w=loop_w;h=loop_h+terminal_space
-        tie_y=loop_h+terminal_gap
-        # The path starts at the bottom loop/tie junction, traverses the full
-        # capsule, returns to the junction, and continues into the end bar.
-        path=(f'M {r:.5f} {loop_h:.5f} '
-              f'C {r*.42:.5f} {loop_h:.5f} 0 {loop_h-r*.42:.5f} 0 {loop_h-r:.5f} '
-              f'V {r:.5f} C 0 {r*.42:.5f} {r*.42:.5f} 0 {r:.5f} 0 '
-              f'L {w-r:.5f} 0 '
-              f'C {w-r*.42:.5f} 0 {w:.5f} {r*.42:.5f} {w:.5f} {r:.5f} '
-              f'V {loop_h-r:.5f} '
-              f'C {w:.5f} {loop_h-r*.42:.5f} {w-r*.42:.5f} {loop_h:.5f} {r:.5f} {loop_h:.5f} '
-              f'V {tie_y:.5f} H {w*.94:.5f} H {w*.06:.5f}')
-        ending='bottom'
-    cw=round(w,5);ch=round(h,5)
-    d=path
+    d=_outline(across,length,stroke,ending)
     return {'orientation':obj['orientation'],'width_mm':cw,'height':ch,
         'view_box':f'0 0 {cw} {ch}','outline_path':d,
         'stroke_mm':stroke,'terminal_end':ending,
