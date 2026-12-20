@@ -73,10 +73,15 @@ for(const engine of [chromium,webkit]){
    assert.equal(await draft.textContent(),signs[2]);
    if(surface==='table'){
     await ui('.table-cell-view[data-row="0"][data-column="1"]').tap();
+    await submit(0);
+    await ui('.table-cell-view[data-row="0"][data-column="0"]').tap();
+    await submit(2);
+    await ui('.table-cell-view[data-row="0"][data-column="1"]').tap();
     await keys.nth(2).click();
    }
+   const count=surface==='table'?4:2;
    await page.evaluate(()=>window.releaseEdit());
-   await page.waitForFunction(()=>document.querySelector('#wordcount').textContent==='2 words');
+   await page.waitForFunction(n=>document.querySelector('#wordcount').textContent===n+' words',count);
    assert.equal(await draft.textContent(),signs[2],surface+' must retain the next spelling');
    await page.evaluate(()=>{window.holdNext=true;});
    await ui('#suggestions .user-choice').click();
@@ -84,7 +89,8 @@ for(const engine of [chromium,webkit]){
    await page.evaluate(()=>window.releaseEdit());
    await ui('#library-screen').waitFor({state:'visible'});
    await ui('#doc-list .document-open').first().click();
-   await page.waitForFunction(()=>document.querySelector('#wordcount').textContent==='3 words'&&!document.querySelector('#editor-screen').hidden);
+   await ui('#editor-screen').waitFor({state:'visible'});
+   assert.equal(await ui('#wordcount').textContent(),(count+1)+' words');
    const items=await page.evaluate(()=>new Promise((resolve,reject)=>{
     const open=indexedDB.open('mdwnfr-documents');
     open.onerror=()=>reject(open.error);
@@ -97,8 +103,8 @@ for(const engine of [chromium,webkit]){
    const spellings=words=>words.map(word=>word.signs.join(''));
    if(surface==='table'){
     const [first,second]=items[0].rows[0];
-    assert.deepEqual(spellings(first.items),signs.slice(0,2));
-    assert.deepEqual(spellings(second.items),[signs[2]]);
+    assert.deepEqual(spellings(first.items),signs);
+    assert.deepEqual(spellings(second.items),[signs[0],signs[2]]);
    }else assert.deepEqual(spellings(surface==='document'?items:items[0].items),signs,surface);
    if(surface==='document'){
     // Converting the edited word to a cartouche removes its original root ID.

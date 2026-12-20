@@ -413,7 +413,17 @@ async function renderPapyrusWindow(){
 // One verified font determines exact glyph ink and SVG baseline coordinates.
 // Single SVG rendering path for ordinary, table, cartouche and preview glyphs.
 const renderedWordInk = new WeakMap();
-const renderedWordSvg = new WeakMap();
+const renderedWordNodes = new WeakMap();
+// Reused nodes must never retain a previous paper or its layout via closures.
+function beginWordDrag(event){
+ const node=event.currentTarget;
+ beginMouseRangeDrag(event,closestRenderedWordInk(node.closest('.paper'),event.clientX,event.clientY)||node.dataset.id);
+}
+function wordKey(event){
+ const id=event.currentTarget.dataset.id;
+ if(event.key==='Enter')openWord(id);
+ if(event.key===' '){event.preventDefault();selectWord(id,event.shiftKey);}
+}
 function drawQuadratInk(host,quadrat,color,bold,localDirection=null){
  // Attach the compositor's temporary geometry to the rendered word only.
  // It is a view projection, never saved document data.
@@ -636,9 +646,18 @@ function paintPageContent(slot,p,shell,scope=null,registerPath=[]){
     paper.append(node);continue;
    }
    const isArt=item.type==='clipart'||item.type==='image';
+   const itemIndex=itemIndexById.get(item.id);
+   // Only verified unchanged viewport columns retain placement identity.
+   // Refresh mutable selection and logical positions even when ink is identical.
+   const prior=slot&&!scope&&!isArt&&renderedWordNodes.get(item);
+   if(prior){
+    if(prior.dataset.index!==String(itemIndex))prior.dataset.index=String(itemIndex);
+    const active=!!range&&itemIndex>=range.start&&itemIndex<range.end;
+    prior.classList.toggle('selected',active);prior.classList.toggle('in-range',active);
+    paper.append(prior);continue;
+   }
    const sourceObject=isArt?renderOwner(item.id):null;
    const node=document.createElement('div');node.className=isArt?'clipart-object selectable-item':'word selectable-item';node.dataset.id=item.id;
-   const itemIndex=itemIndexById.get(item.id);
    node.dataset.index=String(itemIndex);
    node.style.left=mm(item.x);node.style.top=mm(item.y);
    node.style.width=mm(item.width_mm??c.width);node.style.height=mm(item.height);
@@ -648,13 +667,12 @@ function paintPageContent(slot,p,shell,scope=null,registerPath=[]){
    node.setAttribute('aria-label',isArt?(item.type==='image'?'Image '+(sourceObject?.name||'Imported image'):'Clip art '+(sourceObject?.asset_snapshot?.name||artworkById.get(item.artwork_id)?.name||item.artwork_id)):'Word '+item.signs.join(''));
    if(isArt)node.addEventListener('click',e=>{e.stopPropagation();if(!suppressWordClick)selectWord(item.id,e.shiftKey);});
    if(isArt&&!item.composition_root_id)node.addEventListener('pointerdown',e=>beginObjectDrag(e,item,c,p,node));
-   else if(!scope)node.addEventListener('pointerdown',e=>beginMouseRangeDrag(e,
-    closestRenderedWordInk(paper,e.clientX,e.clientY)||item.id));
+   else if(!scope)node.addEventListener('pointerdown',beginWordDrag);
    if(isArt)node.addEventListener('dblclick',e=>{e.stopPropagation();if(!suppressWordClick){if(item.composition_root_id){selectWord(item.id);if(activePanel!=='format')switchPanel('format');}else void beginInsertSheet(item.type,item.id);}});
-   node.addEventListener('keydown',e=>{
-    if(e.key==='Enter'){if(isArt)void beginInsertSheet(item.type,item.id);else openWord(item.id);}
+   node.addEventListener('keydown',isArt?e=>{
+    if(e.key==='Enter')void beginInsertSheet(item.type,item.id);
     if(e.key===' '){e.preventDefault();selectWord(item.id,e.shiftKey);}
-   });
+   }:wordKey);
    if(isArt){
     const asset=artworkById.get(item.artwork_id);
     const img=document.createElement('img');img.className='clipart-image';
@@ -669,16 +687,8 @@ function paintPageContent(slot,p,shell,scope=null,registerPath=[]){
     if(!item.composition_root_id)addObjectResizeHandles(node,item,c,p);
    }else{
     if(item.heading)node.dataset.heading=item.heading;
-    // The worker returns the same placement only for unchanged ink and
-    // geometry. Keep fresh event handlers and selection on the new host.
-    const prior=slot&&!scope&&renderedWordSvg.get(item);
-    if(prior){
-     renderedWordInk.set(node,item.quadrat);
-     node.append(prior);
-    }else{
-     drawQuadratInk(node,item.quadrat,item.color,item.bold,item.direction||direction);
-     if(slot&&!scope)renderedWordSvg.set(item,node.lastElementChild);
-    }
+    drawQuadratInk(node,item.quadrat,item.color,item.bold,item.direction||direction);
+    if(slot&&!scope)renderedWordNodes.set(item,node);
    }
    paper.append(node);
   }
@@ -1583,7 +1593,7 @@ function clearNestedRange(index=null,keepDraft=false){
  nestedWordId=null;nestedRangeEnd=null;nestedCaret=index;if(!keepDraft)buffer=[];
 }
 function nestedSelection(target){
- const words=target.words,a=words.findIndex(w=>w.id===nestedWordId);
+ const words=target.words,a=nestedWordId?words.findIndex(w=>w.id===nestedWordId):-1;
  if(a<0)return {index:Math.min(nestedCaret??words.length,words.length),items:[]};
  const b=words.findIndex(w=>w.id===nestedRangeEnd),end=b<0?a:b;
  return {index:Math.min(a,end),items:words.slice(Math.min(a,end),Math.max(a,end)+1)};
@@ -1620,6 +1630,7 @@ function localEditRange(scope=currentLocalRegister()){
  if(localAll)return {start:0,end:scope.items.length};
  const words=localRangeWords(scope);
  const first=words[0]?.id||localSelectedId;
+ if(!first)return null;
  const start=scope.items.findIndex(i=>i.id===first);
  return start<0?null:{start,end:start+(words.length||1)};
 }
@@ -1725,7 +1736,8 @@ function refreshLocalEditor(){
  const rangeWords=localRangeWords(local);
  const key=doc.id+':'+doc.revision+':'+localPath.join('/')+':'+localSelectedId+':'+(localCell?.cellId||'')+':'+localRangeAnchor+':'+localRangeFocus;
  if(key!==localFieldsKey){
-  localFieldsKey=key;
+  // Defer building the two full option lists until Format is visible.
+  localFieldsKey=activePanel==='keyboard'?null:key;
   if(!local.items.some(i=>i.id===localSelectedId)){localSelectedId=null;localCell=null;localNestedWrite=false;}
   if(localCell){
    const table=local.items.find(i=>i.id===localCell.id&&i.type==='table');
@@ -1733,9 +1745,11 @@ function refreshLocalEditor(){
    else{localCell=null;localNestedWrite=false;}
   }
   $('local-depth').textContent=$('editing-scope').textContent.split(' · ')[0]+' · '+local.items.length+(local.items.length===1?' item':' items')+(rangeWords.length>1?' · '+rangeWords.length+' words selected':'');
-  const list=$('local-object');list.replaceChildren(new Option('Choose an item…',''));
-  for(const [i,item] of local.items.entries())list.add(new Option((i+1)+'. '+localObjectName(item),item.id));
-  list.value=localSelectedId||'';
+  if(localFieldsKey){
+   const list=$('local-object');list.replaceChildren(new Option('Choose an item…',''));
+   for(const [i,item] of local.items.entries())list.add(new Option((i+1)+'. '+localObjectName(item),item.id));
+   list.value=localSelectedId||'';
+  }
   const item=local.items.find(i=>i.id===localSelectedId);
   $('local-word-properties').hidden=item?.type!=='word';
   $('local-enter').disabled=!['register','table','cartouche'].includes(item?.type);
@@ -1744,11 +1758,13 @@ function refreshLocalEditor(){
   $('local-delete').disabled=!item;
   const idx=local.items.indexOf(item);
   $('local-earlier').disabled=idx<=0;$('local-later').disabled=idx<0||idx>=local.items.length-1;
-  const targets=$('local-link-target');targets.replaceChildren(new Option('No target',''));
-  for(const other of local.items.filter(o=>o.id!==item?.id&&['image','clipart','register'].includes(o.type)))
-   targets.add(new Option(localObjectName(other),other.id));
   const link=local.relations.find(r=>r.source_id===item?.id);
-  targets.value=link?.target_id||'';
+  if(localFieldsKey){
+   const targets=$('local-link-target');targets.replaceChildren(new Option('No target',''));
+   for(const other of local.items.filter(o=>o.id!==item?.id&&['image','clipart','register'].includes(o.type)))
+    targets.add(new Option(localObjectName(other),other.id));
+   targets.value=link?.target_id||'';
+  }
   setRelationOptions($('local-link-kind'),item,link?.kind);
   $('local-link-x').value=displayPercent(link?.anchor.x??.5);$('local-link-y').value=displayPercent(link?.anchor.y??0);
   $('local-link-save').disabled=!item||!['word','clipart','image','register'].includes(item.type);
@@ -3316,7 +3332,9 @@ async function openDocument(id){
   persistedDocumentId=entry.id;persistedRevision=entry.revision;selectedTableCell=null;selectedId=null;selectionAnchorId=null;selectionFocusId=null;editingId=null;buffer=[];canUndo=false;canRedo=false;layoutCache=null;
   caretIndex=doc.items.length;
   showEditor();alignInitialWritingSurface=true;refreshZoomOptions();setUiFromDoc();drawKeys();renderComposer();
-  await reflow();
+  // An editor can close while its first layout is still running. Start the
+  // recency write now, so the next library read can't overtake it.
+  void reflow();
   await markOpened(id);
  }catch(e){
   showLibrary();showLibraryError('Unable to open document: '+e.message);
@@ -3324,20 +3342,32 @@ async function openDocument(id){
  }finally{setLibraryBusy(false);}
 }
 async function backToLibrary(){
- // Include any words submitted while the previous transaction was finishing.
- let tail;
- do{tail=txQueue;await tail;}while(tail!==txQueue);
- if(typingFailed){status('Check the unsaved spelling before leaving',true);typingFailed=false;return;}
- try{await flushAutosave();}catch(e){
-  status('Save failed: '+e.message,true);
-  const choice=await modal({title:'Unsaved document',
-   description:'The document could not be saved. Download a separate copy of your edits before reopening. The editor will remain open.',
-   action:'Download unsaved copy'});
-  if(choice.confirmed)try{await downloadUnsavedDocumentCopy();}
-  catch(error){status('Backup failed: '+error.message,true);}
-  return;
- }
- await profileSaveQueue.catch(()=>{});
+ if(!doc||$('library').disabled)return;
+ $('library').disabled=true;
+ try{await saveAndCloseEditor();}
+ finally{$('library').disabled=false;}
+}
+async function saveAndCloseEditor(){
+ // An edit can arrive during *either* IndexedDB write. Only close after a
+ // stable pass through the edit, document and preference queues.
+ let tail,preferences;
+ do{
+  tail=txQueue;await tail;
+  if(typingFailed){status('Check the unsaved spelling before leaving',true);typingFailed=false;return;}
+  if(tail!==txQueue)continue;
+  try{await flushAutosave();}catch(e){
+   status('Save failed: '+e.message,true);
+   const choice=await modal({title:'Unsaved document',
+    description:'The document could not be saved. Download a separate copy of your edits before reopening. The editor will remain open.',
+    action:'Download unsaved copy'});
+   if(choice.confirmed)try{await downloadUnsavedDocumentCopy();}
+   catch(error){status('Backup failed: '+error.message,true);}
+   return;
+  }
+  preferences=profileSaveQueue;await preferences.catch(()=>{});
+ }while(tail!==txQueue||preferences!==profileSaveQueue);
+ // Never expose cards sorted before the last open while list() is pending.
+ $('doc-list').replaceChildren();
  showLibrary();
  try{await renderDocList();}catch(e){showLibraryError('Could not load documents: '+e.message);}
 }
@@ -4604,7 +4634,7 @@ window.addEventListener('resize',()=>{
 
 function typeSign(sign){
  recent=[sign,...recent.filter(s=>s!==sign)].slice(0,24);saveShelf();
- buffer.push(sign);renderComposer();
+ buffer.push(sign);renderSpelling();
 }
 let predVersion=0,predicting=false,latestPrediction=null;
 // Prediction requests are handled by the headless keyboard worker.
@@ -4632,15 +4662,20 @@ function renderComposer(){
  toggle.setAttribute('aria-pressed',String(wordSuggestionsEnabled));
  $('word-suggestions-state').textContent=wordSuggestionsEnabled?'On':'Locked';
  toggle.setAttribute('aria-label',wordSuggestionsEnabled?'Word suggestions. Lock to your spelling':'Word suggestions locked to your spelling. Unlock suggestions');
+ $('backspace').title='Erase one pending sign. Select document text to delete it.';
+ updateEditingContext();
+ renderSpelling();
+}
+// A sign changes the draft only. Leave table selection, the canvas and the
+// editing controls alone until the writing position actually changes.
+function renderSpelling(){
+ const strip=$('suggestions');
  $('backspace').disabled=!buffer.length;
  $('save-personal-word').disabled=!personalSpelling();
  $('keyboard-help').textContent=personalEditingValue?
   'Edit the spelling with the signs below, then choose a candidate to save it to My Words. Escape cancels.':
   wordSuggestionsEnabled?'Tap a spelling to insert. Swipe for more.':'Locked to your spelling. Tap it to insert.';
- toggle.title=wordSuggestionsEnabled?'Lock suggestions to your spelling':'Unlock dictionary suggestions';
- $('backspace').title='Erase one pending sign. Select document text to delete it.';
-
- updateEditingContext();
+ $('word-suggestions-toggle').title=wordSuggestionsEnabled?'Lock suggestions to your spelling':'Unlock dictionary suggestions';
  // The exact spelling is the only draft display and is always first.
  // Prediction never commits a word to the document.
  showSuggestions(buffer.length?[{signs:buffer.slice(),source:'user',direct:!wordSuggestionsEnabled}]:[]);
@@ -4782,7 +4817,11 @@ function startTypingRun(position){
   :register?{op:'append_register_word',id:register.id}
   :replace?{op:'replace_signs',id:replace}
   :{op:'insert_word',index:local?(localCaret??localEditRange(local)?.end??local.items.length):caretIndex};
- return {position,path,command,documentId:doc.id,pending:0,unsaved:[]};
+ // A return to the same surface may happen before its earlier edits land.
+ // Resolve end-of-surface insertions against the current canonical length.
+ const append=target?!command.selected_ids.length&&command.index===target.words.length
+  :command.op==='insert_word'&&command.index===(local||doc).items.length;
+ return {position,path,command,append,documentId:doc.id,pending:0,unsaved:[]};
 }
 function typingScope(run){
  let scope=doc;
@@ -4796,6 +4835,15 @@ function typingCommand(run,candidate){
  if(run.unsaved.length||doc.id!==run.documentId)return null;
  const scope=typingScope(run);
  if(!scope)throw Error('The writing level is no longer available');
+ if(run.append){
+  const cmd=run.command;
+  if(cmd.words){
+   const owner=run.path.length?scope.items.find(i=>i.id===cmd.id):objectById(cmd.id);
+   const cell=cmd.cell_id?owner?.rows?.[cmd.row]?.[cmd.column]:null;
+   if(!owner||(cmd.cell_id&&cell?.id!==cmd.cell_id))throw Error('Writing target changed');
+   cmd.index=(cell||owner).items.length;
+  }else cmd.index=scope.items.length;
+ }
  const word={signs:candidate.signs,lexicon_ref:candidate.lexicon_ref||null};
  const command=run.command.words?{...run.command,words:[word]}:{...run.command,...word};
  run.size=scope.items.length;
@@ -4839,7 +4887,8 @@ async function commit(candidate){
  if(typingRun?.position!==position)typingRun=startTypingRun(position);
  const run=typingRun;if(!run)return;
  run.pending++;pendingWords++;
- buffer=[];renderComposer();
+ status(pendingWords===1?'Inserting word…':'Inserting '+pendingWords+' words…');
+ buffer=[];renderSpelling();
  const success=await apply(()=>typingCommand(run,candidate),null,answer=>{
   advanceTyping(run,answer);
   // Preference writes already have their own ordered queue, drained on exit.
@@ -4850,7 +4899,7 @@ async function commit(candidate){
  if(--run.pending)return;
  const focused=typingRun===run&&run.position===writingPosition();
  if(typingRun===run)typingRun=null;
- if(!run.unsaved.length){typingFailed=false;return;}
+ if(!run.unsaved.length){if(focused)typingFailed=false;return;}
  typingFailed=true;
  if(focused&&!buffer.length&&run.unsaved.length===1){
   buffer=run.unsaved[0].slice();renderComposer();
@@ -4859,7 +4908,7 @@ async function commit(candidate){
    initialValue:run.unsaved.map(signs=>signs.join('')).join(' '),inputLabel:'Unsaved words',action:'Close'});
  }
 }
-$('backspace').onclick=()=>{buffer.pop();renderComposer();};
+$('backspace').onclick=()=>{buffer.pop();renderSpelling();};
 for(const tab of document.querySelectorAll('.tab'))tab.onclick=()=>{activeGroup=tab.dataset.tab;drawKeys();requestAnimationFrame(keepWritingTargetVisible);};
 $('zoom').onchange=e=>{zoomChoice=e.target.value;repaintCurrentLayout();};
 window.addEventListener('resize',()=>{if(!editorScreen.hidden&&zoomChoice.startsWith('fit-'))repaintCurrentLayout();});
