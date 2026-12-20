@@ -71,6 +71,14 @@ for(const [name,engine,width,height] of [
    'Direct table keyboard input must save a nested word');
   assert.equal(latest.revision,before.revision+1,
    'Table editing must produce one atomic revision');
+  assert.equal(table.orientation,'horizontal');
+  const switchFlow=page.locator('#table-direction');
+  await switchFlow.tap();
+  await page.locator('.table-object[data-flow=vertical]').waitFor();
+  assert.equal(await cell.locator('.table-cell-word').count(),1);
+  await page.keyboard.press('Control+z');
+  await page.locator('.table-object[data-flow=horizontal]').waitFor();
+  assert.equal(await cell.locator('.table-cell-word').count(),1);
   await page.keyboard.press('Control+z');
   for(let i=0;i<100;i++){
    latest=await saved();

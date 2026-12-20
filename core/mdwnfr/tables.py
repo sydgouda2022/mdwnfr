@@ -81,10 +81,10 @@ def cell():
     return {'id':uuid4().hex,'mode':'text','items':[]}
 
 
-def table(rows:int=2, columns:int=2, width_mm:float|None=None):
+def table(rows:int=2, columns:int=2, width_mm:float|None=None, orientation='horizontal'):
     if type(rows) is not int or type(columns) is not int or not (1<=rows<=MAX_ROWS and 1<=columns<=MAX_COLS):
         raise TableError('Table size is outside allowed bounds')
-    result={'id':uuid4().hex,'type':'table','rows':[[cell() for _ in range(columns)] for _ in range(rows)],
+    result={'id':uuid4().hex,'type':'table','orientation':orientation,'rows':[[cell() for _ in range(columns)] for _ in range(rows)],
             'x_align':0.0,'y_align':0.0,'x_offset_mm':0.0}
     if width_mm is not None:result['width_mm']=width_mm
     validate_table(result)
@@ -98,6 +98,18 @@ def validate_table(obj:dict, check_stream=None):
     count=len(rows[0]) if isinstance(rows[0],list) else 0
     if not 1<=count<=MAX_COLS:
         raise TableError('Table needs 1–12 columns')
+    # A missing direction belongs to a document written by the vertical-only editor.
+    if obj.get('orientation', 'vertical') not in ('horizontal', 'vertical'):
+        raise TableError('Invalid table writing orientation')
+    for field, length in (('column_widths_mm', count), ('row_heights_mm', len(rows))):
+        if field not in obj:
+            continue
+        sizes = obj[field]
+        if not isinstance(sizes, list) or len(sizes) != length or any(
+            v is not None and (type(v) not in (float, int) or not isfinite(v) or not 0 < v <= 2000)
+            for v in sizes
+        ):
+            raise TableError('Invalid table dimensions')
     width=obj.get('width_mm')
     if width is not None and (type(width) not in (int,float) or not isfinite(width) or not 15<=width<=500):
         raise TableError('Invalid table width')
@@ -256,6 +268,53 @@ def evaluate_table(obj:dict) -> dict[tuple[int,int],int|Fraction|str]:
     return cache
 
 
+def _table_runs(quad, horizontal, direction):
+    """Flow complete sign groups across a line without rotating or scaling the ink."""
+    signs = quad['signs']
+    if horizontal and len(quad['rows']) > 1:
+        for group in quad['rows']:
+            glyphs = [dict(signs[i]) for i in group]
+            top = min(g['y'] for g in glyphs)
+            for g in glyphs:
+                g['y'] -= top
+                g['text_y'] -= top
+            yield from _table_runs(dict(quad, signs=glyphs, rows=[list(range(len(group)))],
+                                        flexible_gaps=[], height=max(g['y'] + g['height'] for g in glyphs)),
+                                   False, direction)
+        return
+    left = min(g['x'] for g in signs)
+    right = max(g['x'] + g['width'] for g in signs)
+    yield quad, (quad['width'] - right if direction == 'rtl' else left), right - left
+
+
+def _cell_lines(words, available, horizontal, gap, direction):
+    """Center each line, keeping a logical word together whenever it fits."""
+    lines = []
+    used = 0
+    for word in words:
+        size = word['ink_width']
+        keep = word.pop('keep_width')
+        if not lines or not horizontal or used + gap + keep > available + 1e-5:
+            lines.append([])
+            used = 0
+        if lines[-1]:
+            used += gap
+        lines[-1].append(word)
+        used += size
+    y = 0
+    for line in lines:
+        height = max(w['height'] for w in line)
+        used = sum(w['ink_width'] for w in line) + gap * (len(line) - 1)
+        x = (available - used) / 2
+        for w in line:
+            size = w['ink_width']
+            w['x'] = (available - x - size if direction == 'rtl' else x) - w['ink_left']
+            w['y'] = y + (height - w['height']) / 2
+            x += size + gap
+        y += height + gap
+    return max(0, y - gap)
+
+
 def typeset_table(obj:dict, sign_width:float, width_mm:float|None, usable_height:float|None,
                   metrics:dict|None=None, direction:str='rtl') -> dict:
     """Fit rows and columns to unchanged normal-size quadrats.
@@ -273,10 +332,14 @@ def typeset_table(obj:dict, sign_width:float, width_mm:float|None, usable_height
     border_color=style.get('border_color','#bba477')
     border_width=style.get('border_width_mm',.3)
     gap=gap_for_column(sign_width)
+    horizontal = obj.get('orientation', 'vertical') == 'horizontal'
+    requested = obj.get('column_widths_mm', [None] * ncols)
+    minimum_heights = obj.get('row_heights_mm', [None] * nrows)
     calculated=[];heights=[]
+    natural=[0.0]*ncols
     widths=[sign_width*.7+2*padding]*ncols
     for ri,row in enumerate(obj['rows']):
-        cells=[];row_height=sign_width*.75+2*padding
+        cells=[]
         for ci,entry in enumerate(row):
             words=[];formula_error=None
             if entry['mode']=='text':
@@ -295,29 +358,43 @@ def typeset_table(obj:dict, sign_width:float, width_mm:float|None, usable_height
                     atoms=[hashlib.sha256((entry['id']+':formula:'+str(i)).encode()).hexdigest()
                            for i in range(len(signs))]
                     words=[(entry['id'], signs, '#192433',False,atoms)]
-            advance=padding; glyphs=[]
-            for k,(oid,signs,color,bold,atom_ids) in enumerate(words):
-                q=compose(signs,sign_width,metrics)
-                quad=q.payload()
+            glyphs=[]
+            for oid, signs, color, bold, atom_ids in words:
+                quad=compose(signs,sign_width,metrics).payload()
                 for glyph,uid in zip(quad['signs'],atom_ids):
                     glyph['id']=uid
-                left=min(g.x for g in q.signs)
-                right=max(g.x+g.width for g in q.signs)
-                if direction=='rtl':left,right=q.width-right,q.width-left
-                widths[ci]=max(widths[ci],right-left+2*padding)
-                if k:advance+=gap
-                glyphs.append({'id':oid,'ink_left':left,'ink_right':right,
-                               'y':round(advance,5),'height':q.height,'quadrat':quad,
-                               'color':color,'bold':bold})
-                advance+=q.height
-            row_height=max(row_height,advance+padding)
+                runs = list(_table_runs(quad, horizontal, direction))
+                keep = sum(run[2] for run in runs) + gap * (len(runs) - 1)
+                for k, (part, left, span) in enumerate(runs):
+                    widths[ci] = max(widths[ci], span + 2 * padding)
+                    glyphs.append({'id':oid,'ink_left':left,'ink_width':span,
+                                   'keep_width':span if k else keep,
+                                   'height':part['height'],'quadrat':part,
+                                   'color':color,'bold':bold})
+            if horizontal:
+                extent = sum(w['ink_width'] for w in glyphs) + gap * max(0, len(glyphs)-1)
+                natural[ci] = max(natural[ci], extent + 2 * padding)
             cells.append({'cell_id':entry['id'],'mode':entry['mode'],'words':glyphs,
                           'error':(formula_error or values[(ri,ci)]) if entry['mode']=='formula' and
                      (formula_error or isinstance(values[(ri,ci)],str)) else None})
-        calculated.append(cells);heights.append(round(row_height,5))
-    widths=[round(w,5) for w in widths]
+        calculated.append(cells)
+    # Manual tracks survive edits. Narrow columns wrap, rows grow to protect ink.
+    # On fixed pages distribute available space above the per-column ink floors.
+    extra = [max(0, (requested[i] or min(natural[i], 8 * sign_width)) - w)
+             for i, w in enumerate(widths)]
+    scale = 1
+    if width_mm is not None and sum(extra):
+        scale = min(1, max(0, width_mm - sum(widths)) / sum(extra))
+    widths = [round(w + e * scale, 5) for w, e in zip(widths, extra)]
+    for ri, row in enumerate(calculated):
+        height = max(sign_width * .75 + 2 * padding, minimum_heights[ri] or 0)
+        for ci, entry in enumerate(row):
+            content = _cell_lines(entry['words'], widths[ci] - 2 * padding, horizontal, gap, direction)
+            entry['content_height'] = content
+            height = max(height, content + 2 * padding)
+        heights.append(round(height, 5))
     total=sum(heights);total_width=sum(widths)
-    if width_mm is not None and total_width>width_mm+1e-7:
+    if width_mm is not None and total_width>width_mm+1e-4:
         raise TableError('Table exceeds the writing width at the current text size')
     if usable_height is not None and total>usable_height+1e-7:
         raise TableError('Table exceeds the writing height at the current text size')
@@ -325,15 +402,20 @@ def typeset_table(obj:dict, sign_width:float, width_mm:float|None, usable_height
     for ri,row in enumerate(calculated):
         for ci,entry in enumerate(row):
             each=widths[ci]
+            top = (heights[ri] - entry.pop('content_height')) / 2
             for w in entry['words']:
-                left,right=w.pop('ink_left'),w.pop('ink_right')
-                w['x']=round(each-padding-right if direction=='rtl' else padding-left,5)
+                if 'orientation' not in obj:
+                    # Keep the original top and leading-edge alignments on old paper.
+                    top = padding
+                    w['x'] = (each - 2 * padding - w['ink_width'] if direction == 'rtl' else 0) - w['ink_left']
+                w['x'] = round(w['x'] + padding, 5)
+                w['y'] = round(w['y'] + top, 5)
             result.append({**entry,'row':ri,'column':ci,
                            'x':round(sum(widths[ci+1:]) if direction=='rtl' else sum(widths[:ci]),5),
                            'y':round(offset,5),'width':each,'height':heights[ri]})
         offset+=heights[ri]
-    return {'width_mm':round(total_width,5),'height':round(total,5),
-            'row_heights':heights,'columns':ncols,'rows':nrows,'cells':result,
+    return {'orientation':obj.get('orientation','vertical'),'width_mm':round(total_width,5),'height':round(total,5),
+            'column_widths':widths,'row_heights':heights,'columns':ncols,'rows':nrows,'cells':result,
             'border_style':border_style,'border_color':border_color,
             'border_width_mm':border_width,'cell_padding_mm':padding}
 
@@ -404,9 +486,10 @@ def paginate_table(geometry: dict, page_height: float) -> list[dict]:
                     'height':round(b-a,5), 'words':words,
                     'continued_from_above':a>top+eps,
                     'continues_below':b<bottom-eps})
-        fragments.append({'width_mm':geometry['width_mm'],
+        fragments.append({'orientation':geometry.get('orientation','vertical'),'width_mm':geometry['width_mm'],
             'height':round(end-cursor,5), 'columns':geometry['columns'],
-            'rows':len(heights), 'row_heights':heights,'cells':visible,
+            'rows':len(heights), 'row_heights':heights, 'column_widths':geometry.get('column_widths'),'cells':visible,
+            'all_heights':geometry['row_heights'],'total_height':total,
             'source_top':round(cursor,5),'source_bottom':round(end,5),
             'border_style':geometry.get('border_style','solid'),
             'border_color':geometry.get('border_color','#bba477'),

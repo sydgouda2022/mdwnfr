@@ -61,7 +61,7 @@ def expand_compact_page(page: dict, document_by_id: dict[str, dict],
                 continue
             if obj['type']=='table':
                 sign_width=width if width is not None else column['width']/max(1,column['span'])
-                geometry=typeset_table(obj,sign_width,None,None,glyph_metrics,direction)
+                geometry=typeset_table(obj,sign_width,extra,None,glyph_metrics,direction)
                 fragments=paginate_table(geometry,page['height']-margins_mm['top']-margins_mm['bottom'])
                 fi=column.get('table_fragment_index',0)
                 if fi>=len(fragments):raise DocumentError('Outdated table fragment revision')

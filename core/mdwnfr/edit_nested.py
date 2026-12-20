@@ -175,7 +175,8 @@ def insert_table(items: list[dict], action: dict) -> None:
     if type(index) is not int or not 0 <= index <= len(items):
         raise DocumentError("Invalid table insertion index")
     items.insert(
-        index, table(action.get("rows", 2), action.get("columns", 2), action.get("width_mm"))
+        index, table(action.get("rows", 2), action.get("columns", 2), action.get("width_mm"),
+                     action.get("orientation", "horizontal"))
     )
 
 
@@ -204,6 +205,11 @@ def set_table_spec(items: list[dict], action: dict) -> None:
         ]
         for r in range(rows_count)
     ]
+    for key, length in (("column_widths_mm", columns_count), ("row_heights_mm", rows_count)):
+        if key in obj:
+            obj[key] = (obj[key] + [None] * length)[:length]
+    if "orientation" in action:
+        obj["orientation"] = action["orientation"]
     if "style" in action:
         obj["style"] = deepcopy(action["style"])
     if "width_mm" in action:
@@ -267,6 +273,12 @@ def edit_table(items: list[dict], action: dict) -> None:
             for row in rows:
                 row.pop(pos)
     if op in ('table_insert_row','table_delete_row','table_insert_column','table_delete_column'):
+        sizes = obj.get('row_heights_mm' if op.endswith('_row') else 'column_widths_mm')
+        if sizes is not None:
+            if op.startswith('table_insert_'):
+                sizes.insert(pos, None)
+            else:
+                sizes.pop(pos)
         shift_references(rows, 0 if op.endswith('_row') else 1, pos, op.startswith('table_insert_'))
     validate_table(obj)
     items[idx] = obj

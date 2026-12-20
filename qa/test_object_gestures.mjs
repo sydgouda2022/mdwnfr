@@ -62,7 +62,24 @@ for(const [name,engine] of [['chromium',chromium],['webkit',webkit]]){
      assert.equal(await node.locator('.art-resize,.art-move').count(),0);
      assert.equal(await page.locator('#linked-resize-handle').isVisible(),false);
      assert.equal((await saved()).revision,doc.revision,'Selecting a writing surface must not change its contents');
-     console.log('PASS:',name,width,kind,'direct writing without manual resize grips');
+     if(kind==='cartouche')continue;
+     const size=node.locator('.table-size');
+     await size.hover();const b=await size.boundingBox();
+     await page.mouse.down();await page.mouse.move(b.x+54,b.y+42,{steps:7});await page.mouse.up();
+     const larger=await waitPersist(d=>d.items.find(o=>o.id===obj.id)?.column_widths_mm?.length===2);
+     const resized=larger.items.find(o=>o.id===obj.id);
+     assert.deepEqual(resized.rows,obj.rows);
+     assert.equal(resized.row_heights_mm.length,2);
+     await node.locator('.table-size').hover();
+     await page.mouse.down();await page.mouse.move(b.x+88,b.y+66,{steps:5});
+     await page.keyboard.press('Escape');await page.mouse.up();
+     const mover=node.locator('.table-move');
+     await mover.hover();const m=await mover.boundingBox();
+     await page.mouse.down();await page.mouse.move(m.x+22,m.y+53,{steps:7});await page.mouse.up();
+     const moved=await waitPersist(d=>d.items.find(o=>o.id===obj.id)?.y_align>0);
+     assert.equal(moved.revision,larger.revision+1,'Cancelled resize must not persist');
+     assert.deepEqual(moved.items.find(o=>o.id===obj.id).rows,obj.rows);
+     console.log('PASS',name,width,'table resize, cancel and move');
      continue;
     }
     // Format floats over the page; dismiss it before direct manipulation.

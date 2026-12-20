@@ -337,7 +337,7 @@ class RegisterTests(unittest.TestCase):
         session.open(doc)
         before=deepcopy(session.document)
         from mdwnfr.tables import table
-        oversized=table(24,2)
+        oversized=table(24,2,orientation='vertical')
         for row in oversized['rows']:
             row[0]['items']=[word(['𓅓']) for _ in range(5)]
         with self.assertRaisesRegex(ValueError,'Table cannot split across a local register'):

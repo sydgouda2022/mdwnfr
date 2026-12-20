@@ -61,8 +61,7 @@ for(const [label,engine,width,height] of [
   await cart.locator('.cartouche-word').nth(1).waitFor({state:'detached'});
   await page.locator('#format-toggle').click();
   await page.locator('#insert-table').click();
-  await page.locator('#insert-table-rows').fill('2');
-  await page.locator('#insert-table-columns').fill('3');
+  await page.locator('.size-grid [data-row="2"][data-column="3"]').click();
   await page.locator('#insert-sheet-confirm').click();
   await page.locator('#insert-dialog-backdrop').waitFor({state:'hidden'});
   const table=page.locator('.table-object').first();
@@ -103,8 +102,7 @@ for(const [label,engine,width,height] of [
   await page.locator('#local-register-editor').waitFor({state:'visible'});
   // Cell and cartouche insertion are identical inside a Level.
   await page.locator('#insert-table').click();
-  await page.locator('#insert-table-rows').fill('1');
-  await page.locator('#insert-table-columns').fill('2');
+  await page.locator('.size-grid [data-row="1"][data-column="2"]').click();
   await page.locator('#insert-sheet-confirm').click();
   const localTable=level.locator('.table-object');
   await localTable.waitFor({state:'visible'});
