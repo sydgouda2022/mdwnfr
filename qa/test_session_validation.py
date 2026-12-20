@@ -28,6 +28,8 @@ class SessionValidation(unittest.TestCase):
         _apply_delta_in_place(mirror, receipt["change"], receipt["revision"])
         self.assertEqual(self.session.document, mirror)
         self.assertEqual(self.session._ids, validated_ids(mirror))
+        if self.session._positions is not None:
+            self.assertEqual(self.session._positions, {o["id"]: i for i, o in enumerate(mirror["items"])})
         return receipt
 
     def reject(self, action, error=DocumentError):
@@ -74,6 +76,27 @@ class SessionValidation(unittest.TestCase):
         self.reject(dict(op="insert_existing", object=earlier))
         with self.assertRaises(DocumentError):
             transaction(self.session.document, dict(op="insert_existing", object=earlier))
+
+    def test_position_hints_follow_identity_across_edits_and_moves(self):
+        target = self.doc["items"][0]["id"]
+        self.check(dict(op="insert_word", index=0, signs=["𓏏"]))
+        # An insertion shifts earlier positions. The stale hint must not
+        # redirect the selection, even in the standalone transaction API.
+        edit = dict(op="replace_signs", id=target, index=0, signs=["𓇋"], name_defaults={})
+        expected = transaction(self.session.document, edit)
+        result = self.check(edit)
+        self.assertEqual(result["change"]["updates"][0]["index"], 1)
+        self.assertEqual(self.session.document["items"][1]["signs"], expected["items"][1]["signs"])
+        self.check(dict(op="move", id=target, index=0))
+        self.check(dict(op="set_word_style", id=target, index=2, color="#abc"))
+        self.assertEqual(self.session.document["items"][0]["color"], "#abc")
+        self.check("undo")
+        self.check("undo")
+        self.check("redo")
+        self.check(dict(op="delete", id=target, index=1))
+        self.check("undo")
+        self.assertEqual(self.session.document["items"][0]["id"], target)
+        self.reject(dict(op="delete", id="missing", index=0))
 
     def test_global_identity_collisions_and_failed_redo_branch(self):
         grid = table(1, 1)

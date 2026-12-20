@@ -102,7 +102,7 @@ def record_change(document: dict, action: dict, new: dict) -> dict:
         undo = {'op':'delete', 'id':obj['id']}
         redo = {'op':'insert_existing', 'index':index, 'object':obj}
     elif op == 'delete':
-        index = _locate(before, action['id'])
+        index = _locate(before, action['id'], action.get('index'))
         obj = deepcopy(before[index])
         undo = {'op':'splice','index':index,'delete_count':0,
                 'objects':[obj],'fresh_ids':False}
@@ -112,7 +112,7 @@ def record_change(document: dict, action: dict, new: dict) -> dict:
         undo = {'op':'move','id':action['id'],'index':prior}
         redo = {'op':'move','id':action['id'],'index':action['index']}
     elif op == 'replace_signs':
-        index = _locate(before, action['id'])
+        index = _locate(before, action['id'], action.get('index'))
         old, updated = before[index], after[index]
         undo = {'op':'replace_signs','id':action['id'],'signs':deepcopy(old['signs']),
                 'symbol_ids':symbol_ids_for_word(old),
@@ -121,7 +121,7 @@ def record_change(document: dict, action: dict, new: dict) -> dict:
                 'symbol_ids':symbol_ids_for_word(updated),
                 'lexicon_ref':updated.get('lexicon_ref')}
     elif op == 'set_word_style':
-        index = _locate(before, action['id'])
+        index = _locate(before, action['id'], action.get('index'))
         old, updated = before[index], after[index]
         undo = {'op':'set_word_style','id':action['id'],'color':old['color'],'bold':old['bold']}
         redo = {'op':'set_word_style','id':action['id'],'color':updated['color'],'bold':updated['bold']}

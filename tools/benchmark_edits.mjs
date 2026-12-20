@@ -58,4 +58,28 @@ for(const direction of ['undo','redo']){
     delete_count:removing?1:0,objects:removing?[]:[words[at]]});
  }
 }
-console.log(JSON.stringify({rootItems:start,append:summary(append),undo:summary(undo),redo:summary(redo)},null,2));
+// Replace different words in each region so an end-only shortcut cannot
+// disguise repeated lookups. Skip linked captions and graphical objects.
+const linked=new Set((doc.relations||[]).map(r=>r.source_id));
+const targets=doc.items.map((item,index)=>({item,index}))
+ .filter(({item})=>item.type==='word'&&!linked.has(item.id));
+const replace={};
+if(targets.length>=30){
+ for(const fraction of [0,.5,.9]){
+  const offset=Math.min(targets.length-30,Math.floor(targets.length*fraction));
+  const times=[];
+  for(const {item,index} of targets.slice(offset,offset+30)){
+   const signs=[item.signs.join('')==='𓅓'?'𓊵':'𓅓'];
+   const action={op:'replace_signs',id:item.id,signs,base_revision:revision,name_defaults:{}};
+   const result=call({method:'session_edit',action},times);
+   assert.equal(result.revision,++revision);
+   assert.equal(result.change.kind,'update','Benchmark word was recognized as an automatic name');
+   const [update]=result.change.updates;
+   assert.equal(update.index,index);
+   assert.equal(update.object.id,item.id);
+   assert.deepEqual(update.object.signs,signs);
+  }
+  replace[fraction]=summary(times);
+ }
+}
+console.log(JSON.stringify({rootItems:start,append:summary(append),undo:summary(undo),redo:summary(redo),replace},null,2));

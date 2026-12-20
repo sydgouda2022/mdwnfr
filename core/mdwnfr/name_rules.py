@@ -128,7 +128,7 @@ def _plan(scope, command, rules):
         incoming = [word(command["signs"], command.get("color", "#192433"),
                          command.get("bold", False), command.get("lexicon_ref"))]
     elif op == "replace_signs":
-        start = _locate(items, command["id"])
+        start = _locate(items, command["id"], command.get("index"))
         if start < 0 or command["id"] in protected:
             return command, 0
         removed, incoming = 1, [items[start]]

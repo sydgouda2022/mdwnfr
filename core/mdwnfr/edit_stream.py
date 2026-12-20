@@ -171,7 +171,7 @@ def insert_word(items: list[dict], action: dict) -> None:
 def edit_item(document: dict, result: dict, action: dict) -> None:
     op = action["op"]
     items = result["items"]
-    idx = _locate(items, action.get("id", ""))
+    idx = _locate(items, action.get("id", ""), action.get("index"))
     if idx < 0:
         raise DocumentError("Document object not found")
     if op == "replace_signs":
