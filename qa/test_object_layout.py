@@ -162,6 +162,7 @@ class ObjectSequenceLayout(unittest.TestCase):
         doc=new_document('User-defined table size',direction='ltr',
                          surface='A4',font_size_pt=10)
         obj=table(2,2,width_mm=60)
+        del obj['orientation']  # Legacy documents predate the writing switch.
         obj['rows'][0][0]['items']=[word(['𓅓','𓏏']),word(['𓈖','𓇋'])]
         doc['items']=[obj]
         layout=layout_document(doc)

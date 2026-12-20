@@ -145,8 +145,7 @@ for(const config of configurations.filter(c=>!process.env.AUDIT_VARIANT||c.name=
  });
  await check('table-dimensions-confirm',async()=>{
   await enterSheet('table');
-  await page.locator('#insert-table-rows').fill('3');
-  await page.locator('#insert-table-columns').fill('4');
+  await page.locator('.size-grid [data-row="3"][data-column="4"]').click();
   const dimensions=await defaultHeight();
   await screenshot('table');
   await page.locator('#insert-sheet-confirm').click();

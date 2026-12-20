@@ -21,7 +21,17 @@ for(const engine of [chromium,webkit]){
   await page.keyboard.press('Escape');
   await page.locator('#keyboard-toggle').click();
   const keys=page.locator('#keys button'),choices=page.locator('#suggestions button');
-  await keys.first().click();
+  await keys.first().click({delay:620});
+  await page.locator('#large-sign').waitFor();
+  assert.equal(await choices.count(),0,'Holding a sign must not type it');
+  await page.locator('#favorite-sign').click();
+  await page.locator('#shelf-toggle').click();
+  assert.equal(await page.locator('#sign-shelf button').count(),1);
+  await page.locator('#sign-shelf button').first().click();
+  await page.locator('#shelf-toggle').click();
+  await page.locator('#shelf-toggle').click();
+  assert.equal(await page.locator('#sign-shelf button').count(),2);
+  await page.locator('#shelf-toggle').click();
   await page.waitForFunction(()=>document.querySelectorAll('#suggestions button').length>1);
   await choices.first().focus();
   await page.keyboard.press('End');

@@ -191,8 +191,12 @@
           <img id="insert-image-thumbnail" class="insert-image-thumbnail" alt="Selected picture preview" hidden/>
         </div>
         <div id="insert-screen-table" class="insert-screen" hidden>
-          <label for="insert-table-rows">Rows</label><input id="insert-table-rows" type="number" min="1" max="24" value="2">
-          <label for="insert-table-columns">Columns</label><input id="insert-table-columns" type="number" min="1" max="12" value="2">
+          <output aria-live="polite"></output>
+          <div class="size-grid" role="group" aria-label="Choose table size"></div>
+          <div class="table-flow" role="group" aria-label="Writing inside cells">
+            <label><input type="radio" name="table-flow" value="horizontal" checked>Horizontal</label>
+            <label><input type="radio" name="table-flow" value="vertical">Vertical</label>
+          </div>
         </div>
         <div id="insert-preview-status" class="insert-hint" role="status" aria-live="polite">Preparing preview…</div>
         <footer class="insert-sheet-footer">
@@ -236,7 +240,27 @@
     <button type="button" id="keyboard-toggle" class="keyboard-launcher panel-trigger" aria-label="Keyboard panel" aria-controls="keyboard-panel" aria-expanded="false" title="Keyboard (Ctrl/Cmd+Shift+1)"><img src="/icons/keyboard_icon.svg" alt="" aria-hidden="true"/></button>
     <aside class="composer-section keyboard-panel" id="keyboard-panel" aria-label="Hieroglyphic keyboard" hidden>
       <p id="keyboard-help" class="keyboard-help">Choose signs, then choose a spelling above to insert the word. Backspace erases the pending spelling.</p>
-      <div id="nested-keyboard-actions" class="nested-keyboard-actions" hidden><button id="nested-add" type="button">New word</button><button id="nested-word-delete" type="button">Delete word</button><button id="table-format-open" type="button">Rows &amp; columns</button><output id="nested-position" aria-label="Writing position"></output><button id="nested-before" type="button">Before</button><button id="nested-after" type="button">After</button><button id="nested-previous" type="button">Previous</button><button id="nested-next" type="button">Next</button><button id="nested-extend" type="button">Extend</button><button id="nested-all" type="button">Select all</button><button id="cell-previous" type="button">Previous cell</button><button id="cell-next" type="button">Next cell</button></div>
+      <div id="nested-keyboard-actions" class="nested-keyboard-actions" hidden>
+        <button id="table-more" type="button" aria-expanded="false" aria-controls="cell-tools" hidden>More</button>
+        <output id="nested-position" aria-label="Writing position"></output>
+        <button id="cell-previous" type="button" aria-label="Previous cell"></button>
+        <button id="cell-next" type="button" aria-label="Next cell"></button>
+        <button id="table-direction" type="button" hidden></button>
+        <button id="table-format-open" type="button">Rows &amp; columns</button>
+        <span id="cell-tools">
+          <button id="table-fit" type="button" hidden>Auto fit</button>
+          <button type="button" id="quick-row" hidden>＋ Row</button>
+          <button type="button" id="quick-column" hidden>＋ Column</button>
+          <button id="nested-add" type="button">New word</button>
+          <button id="nested-word-delete" type="button">Delete word</button>
+          <button id="nested-before" type="button">Before</button>
+          <button id="nested-after" type="button">After</button>
+          <button id="nested-previous" type="button">Previous</button>
+          <button id="nested-next" type="button">Next</button>
+          <button id="nested-extend" type="button">Extend</button>
+          <button id="nested-all" type="button">Select all</button>
+        </span>
+      </div>
       <div class="keyboard-candidate-row">
         <button id="suggest-previous" class="suggest-page" type="button" aria-label="Previous suggestions" hidden>‹</button>
         <div class="suggestions" id="suggestions" role="group" aria-describedby="keyboard-help" aria-label="Choose a spelling to insert"></div>
@@ -245,7 +269,13 @@
         <button id="backspace" type="button" class="keyboard-backspace" aria-label="Backspace" title="Erase one sign" disabled>⌫</button>
       </div>
       <div class="keyboard-tabs" role="group" aria-label="Sign groups"><button class="tab active" data-tab="unilaterals">Unilaterals</button><button class="tab" data-tab="bilaterals">Bilaterals</button><button class="tab" data-tab="trilaterals">Trilaterals</button><button class="tab" data-tab="others">Other</button></div>
-      <div id="numbers" class="numbers" role="group" aria-label="Egyptian numerals"></div>
+      <div class="key-tools">
+        <button id="shelf-toggle" type="button" aria-label="Favorites and recent signs" aria-pressed="false" aria-controls="sign-shelf">★</button>
+        <div id="numbers" class="numbers" role="group" aria-label="Egyptian numerals"></div>
+        <button id="dismiss-keys" type="button" aria-label="Hide keyboard">⌄</button>
+      </div>
+      <div id="sign-shelf" role="group" aria-label="Saved signs" hidden></div>
+      <div id="sign-preview" hidden><div id="large-sign"></div><button type="button" id="favorite-sign"></button><button type="button" id="close-preview" aria-label="Close sign preview">×</button></div>
       <div id="keys" class="keys" role="group" aria-label="Sign keys"></div>
     </aside>
     <footer class="bottom-bar"><span id="wordcount">0 words</span><span id="revision">Revision 0</span><div class="zoom-control"><label for="zoom">Zoom</label><select id="zoom"><option value="fit-page">Fit Page</option><option value="fit-width">Fit Page Width</option><option value="1">100%</option><option value="1.5">150%</option><option value="2">200%</option></select></div></footer>

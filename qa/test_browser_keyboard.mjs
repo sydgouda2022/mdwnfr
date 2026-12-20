@@ -261,10 +261,7 @@ try{
   if(!await page.locator('#format-panel').isVisible())
     await page.locator('#format-toggle').click();
   await page.locator('#insert-table').click();
-  await page.locator('#insert-table-rows').fill('3');
-  await page.locator('#insert-table-rows').dispatchEvent('change');
-  await page.locator('#insert-table-columns').fill('4');
-  await page.locator('#insert-table-columns').dispatchEvent('change');
+  await page.locator('.size-grid [data-row="3"][data-column="4"]').click();
   await page.waitForFunction(()=>!document.getElementById('insert-sheet-confirm').disabled);
   await page.locator('#insert-sheet-confirm').click();
   try{

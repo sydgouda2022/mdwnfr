@@ -892,3 +892,90 @@ button:disabled{opacity:.42;cursor:not-allowed}
 #import-progress{padding:12px;display:flex;align-items:center;justify-content:space-between}
 #import-progress[hidden]{display:none}
 #import-cancel{min-height:44px}
+
+/* Table picker. Keep editing tools out of the Format inspector. */
+.insert-sheet:has(#insert-screen-table:not([hidden])){
+ grid-template-columns:minmax(0,1fr);width:min(584px,calc(100vw - 24px));max-height:calc(100dvh - 32px);
+ box-sizing:border-box;border-radius:24px;padding:20px;gap:14px;
+ background:#fafcfe;border:1px solid #d7e3ef;box-shadow:0 12px 45px #14365926;
+}
+.insert-sheet:has(#insert-screen-table:not([hidden])) .insert-sheet-footer{background:#fafcfe;bottom:-6px}
+.insert-sheet:has(#insert-screen-table:not([hidden])) .insert-action{border-radius:14px;min-height:44px}
+#insert-screen-table:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+#insert-screen-table output{color:#175ba1;font:600 16px system-ui;font-variant-numeric:tabular-nums}
+.size-grid{display:grid;grid-template-columns:repeat(12,40px);grid-auto-rows:40px;
+ gap:4px;overflow:auto;max-height:min(34dvh,260px);scrollbar-width:thin;touch-action:none;user-select:none;overscroll-behavior:contain}
+.size-grid button{background:#e8eff6;min-width:0;min-height:0;border:1px solid #d1dfed;border-radius:7px;padding:0;cursor:crosshair}
+.size-grid button.filled{background:#367cca;border-color:#2367af}
+.size-grid button[aria-pressed=true]{background:#124b92;box-shadow:inset 0 0 0 2px #fff}
+.table-flow{display:flex;padding:4px;border-radius:14px;background:#e7eef5}
+#insert-screen-table .table-flow label{flex:1;position:relative;text-align:center;padding:12px 0;border-radius:11px;font:600 14px system-ui;cursor:pointer}
+.table-flow input{position:absolute;inset:0;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
+.table-flow label:has(:checked){background:white;box-shadow:0 1px 4px #14365926;color:#114780}
+.table-flow label:has(:focus-visible){outline:2px solid #2367af}
+#insert-preview-status:empty{display:none}
+@media(max-width:720px){
+ .insert-sheet:has(#insert-screen-table:not([hidden])){left:50%;transform:translateX(-50%);bottom:max(10px,env(safe-area-inset-bottom));padding:16px}
+}
+@media screen{
+ .table-object[data-flow=horizontal] .nested-caret-before{box-shadow:inset 2px 0 #3278b8}
+ .table-object[data-flow=horizontal] .nested-caret-after{box-shadow:inset -2px 0 #3278b8}
+ .table-object[data-flow=horizontal][dir=rtl] .nested-caret-before{box-shadow:inset -2px 0 #3278b8}
+ .table-object[data-flow=horizontal][dir=rtl] .nested-caret-after{box-shadow:inset 2px 0 #3278b8}
+}
+.table-grip{display:none}
+@media screen{
+ .table-object:is(.selected,.local-selected){z-index:6}
+ .table-object:is(.selected,.local-selected)>.table-grip,
+ .table-object:is(.selected,.local-selected)>.active>.table-grip{
+  display:grid;place-items:center;position:absolute;z-index:7;width:44px;height:44px;
+  border:0;background:transparent;padding:0;pointer-events:auto;touch-action:none;
+  transform:scale(var(--resize-inverse,1));transform-origin:center;
+ }
+ .table-grip:before{display:grid;place-items:center;width:25px;height:25px;border-radius:50%;
+  background:#fff;color:#155e9f;font:600 16px/1 system-ui;border:1px solid #96b9da;box-shadow:0 2px 6px #12395630}
+ .table-move{left:-22px;top:calc(-22px - var(--grip-gap));cursor:grab}
+ .table-move:before{content:'✥'}
+ .table-size{right:-22px;bottom:calc(-22px - var(--grip-gap));cursor:nwse-resize}
+ .table-size:before{content:'⤡'}
+ .table-object .table-cell-view.active{overflow:visible}
+ .table-object .table-cell-view.active .table-grip{pointer-events:auto}
+ .table-object .table-cell-view.active .table-grip:focus-visible{outline-offset:-4px}
+ .column-size{top:calc(100% + var(--track-gap) - 22px);right:-22px;cursor:ew-resize}
+ [dir=rtl]>.table-cell-view>.column-size{right:auto;left:-22px}
+ .column-size:before{content:'↔'}
+ .row-size{left:calc(100% + var(--row-gap) - 22px);bottom:-22px;cursor:ns-resize}
+ .row-size:before{content:'↕'}
+ #pages.choosing-link-target .table-grip{display:none}
+}
+
+.key-tools{display:flex;align-items:center;gap:5px;min-width:0}
+.keyboard-panel .key-tools .numbers{flex:1 1 0;min-width:0}
+.key-tools>button,#sign-preview button,#sign-shelf button{min-width:44px;min-height:44px;border-radius:10px;border:1px solid #d1dfed;background:#fff;color:#184e83}
+.key-tools>button{font-size:21px}
+#shelf-toggle[aria-pressed=true]{background:#174570;color:#fff}
+#keys[hidden],#sign-shelf[hidden],#sign-preview[hidden]{display:none}
+#sign-shelf{overflow:auto;min-height:0;flex:1;display:flex;align-content:flex-start;align-items:center;flex-wrap:wrap;gap:6px;padding:4px}
+#sign-shelf strong{width:100%;font-size:13px}
+#sign-shelf button{font:32px/1 var(--gfont);height:50px;min-width:50px}
+#sign-preview{position:absolute;inset:0;z-index:8;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;border-radius:inherit;background:#f8fafbfa}
+#large-sign{font:clamp(64px,12vh,105px)/1.12 var(--gfont)}
+#close-preview{position:absolute;inset:8px 8px auto auto;font-size:20px}
+#favorite-sign{font-weight:600;padding:0 16px}
+#keys button,#numbers button,#sign-shelf button{-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
+.royal-choice .facing-sequence{border:1.5px solid #987638;border-radius:20px;padding:0 7px}
+.keyboard-panel .keyboard-help{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@media(max-height:520px) and (min-width:480px){
+ .keyboard-panel .key-tools{grid-area:2/2}
+ .keyboard-panel #sign-shelf{grid-area:3/1/4/-1}
+ .keyboard-panel:has(.nested-keyboard-actions:not([hidden])) .key-tools{grid-area:3/2}
+ .keyboard-panel:has(.nested-keyboard-actions:not([hidden])) #sign-shelf{grid-area:4/1/5/-1}
+}
+#cell-tools{display:contents}
+#table-more:not([hidden])[aria-expanded=false]~#cell-tools,
+#table-more[aria-expanded=true]~:is(#cell-previous,#cell-next,#table-direction,#table-format-open){display:none}
+#table-more[aria-expanded=true]{position:sticky;left:0;z-index:1;background:#153e6c;color:white}
+#cell-previous,#cell-next{min-width:44px;font-size:17px}
+#table-direction{background:#e3effc;color:#114b86}
+#nested-keyboard-actions button:disabled{display:none}
+#cell-tools button{flex:none;white-space:nowrap}

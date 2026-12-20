@@ -28,7 +28,7 @@ class UnifiedWritingSurfaces(unittest.TestCase):
             empty = typeset_table(t, 12, 120, None, direction=direction)
             t["rows"][0][0]["items"] = [w, word(["𓅓"])]
             full = typeset_table(t, 12, 120, None, direction=direction)
-            self.assertGreater(full["height"], empty["height"])
+            self.assertGreater(full["width_mm"], empty["width_mm"])
             for geo in (filled["words"][0], full["cells"][0]["words"][0]):
                 actual = geo["quadrat"]
                 for a, b in zip(actual["signs"], q["signs"]):

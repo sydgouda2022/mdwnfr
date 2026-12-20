@@ -18,7 +18,8 @@ missing control references and alternate application entrypoints.
 The editor stores a sequence of identified quadrats and other objects. Python
 authorizes every transaction and determines page, column, silhouette and glyph
 geometry. The browser renders the resulting positions and handles touch.
-Insert places a cartouche directly and asks only for the initial table dimensions.
+Insert places a cartouche directly. A touch grid sets the table dimensions.
+Tables start horizontally and support vertical writing, resizing and movement.
 The same keyboard edits the document, Levels, cartouches and cells. Tap a word
 to change it, or choose Before or After to insert beside it. Artwork and personal
 images retain their placement preview. Format holds style, history and object controls.

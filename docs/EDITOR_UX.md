@@ -7,7 +7,7 @@ publishing suite. The document is the canvas; Python owns its geometry.
 - **Editor:** one selected object/word at a time or a defined multi-word
   selection; contextual Edit/Copy/Delete actions appear only when relevant.
 - **Format:** font catalog, Egyptian colors, undo/redo, papyrus height and historical style. No manual font size, bold, global direction, margins or grid-count controls. Register insertion is a fifth Insert command. Existing composition tools remain during the transition to the semantic contract in FORMAT_SEMANTIC_CONTRACT.md.
-- **Insert:** artwork and images retain on-page drafts. Table insertion asks only for the initial row and column counts. Cartouche insertion immediately creates a vertical enclosure in the writing stream. Tap a cell or cartouche word to write or edit using the sole application keyboard. The selected cell exposes row and column actions, and existing formulas remain editable through Format.
+- **Insert:** artwork and images retain on-page drafts. Drag across the table picker to choose columns and rows. Select horizontal or vertical writing and confirm with Insert. Cartouche insertion immediately creates a vertical enclosure in the writing stream. Tap a cell or cartouche word to write or edit using the sole application keyboard. The selected cell exposes row and column actions, and existing formulas remain editable through Format.
 - **Keyboard:** four groups (Unilaterals, Bilaterals, Trilaterals and Other)
   share one spelling strip and a persistent numeral row. Landscape phones
   place numerals beside the group buttons to leave room for signs.
@@ -33,7 +33,32 @@ Test touch, cancellation, revision conflicts, nested text entry, keyboard
 placement and compact/full geometry parity on phone (375/390 px) and tablet
 (1024 px) widths using Chromium and WebKit.
 
-Writing containers are content-fitted, not manually resized. Existing document backups retain their stored data, but legacy explicit table widths no longer control rendering.
+## Tables
+
+The grid supports up to 12 columns and 24 rows. Tap a square, drag past the
+visible edge to reveal more squares, or focus the grid and use the arrow keys.
+New tables use horizontal writing by default. Older tables keep their vertical
+flow and original alignment. A cartouche always fits its own content.
+
+Tap a cell and use **Horizontal** or **Vertical** on the keyboard to change
+the entire table. The column order follows the document or enclosing Level.
+The same cells, signs and formulas remain in place when the writing changes.
+The arrow buttons step between cells. **More** opens word commands and
+shortcuts to add a row or column after the current one. **Rows & columns**
+keeps the full set of structure and formula controls available in Format.
+
+Drag the move grip above the table to reposition it and the diagonal grip
+below the table to resize it. With a cell active, drag the horizontal or
+vertical arrow grip to size its column or row. Horizontal text wraps at
+complete sign groups. Rows grow to keep the signs visible at their original
+size. Use **More → Auto fit** to clear custom sizes. Undo reverses one gesture.
+
+## Keyboard shortcuts
+
+Hold a glyph or Shift-click it to enlarge it. The star button in the preview
+adds or removes a favorite. The star next to the numerals shows favorites and
+the last 24 distinct signs used on this device. These shortcuts stay outside
+the document and its exported backup. Tap the down arrow to hide the keyboard.
 
 ## Writing and selection
 
