@@ -8,7 +8,7 @@ for(const engine of [chromium,webkit]){
  if(!exercise(engine))continue;
  const browser=await engine.launch();
  try{
-  const page=await browser.newPage({viewport:{width:1024,height:768},serviceWorkers:'block'});
+  const page=await browser.newPage({viewport:{width:390,height:844},serviceWorkers:'block'});
   page.setDefaultTimeout(90000);
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
@@ -29,10 +29,11 @@ for(const engine of [chromium,webkit]){
   await page.goto('http://127.0.0.1:8123/');
   await page.locator('#create-document').click({timeout:180000});
   await page.locator('.paper').waitFor();
-  // Guarantee real horizontal overflow independent of fit-height defaults.
-  await page.evaluate(async()=>{
-   const height=document.querySelector('#papyrus-height'),zoom=document.querySelector('#zoom');
-   height.value='100';await height.onchange({target:height});
+  // At 300 mm and 200% the 26 columns span about 1,659 CSS pixels.
+  // A phone shows just one section of this roll, even with overscan.
+  assert.equal(await page.locator('#papyrus-height').inputValue(),'300');
+  await page.evaluate(()=>{
+   const zoom=document.querySelector('#zoom');
    zoom.value='2';zoom.dispatchEvent(new Event('change'));
   });
   await page.evaluate(()=>{
