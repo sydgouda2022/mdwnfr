@@ -11,6 +11,7 @@ from copy import deepcopy
 from .commands import DOCUMENT_PROPERTIES, INSERTIONS, ITEM_UPDATES, PROPERTY_EDITS, RELOCATIONS
 from .document import DocumentError, RevisionConflict, _apply_command, validated_margins
 from .document_model import validated_ids
+from .document_types import _locate
 from .history import record_change
 from .layout import validate_linked_geometry
 
@@ -39,7 +40,10 @@ class DocumentSession:
         self.document = document if _from_json else deepcopy(document)
         self._from_json = _from_json
         self._ids = ids
-        self._preflighted = False
+        # Plain text has no artwork, stage or linked geometry to preflight.
+        self._preflighted = not document.get('relations') and all(
+            item['type'] == 'word' and 'stage' not in item for item in document['items']
+        )
         self.undo.clear(); self.redo.clear()
         return self._receipt(None)
 
@@ -127,7 +131,7 @@ class DocumentSession:
                 if not self._ids.isdisjoint(added - removed):
                     raise DocumentError('Duplicate persistent ID outside the edited range')
                 # Ordinary unlinked words cannot affect fixed artwork, frames
-                # or linked groups. Always run the first preflight after open.
+                # or linked groups. Check existing geometry on the first edit.
                 if not self._preflighted or any(
                         item['type'] != 'word' or 'stage' in item
                         for group in (old, new) for item in group):
@@ -160,7 +164,7 @@ class DocumentSession:
             return {'kind':'update','updates':[
                 {'index':by_id[ch['id']][0],'object':by_id[ch['id']][1]} for ch in action['styles']]}
         if op in ITEM_UPDATES:
-            index = next(i for i,item in enumerate(after['items']) if item['id']==action['id'])
+            index = _locate(after['items'], action['id'])
             return {'kind':'update','updates':[{'index':index,'object':after['items'][index]}]}
         if op in RELOCATIONS:
             src = next(i for i,item in enumerate(before['items']) if item['id']==action['id'])
@@ -185,7 +189,7 @@ class DocumentSession:
             elif op in INSERTIONS:
                 index,count,added = action.get('index',len(before['items'])),0,1
             else:
-                index=next(i for i,item in enumerate(before['items']) if item['id']==action['id'])
+                index = _locate(before['items'], action['id'])
                 count,added=1,0
             return {'kind':'splice','index':index,'delete_count':count,
                     'objects':after['items'][index:index+added],

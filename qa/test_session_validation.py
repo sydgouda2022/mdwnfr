@@ -46,6 +46,35 @@ class SessionValidation(unittest.TestCase):
         self.assertEqual(check.call_count, 30)
         self.assertEqual(self.session._ids, validated_ids(self.session.document))
 
+    def test_tail_edit_undo_redo_do_not_scan_prior_records(self):
+        class EarlierWord(dict):
+            locked = False
+
+            def __getitem__(self, key):
+                if self.locked and key == "id":
+                    raise AssertionError("Searched an earlier word")
+                return super().__getitem__(key)
+
+            def get(self, key, default=None):
+                if self.locked and key == "id":
+                    raise AssertionError("Scanned IDs during replay")
+                return super().get(key, default)
+
+        earlier = EarlierWord(word(["𓅓"]))
+        # Automatic name detection may inspect the preceding 31 words.
+        context = [word(["𓅓"]) for _ in range(32)]
+        self.session.open({**self.doc, "items": [earlier, *context]})
+        EarlierWord.locked = True
+        item = self.session.edit(dict(op="insert_word", signs=["𓏏"]))["change"]["objects"][0]
+        self.session.edit(dict(op="replace_signs", id=item["id"], signs=["𓅓"], name_defaults={}))
+        for direction in ("undo", "undo", "redo", "redo"):
+            self.session.history(direction)
+        EarlierWord.locked = False
+        self.assertEqual(self.session._ids, validated_ids(self.session.document))
+        self.reject(dict(op="insert_existing", object=earlier))
+        with self.assertRaises(DocumentError):
+            transaction(self.session.document, dict(op="insert_existing", object=earlier))
+
     def test_global_identity_collisions_and_failed_redo_branch(self):
         grid = table(1, 1)
         nested = word(["𓇋"])

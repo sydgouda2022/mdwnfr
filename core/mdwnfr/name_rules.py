@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from . import edit_stream
-from .document_types import DocumentError, MAX_ATOMIC_OBJECTS, validate_signs, word
+from .document_types import DocumentError, MAX_ATOMIC_OBJECTS, _locate, validate_signs, word
 from .document_model import cartouche
 
 # Keep each spelling independently configurable. See FORMAT_SEMANTIC_CONTRACT.md.
@@ -128,7 +128,7 @@ def _plan(scope, command, rules):
         incoming = [word(command["signs"], command.get("color", "#192433"),
                          command.get("bold", False), command.get("lexicon_ref"))]
     elif op == "replace_signs":
-        start = next((i for i, o in enumerate(items) if o["id"] == command["id"]), -1)
+        start = _locate(items, command["id"])
         if start < 0 or command["id"] in protected:
             return command, 0
         removed, incoming = 1, [items[start]]

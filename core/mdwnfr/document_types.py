@@ -197,4 +197,8 @@ def validate_word_record(obj: dict) -> None:
 
 
 def _locate(items: list[dict], obj_id: str) -> int:
+    # IDs are unique in a validated stream. Undo after typing and edits of
+    # the last word need no linear search through earlier columns.
+    if items and items[-1]["id"] == obj_id:
+        return len(items) - 1
     return next((i for i, item in enumerate(items) if item["id"] == obj_id), -1)
