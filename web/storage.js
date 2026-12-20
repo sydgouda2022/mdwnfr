@@ -69,6 +69,31 @@ export function countWords(items){
   return total;
  },0);
 }
+
+// Maintain the editor's derived values from the same immutable deltas that
+// drive layout. A one-word append touches only the appended record.
+export function updateDocumentIndex(index,total,before,after,change){
+ if(!change){
+  index.clear();
+  for(let i=0;i<after.length;i++)index.set(after[i].id,i);
+  return countWords(after);
+ }
+ if(change.kind==='splice'){
+  const {index:start,delete_count:removed,objects}=change;
+  const deleted=before.slice(start,start+removed);
+  for(const item of deleted)index.delete(item.id);
+  const end=removed===objects.length?start+removed:after.length;
+  for(let i=start;i<end;i++)index.set(after[i].id,i);
+  return total-countWords(deleted)+countWords(objects);
+ }
+ if(change.kind==='move'||change.kind==='relocate'){
+  const {from_index:from,to_index:to}=change;
+  for(let i=Math.min(from,to);i<=Math.max(from,to);i++)index.set(after[i].id,i);
+  return change.kind==='move'?total:total-countWords([before[from]])+countWords([after[to]]);
+ }
+ for(const {index:i} of change.updates||[])total+=countWords([after[i]])-countWords([before[i]]);
+ return total;
+}
 function previewWords(items){
  const words=[];
  function collect(arr){
