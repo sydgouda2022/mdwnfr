@@ -252,6 +252,11 @@ def register_document(obj: dict) -> dict:
 
 
 def assert_document(doc: dict, *, register_projection: bool = False) -> None:
+    validated_ids(doc, register_projection=register_projection)
+
+
+def validated_ids(doc: dict, *, register_projection: bool = False) -> set[str]:
+    """Check the whole document and retain the identities already seen by validation."""
     if not isinstance(doc, dict):
         raise DocumentError("Invalid document payload")
     if not isinstance(doc.get("id"), str) or not doc["id"] or len(doc["id"]) > 128:
@@ -339,3 +344,4 @@ def assert_document(doc: dict, *, register_projection: bool = False) -> None:
         doc.get("items"), available_height=physical_height - margins["top"] - margins["bottom"]
     )
     validate_relations(doc["items"], [] if doc.get("relations") is None else doc["relations"])
+    return ids

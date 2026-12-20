@@ -25,7 +25,7 @@ def _discard_legacy_overlays(document: dict) -> None:
     clean(document.get("items",[]))
 
 
-def handle(request: dict) -> dict:
+def handle(request: dict, *, _from_json: bool = False) -> dict:
     global _document_session, _layout_document_session, _layout_session
     name=request.get("method")
     if name=="session_close":
@@ -39,7 +39,7 @@ def handle(request: dict) -> dict:
         _discard_legacy_overlays(request["document"])
         from .figures import LANDMARKS
         from .name_rules import CATALOG
-        return {**_document_session.open(request["document"]),
+        return {**_document_session.open(request["document"], _from_json=_from_json),
                 "draft_styles": draft_styles(), "cartouche_names": CATALOG,
                 "figure_digests": {key:row[0] for key,row in LANDMARKS.items()}}
     if name=="validate_name_rules":
@@ -112,6 +112,6 @@ def handle(request: dict) -> dict:
 
 def handle_json(payload: str) -> str:
     try:
-        return json.dumps({"ok":True,**handle(json.loads(payload))},ensure_ascii=False)
+        return json.dumps({"ok":True,**handle(json.loads(payload), _from_json=True)},ensure_ascii=False)
     except (KeyError, TypeError, ValueError) as exc:
         return json.dumps({"ok":False,"error":str(exc),"type":type(exc).__name__},ensure_ascii=False)

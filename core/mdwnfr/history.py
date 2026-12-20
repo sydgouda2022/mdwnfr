@@ -26,9 +26,13 @@ def recorded_transaction(document: dict, action: dict) -> dict:
     a new one. Replay actions intentionally omit base_revision; transaction()
     checks against the actual current revision at replay time.
     """
+    return record_change(document, action, transaction(document, action))
+
+
+def record_change(document: dict, action: dict, new: dict) -> dict:
+    """Build the same reversible patches for either validated transaction path."""
     op = action.get('op')
     before = document['items']
-    new = transaction(document, action)
     after = new['items']
     if new is document:
         return {'document':new,'undo':None,'redo':None}
