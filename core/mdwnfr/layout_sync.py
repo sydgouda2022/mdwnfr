@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from .commands import DOCUMENT_PROPERTIES
 from .figures import valid_adjustment
-from .document import MAX_ATOMIC_OBJECTS, DocumentError, assert_document
+from .document import MAX_ATOMIC_OBJECTS, DocumentError, fresh_id
 from .layout import LayoutSession, _art_x, expand_compact_layout, expand_compact_page
 
 
@@ -140,14 +140,15 @@ class LayoutDocumentSession:
         self.document = None
         self.layout_session = LayoutSession(compact=True)
         self._items_by_id = {}
+        self._window = None
 
     def open(self, document: dict, metrics: dict | None = None,
              summary_only: bool = False) -> dict:
-        assert_document(document)
         # A new layout cache prevents another document's geometry being reused.
         next_session = LayoutSession(compact=True)
-        snapshot, stats = next_session.calculate(document, metrics)
+        snapshot, stats = next_session.calculate_worker_snapshot(document, metrics)
         self.document = document
+        self._window = None
         self.layout_session = next_session
         self._items_by_id = {obj["id"]: obj for obj in document["items"]}
         return {'document_id': document['id'], 'revision':document['revision'],
@@ -174,9 +175,8 @@ class LayoutDocumentSession:
             if patch.get('base_revision') != candidate['revision']:
                 raise LayoutRevisionConflict('Layout delta chain is not contiguous')
             _apply_delta_in_place(candidate, patch.get('change'), patch.get('revision'))
-        assert_document(candidate)
         # Layout failure must not advance the mirrored session or revision.
-        layout, stats = self.layout_session.calculate(candidate, metrics)
+        layout, stats = self.layout_session.calculate_worker_snapshot(candidate, metrics)
         self.document = candidate
         self._items_by_id = {obj["id"]: obj for obj in candidate["items"]}
         return {'document_id':document_id, 'revision':candidate['revision'],
@@ -186,7 +186,7 @@ class LayoutDocumentSession:
                 'sync_mode':'deltas' if changes else 'refresh', 'applied_deltas':len(changes)}
 
     def columns(self, document_id: str, revision: int, index: int,
-                start: int, limit: int) -> dict:
+                start: int, limit: int, window_token: str | None = None) -> dict:
         """Bounded page-column window for long papyrus and other large pages.
 
         This materializes ONLY the requested subset of retained column seeds.
@@ -232,15 +232,43 @@ class LayoutDocumentSession:
             dividers = [d for d in page['dividers'] if left-1e-8 <= d['x'] <= right+1e-8]
         else:
             dividers = []
+        # Optional delta against exactly one acknowledged viewport. A missed
+        # response, worker restart or new document simply sends full details.
+        # Compact word seeds omit ink, signs and symbol IDs, so compare their
+        # source records too. Objects always receive current nested content.
+        receipt = {}
+        next_window = None
+        if isinstance(window_token, str) and doc['surface'] == 'papyrus':
+            token = fresh_id()
+            old = self._window
+            context = (self.layout_session._metrics, doc['direction'], snapshot['column_width_mm'])
+            prior = old[2] if old and old[:2] == (window_token, context) else {}
+            current = {}
+            reused = []
+            for col in cols:
+                if col['kind'] != 'words':
+                    continue
+                key = col['index']
+                current[key] = (col, [self._items_by_id[p[0]] for p in col['placements']])
+                if prior.get(key) == current[key]:
+                    reused.append(key)
+            skip = set(reused)
+            cols = [c for c in cols if c['index'] not in skip]
+            receipt = {'window_token': token, 'reused_columns': reused}
+            next_window = (token, context, current)
         subpage = {'index': page['index'], 'width': page['width'],
                    'height': page['height'], 'columns': cols,
                    'dividers': dividers}
-        return {'document_id': document_id, 'revision': revision, 'start': start,
+        response = {**receipt, 'document_id': document_id, 'revision': revision, 'start': start,
                 'end': stop, 'total_columns': count,
                 'page': expand_compact_page(subpage, self._items_by_id,
                                             self.layout_session._metrics, width=snapshot['column_width_mm'],
                                             direction=doc['direction'],
                                             margins_mm=snapshot.get('margins_mm'),surface=snapshot.get('surface'))}
+
+        if next_window is not None:
+            self._window = next_window
+        return response
 
     def page(self, document_id: str, revision: int, index: int) -> dict:
         """Page geometry from the SAME committed snapshot; never retypeset."""

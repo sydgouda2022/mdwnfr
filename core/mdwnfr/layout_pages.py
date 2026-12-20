@@ -186,6 +186,9 @@ def _pack_pages(doc: dict, columns: list[dict], width: float, page_width: float,
             right_ink = divider_ink_runs(word_slots[index+1], width/2)
             spans = _intersect_ink_runs(left_ink, right_ink)
             for art in artworks:
+                if (x + divider_thickness/2 + clearance <= art['x'] or
+                        x - divider_thickness/2 - clearance >= art['x'] + art['width_mm']):
+                    continue
                 # The obstacle's actual 2D painted contour, not its square
                 # image frame, interrupts the decorative line. Apply the same
                 # same 10%-of-column gap as the text collision engine.

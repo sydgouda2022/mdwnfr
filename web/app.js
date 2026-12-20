@@ -1,7 +1,7 @@
 import {installFigureGroup} from './figure_group.mjs';
 import {checkRaster,checkBackupDepth} from './import_limits.mjs';
 import {installStripNavigation} from './keyboard_navigation.mjs';
-import {createLayoutDetailGuard} from './layout_detail.mjs';
+import {createLayoutDetailGuard,materializeWindow} from './layout_detail.mjs';
 import {save,load,list,listTrash,moveToTrash,restoreSelected,emptyTrash,markOpened,setPinned,checkName,nextUntitled,loadProfile,updateProfile,countWords} from './storage.js';
 import {createKeyboardFromData} from './vendor/hieroglyphic/keyboard_api.mjs';
 import {OTHER_SIGNS} from './keyboard_extra.mjs';
@@ -320,7 +320,7 @@ async function renderPageDetails(index){
 }
 // Papyrus is a single long page. Ask Python for a bounded column window;
 // JS computes ONLY the viewport range, never document geometry or text flow.
-let papyrusRequestFrame=0;
+let papyrusRequestFrame=0, paintedWindow=null;
 function schedulePapyrusWindow(){
  if(papyrusRequestFrame)return;
  papyrusRequestFrame=requestAnimationFrame(()=>{papyrusRequestFrame=0;renderPapyrusWindow();});
@@ -381,12 +381,17 @@ async function renderPapyrusWindow(){
  const task=(async()=>{
   // The Python server applies a strict cap; for unusually zoomed-out views,
   // request the first 256 columns and continue shifting as users scroll.
+  const previous=paintedWindow?.id===documentId ? paintedWindow : null;
   const response=await layoutRpc('layout_columns',{
-   document_id:documentId,revision,index:0,start,limit:Math.min(256,end-start)});
+   document_id:documentId,revision,index:0,start,limit:Math.min(256,end-start),
+   window_token:previous?.token||''});
   if(pageSlots[0]!==slot||!detailGuard.current(documentId,revision,generation))return;
+  // A fast scroll can overtake the worker. Never paint a superseded window.
+  if(slot.wantWindow!==windowKey){succeeded=true;return;}
+  const page=materializeWindow(response,previous);
+  paintedWindow={id:documentId,token:response.window_token,page};
   const old=slot.page;
   if(old)for(const c of old.columns)for(const p of c.placements)placementById.delete(p.id);
-  const page=response.page;
   slot.page=page;slot.windowKey=windowKey;
   for(const col of page.columns)for(const placement of col.placements)
    placementById.set(placement.id,{placement,column:col,pageIndex:0});
@@ -407,6 +412,7 @@ async function renderPapyrusWindow(){
 // One verified font determines exact glyph ink and SVG baseline coordinates.
 // Single SVG rendering path for ordinary, table, cartouche and preview glyphs.
 const renderedWordInk = new WeakMap();
+const renderedWordSvg = new WeakMap();
 function drawQuadratInk(host,quadrat,color,bold,localDirection=null){
  // Attach the compositor's temporary geometry to the rendered word only.
  // It is a view projection, never saved document data.
@@ -662,7 +668,16 @@ function paintPageContent(slot,p,shell,scope=null,registerPath=[]){
     if(!item.composition_root_id)addObjectResizeHandles(node,item,c,p);
    }else{
     if(item.heading)node.dataset.heading=item.heading;
-    drawQuadratInk(node,item.quadrat,item.color,item.bold,item.direction||direction);
+    // The worker returns the same placement only for unchanged ink and
+    // geometry. Keep fresh event handlers and selection on the new host.
+    const prior=slot&&!scope&&renderedWordSvg.get(item);
+    if(prior){
+     renderedWordInk.set(node,item.quadrat);
+     node.append(prior);
+    }else{
+     drawQuadratInk(node,item.quadrat,item.color,item.bold,item.direction||direction);
+     if(slot&&!scope)renderedWordSvg.set(item,node.lastElementChild);
+    }
    }
    paper.append(node);
   }
@@ -3156,6 +3171,7 @@ function showLibrary(){
  persistedDocumentId=null;persistedRevision=null;
  $('export-unsaved').hidden=true;
  selectedId=null;selectionAnchorId=null;selectionFocusId=null;selectedTableCell=null;editingId=null;buffer=[];doc=null;caretIndex=0;layoutCache=null;canUndo=false;canRedo=false;updateHistoryState();
+ paintedWindow=null;
  clearPageVirtualization();$('pages').replaceChildren();closePanels();showLibraryError();
  document.title='MdwNfr — Documents';
  personalEditingValue=null;
@@ -3570,6 +3586,10 @@ function refreshZoomOptions(){
  selector.value=zoomChoice;
 }
 function paint(layout){
+ if(layout.surface!=='papyrus'||!layout.pages[0]?.column_count)paintedWindow=null;
+ // Hold the visible roll until its next verified window is ready. The
+ // outgoing nodes are inert and never provide hit targets for a new edit.
+ const outgoing=paintedWindow?.id===layout.document_id&&pageSlots[0]?.shell.firstElementChild;
  zoom=resolveZoom(layout);
  clearPageVirtualization();
  const root=$('pages');
@@ -3583,6 +3603,12 @@ function paint(layout){
   const shell=document.createElement('div');shell.className='page-shell';
   shell.dataset.pageIndex=String(p.index);
   shell.style.width=mm(p.width*zoom);shell.style.height=mm(p.height*zoom);
+  if(outgoing&&p.index===0){
+   outgoing.inert=true;
+   outgoing.setAttribute('aria-hidden','true');
+   outgoing.style.pointerEvents='none';
+   shell.append(outgoing);
+  }
   pageSlots.push({summary:p,page:null,shell,pending:null,lastUsed:0});fragment.append(shell);
  }
  root.append(fragment);

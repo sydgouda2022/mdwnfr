@@ -53,7 +53,8 @@ def _layout(doc: dict, glyph_metrics: dict | None,
             previous: tuple[dict, dict, dict | None] | None,
             compact: bool = False, *, register_projection: bool = False,
             text_prefix: list[dict] | None = None, start_index: int = 0,
-            reserved_objects: dict | None = None, protect_objects: bool = True) -> tuple[dict, dict]:
+            reserved_objects: dict | None = None, protect_objects: bool = True,
+            lane_cache=None, validated=False) -> tuple[dict, dict]:
     """Object-sequence compositor.
 
     Persistent document objects know nothing about pages or columns. A single
@@ -62,7 +63,8 @@ def _layout(doc: dict, glyph_metrics: dict | None,
     same silhouette set. Column and page membership are derived projections,
     never properties of document objects.
     """
-    assert_document(doc, register_projection=register_projection)
+    if not validated:
+        assert_document(doc, register_projection=register_projection)
     metrics = glyph_metrics or {}
     surface = doc['surface']
     papyrus = surface == 'papyrus'
@@ -119,6 +121,10 @@ def _layout(doc: dict, glyph_metrics: dict | None,
     reserved = {} if priority else None
     reserved_obstacles = []
     needs_protected_reflow = False
+    # Once a protected second pass is certain, ordinary floating anchors
+    # depend on slots and other figures only. Inline names still need the
+    # preceding justified ink to decide whether to advance to another lane.
+    can_probe = priority and not any(o['type'] == 'cartouche' for o in doc['items'])
     nested_masks = {} if reserved_objects is None else dict(reserved_objects['masks'])
     obstacles = [] if reserved_objects is None else list(reserved_objects['obstacles'])
     relations = [r for r in doc.get('relations') or [] if not r.get('pending')]
@@ -170,11 +176,52 @@ def _layout(doc: dict, glyph_metrics: dict | None,
     lane_cursor = top
     warnings = []
 
+    # A pass with all figures reserved sees different ink than the pass
+    # that finds their anchors. Never share lane proofs between the two.
+    cached = building = None
+    if lane_cache is not None:
+        phase = 'reserved' if reserved_objects is not None else 'stream'
+        cached = lane_cache[0].get(phase, {})
+        building = lane_cache[1][phase] = {}
+        stats.update(replayed_lanes=0, reused_justifications=0)
+    run_start = None
+
+    def obstacles_at(index):
+        left = index * width
+        return [ob for ob in obstacles if ob[4] - gap < left + width
+                and ob[4] + ob[2] + gap > left]
+
+    def replay_lane(record):
+        nonlocal slot
+        if 'seed' in record:
+            columns.append(record['seed'])
+            word_ink_by_slot[slot] = record['ink']
+        building[slot] = record
+        slot += 1
+
+    def reuse_run(index):
+        # The first word that overflows a lane can change the grouping of
+        # its predecessor. Require that lookahead (or exact EOF) as well.
+        record = cached.get(slot)
+        if not record or 'run' not in record:
+            return 0
+        if 'seed' not in record and not (can_probe and needs_protected_reflow):
+            return 0
+        run = record['run']
+        end = index + len(run)
+        if (stream[index:end] != run or
+                (stream[end] if end < len(stream) else None) != record['next'] or
+                obstacles_at(slot) != record['nearby']):
+            return 0
+        replay_lane(record)
+        stats['replayed_lanes'] += 1
+        return len(run)
+
     def quadrat_for(item):
         signs=tuple(item['signs'])
         ratios = tuple(_shape_ratio(sign, metrics) for sign in signs)
         before = _cached_quadrat.cache_info().misses
-        shape = _cached_quadrat(signs, width, ratios,gap=gap)
+        shape = _cached_quadrat(signs, width, ratios)
         stats['composed_quadrats'] += _cached_quadrat.cache_info().misses - before
         return shape
 
@@ -245,9 +292,41 @@ def _layout(doc: dict, glyph_metrics: dict | None,
             return
         left = slot * width
         clearance = gap
-        nearby = [ob for ob in obstacles
-                  if ob[4] - clearance < left + width
-                  and ob[4] + ob[2] + clearance > left]
+        nearby = obstacles_at(slot)
+        record = None
+        if building is not None:
+            record = {'nearby': nearby}
+            if run_start is not None and (index_in_stream == len(stream)
+                                          or stream[index_in_stream]['type'] == 'word'):
+                record.update(run=stream[run_start:index_in_stream],
+                              next=stream[index_in_stream] if overflow else None)
+            else:
+                # An object event interrupted this lane. Re-evaluate the
+                # event, then reuse only the expensive justification if all
+                # natural origins, row choices, bounds and masks still agree.
+                inputs = (pending, variants.copy(), overflow, text_limit)
+                prior = cached.get(slot)
+                if (prior and prior.get('inputs') == inputs and
+                        prior['nearby'] == nearby):
+                    replay_lane(prior)
+                    stats['reused_justifications'] += 1
+                    pending = []
+                    variants.clear()
+                    lane_cursor = top
+                    return
+                record['inputs'] = inputs
+
+        if can_probe and needs_protected_reflow:
+            # These first-pass glyphs will never be painted or tested by
+            # an inline object. Keep the proven break, not a false blank
+            # column. The reserved pass still solves every ink constraint.
+            if record is not None and 'run' in record:
+                building[slot] = record
+            pending = []
+            variants.clear()
+            lane_cursor = top
+            slot += 1
+            return
 
         # A genuine jump in word origin represents artwork-separated sectors.
         # Tiny (five-decimal) serialization differences do not create sectors.
@@ -260,7 +339,6 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                 sectors[-1].append(entry)
 
         def project_sector(entries, share):
-            positioned = []
             cursor = entries[0][2]
             final_gap = entries[-1][1].flexible_gaps[-1]
             for index, (item, quadrat, original_y) in enumerate(entries):
@@ -272,9 +350,10 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                 shape = (expand_to_ink_bottom(quadrat, correction)
                          if terminal else expand_internal(quadrat, correction))
                 origin = max(original_y, cursor) if nearby else cursor
-                positioned.append((item, shape, origin, correction))
+                # A failed trial can stop at its first collision. Do not
+                # build the rest of the sector for each binary search step.
+                yield item, shape, origin, correction
                 cursor = origin + shape.height
-            return positioned
 
         def sector_safe(positioned, upper_bound):
             for item, shape, origin, _ in positioned:
@@ -369,6 +448,9 @@ def _layout(doc: dict, glyph_metrics: dict | None,
             **({'adaptive_variants':{item['id']:variants[item['id']] for item,_,_,_ in projected if item['id'] in variants}} if variants else {}),
             **({'symbol_gap_justify': True} if expanded else {}),
             **({'ink_bottom_aligned': True} if aligned else {})})
+        if record is not None:
+            record.update(seed=columns[-1], ink=word_ink_by_slot[slot])
+            building[slot] = record
         stats['computed_columns'] += 1
         pending = []
         variants.clear()
@@ -400,8 +482,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
             return cached
         lane_x=slot*width
         clearance=gap
-        nearby=[ob for ob in obstacles
-                if ob[4]-clearance<lane_x+width and ob[4]+ob[2]+clearance>lane_x]
+        nearby=obstacles_at(slot)
         allowed=free_word_starts(shape,column_left=lane_x,
             top=top,bottom=bottom,clearance=clearance,obstacles=nearby,
             ink_expansion=max((g.font_size for g in shape.signs),default=0)*.006
@@ -424,7 +505,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
         return any(a-1e-6<=origin<=b+1e-6 for a,b in word_origins(shape,item))
 
     def insert_word(item):
-        nonlocal lane_cursor,slot
+        nonlocal lane_cursor,slot,run_start
         shape=quadrat_for(item)
         if shape.height>usable_height+1e-8 and not adaptive:
             raise DocumentError('Quadrat exceeds writing height; reduce font size')
@@ -467,6 +548,8 @@ def _layout(doc: dict, glyph_metrics: dict | None,
             if chosen is not None:
                 if plan is not None:variants[item['id']]=list(plan)
                 trailing_frames.clear()
+                if building is not None and not pending:
+                    run_start = index_in_stream if lane_cursor == top else None
                 pending.append((item,chosen_shape,round(chosen,5)))
                 lane_cursor=round(chosen+chosen_shape.height,5)
                 return
@@ -488,8 +571,24 @@ def _layout(doc: dict, glyph_metrics: dict | None,
             else:
                 # A genuinely unavailable complete column: scan the next one.
                 advance_lane()
+            if cached and (skipped := reuse_run(index_in_stream)):
+                return skipped
 
     def measure(item):
+        if building is None:
+            return measure_uncached(item)
+        # Compact flow needs only outer dimensions and silhouettes. Keep the
+        # child's editable contents in its own projection, never in a lane.
+        key = ('frame', item['id'])
+        prior = cached.get(key)
+        if prior and prior[0] == item:
+            building[key] = prior
+            return prior[1]
+        frames = [(w, h, profile, None) for w, h, profile, _ in measure_uncached(item)]
+        building[key] = (item, frames)
+        return frames
+
+    def measure_uncached(item):
         kind = item['type']
         if kind in ('clipart','image'):
             limit=doc.get('_register_width_limit_mm') if register_projection and item.get('fixed_size') else None
@@ -819,13 +918,23 @@ def _layout(doc: dict, glyph_metrics: dict | None,
             # Keep pending quadrats, current slot and their natural y cursor.
             # Their column can continue once the object occupies its contour.
 
-    for item in stream[start_index:]:
+    index_in_stream = start_index
+    while index_in_stream < len(stream):
+        item = stream[index_in_stream]
         if item['id'] in linked_sources:
+            index_in_stream += 1
             continue
         if item['type']=='word':
-            insert_word(item)
+            if cached and not pending and lane_cursor == top and not trailing_frames:
+                skipped = reuse_run(index_in_stream)
+                if skipped:
+                    index_in_stream += skipped
+                    continue
+            index_in_stream += insert_word(item) or 1
         else:
+            run_start = None
             place_object(item)
+            index_in_stream += 1
     finish_lane()
     if priority and needs_protected_reflow:
         # Multi-fragment tables currently use page-continuation mechanics;
@@ -833,11 +942,14 @@ def _layout(doc: dict, glyph_metrics: dict | None,
         # established layout until continuation anchors are unified.
         if any(len(seeds)>1 for seeds in reserved.values()):
             return _layout(doc,metrics,None,compact,register_projection=register_projection,
-                           protect_objects=False)
+                           protect_objects=False, validated=True)
         result, final_stats = _layout(doc,metrics,None,compact,
             register_projection=register_projection,protect_objects=False,
+            lane_cache=lane_cache, validated=True,
             reserved_objects={'seeds':reserved,'masks':nested_masks,'obstacles':reserved_obstacles})
         final_stats['mode']='protected_object_reflow'
+        if lane_cache is not None:
+            final_stats['anchor_pass_computed_columns'] = stats['computed_columns']
         return result, final_stats
     pages = _pack_pages(doc,columns,width,page_width,page_height,capacity,compact,nested_masks)
     # The same column records are used by editing, compact rendering and print.

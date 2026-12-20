@@ -6,7 +6,7 @@ actual silhouette clearance. Every separation and column-side inset uses
 one shared gap derived as 10% of the active column width.
 """
 from __future__ import annotations
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Mapping
@@ -53,7 +53,9 @@ class Quadrat:
 
     def payload(self)->dict:
         return {'width':self.width,'height':self.height,
-                'signs':[asdict(s) for s in self.signs],
+                # SignBox fields are all scalars. Make a fresh mapping for
+                # each projected symbol without a recursive dataclass walk.
+                'signs':[vars(s).copy() for s in self.signs],
                 'rows':[list(row) for row in self.rows],
                 'flexible_gaps':list(self.flexible_gaps)}
 
@@ -199,6 +201,21 @@ def _shape_ratio(sign:str,glyph_metrics:Mapping[str,object]|None=None)->float:
             raise ValueError('Invalid requested glyph ratio')
         return ratio
     return (bounds[2]-bounds[0])/(bounds[3]-bounds[1])
+
+
+@lru_cache(maxsize=32768)
+def _cached_quadrat(spelling: tuple[str, ...], width: float,
+                    ratios: tuple[float, ...],
+                    gap: float | None = None, regroup: tuple[int,int] | None = None):
+    # Using normalized outline ratios and the shared gap in the key prevents
+    # stale geometry after either font metrics or column spacing changes.
+    return compose(list(spelling), width, dict(zip(spelling, ratios)),
+                   gap=gap,regroup=regroup)
+
+
+def compose_cached(signs, width, metrics=None):
+    """Share immutable shapes across cells, names and ordinary writing."""
+    return _cached_quadrat(tuple(signs), width, tuple(_shape_ratio(s, metrics) for s in signs))
 
 
 def compose(signs:list[str],column_width:float,

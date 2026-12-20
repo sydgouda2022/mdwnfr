@@ -13,7 +13,7 @@ from .document import (
 )
 from .geometry import writing_scale
 from .quadrat import (
-    compose,
+    _cached_quadrat as _cached_quadrat,
     gap_for_column,
     regrouping_cost,
 )
@@ -264,16 +264,6 @@ def _logical_auto_flip(owner:dict, logical_x:float, image_w:float,
     physical_x=(margins['left']+logical_x if direction=='ltr' else
                 page_w-margins['right']-logical_x-image_w)
     return _physical_auto_flip(owner,physical_x,page_w,direction,papyrus)
-
-
-@lru_cache(maxsize=32768)
-def _cached_quadrat(spelling: tuple[str, ...], width: float,
-                    ratios: tuple[float, ...],
-                    gap: float | None = None, regroup: tuple[int,int] | None = None):
-    # Using normalized outline ratios and the shared gap in the key prevents
-    # stale geometry after either font metrics or column spacing changes.
-    return compose(list(spelling), width, dict(zip(spelling, ratios)),
-                   gap=gap,regroup=regroup)
 
 
 @lru_cache(maxsize=2048)

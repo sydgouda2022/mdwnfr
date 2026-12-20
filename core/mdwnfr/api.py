@@ -94,7 +94,7 @@ def handle(request: dict) -> dict:
                                              request.get("summary_only", False))
     if name=="layout_columns":
         return _layout_document_session.columns(request["document_id"],
-            request["revision"], request["index"], request["start"], request["limit"])
+            request["revision"], request["index"], request["start"], request["limit"], request.get("window_token"))
     if name=="layout_page":
         return _layout_document_session.page(request["document_id"],
                                              request["revision"], request["index"])
