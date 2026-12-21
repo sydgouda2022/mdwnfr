@@ -78,7 +78,11 @@ async function prepareRelease() {
   return true;
 }
 
-prepareRelease().then(proceed=>proceed&&import('./app.js')).catch(error=>{
+async function boot(){
+  if(await prepareRelease())await import('./app.js');
+}
+
+boot().catch(error=>{
   const message=document.getElementById('library-error');
   message.hidden=false;message.textContent='MdwNfr could not finish loading. Reopen the app to retry. '+error.message;
   document.getElementById('library-state').textContent='Could not start';
