@@ -129,16 +129,23 @@ for(const engine of [chromium,webkit]){
    log('jump-'+fraction,await page.evaluate(()=>finishMark()));
   };
   await runOpen('first');
-  await page.waitForFunction(async()=>{
-    const {list,readLayoutPart}=await import('/storage.js');
+  const stored=await page.evaluate(async()=>{
+   const {list}=await import('/storage.js');
+   const deadline=performance.now()+25000;
+   while(performance.now()<deadline){
     const info=(await list()).find(d=>d.id==='roll-300k');
-    if(!info?.layout_bytes)return false;
-    if(!window.mapSize)window.mapSize=(await readLayoutPart(info.id,'map'))?.bytes;
-    return info.layout_bytes>window.mapSize;
-  },null,{timeout:18000}).catch(()=>{});
-  log('cached',await page.evaluate(async()=>({map:window.mapSize,bytes:(await (await import('/storage.js')).list())[0].layout_bytes})));
+    if(info?.opening_part)return {part:info.opening_part,bytes:info.layout_bytes};
+    await new Promise(resolve=>setTimeout(resolve,50));
+   }
+   return {};
+  });
+  log('cached',stored);
   await page.locator('#library').click();await card.waitFor();
   await runOpen('reopen');
+  await page.locator('#library').click();await card.waitFor();
+  await page.reload();await card.waitFor();
+  log('restartToOpenEnabled',await page.evaluate(()=>Math.round(performance.now())));
+  await runOpen('restart');
   for(const fraction of [.5,0,1,0])await scroll(fraction);
   await page.locator('.word[data-index="300099"]').waitFor();
   await page.locator('#keyboard-toggle').click();

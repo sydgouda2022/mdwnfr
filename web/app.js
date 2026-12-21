@@ -3409,10 +3409,18 @@ async function openDocument(id){
    const prefix={...entry,items:entry.items.slice(0,384)};
    preview=layoutRpc('layout',{document:prefix}).then(r=>r.layout.pages[0],()=>null);
   }
-  void Promise.all([saved||preview,artwork]).then(([page])=>{
+  const firstView=Promise.all([saved||preview,artwork]).then(([page])=>{
    if(page&&openingTicket===ticket)displayOpening(entry,page,saved?'saved':'prefix');
   }).catch(()=>{});
 
+  if(saved){
+   // Paint before cloning a large document twice on the main thread. Never
+   // hold up a background tab, a missing illustration or a failed preview.
+   await Promise.race([
+    firstView.then(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))),
+    new Promise(done=>setTimeout(done,100))
+   ]);
+  }
   // Both workers validate their own snapshot. Let them run in parallel;
   // only the editor receipt can authorize opening. Settle an early layout
   // failure here and surface it through the normal revision-checked queue.

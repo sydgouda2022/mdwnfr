@@ -17,7 +17,7 @@ async function activate(worker) {
 
 async function prepareRelease() {
   if('serviceWorker' in navigator){
-    let updateError=null;
+    let updateError=null,registration;
     try{
       // A controlled tab can prove coherence from the installed cache alone.
       // Never block that path on registration or an update-server round trip.
@@ -33,15 +33,17 @@ async function prepareRelease() {
           }
         }
       }
-      const registration=await navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'});
-      if(!registration.installing&&!registration.waiting)
+      registration=await navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'});
+      if(registration&&!registration.installing&&!registration.waiting)
         await registration.update().catch(error=>{updateError=error;});
-      await activate(registration.installing||registration.waiting||registration.active);
+      if(registration)await activate(registration.installing||registration.waiting||registration.active);
     }catch(error){updateError=error;}
     // A freshly installed worker can activate before clients.claim() has
     // assigned a controller to this tab. Never import new JS into HTML from
     // the previous release during that window.
-    if(!navigator.serviceWorker.controller){
+    // When registration is blocked there is no worker that can claim this
+    // tab. Still compare the HTML below before starting the application.
+    if(registration&&!navigator.serviceWorker.controller){
       await new Promise(resolve=>{
         if(navigator.serviceWorker.controller)return resolve();
         let finish=()=>{};

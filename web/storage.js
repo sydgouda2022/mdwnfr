@@ -184,7 +184,7 @@ export async function writeLayoutPart({id,revision,saveKey,build},part,record){
    const meta=check.result;
    if(!meta||meta.deleted_at||meta.revision!==revision||(meta.layout_key??null)!==saveKey)return;
    if(meta.layout_build!==build){
-    if(part!=='map')return;
+    if(part!=='map'&&!part.startsWith('columns:0:0:'))return;
     clearLayout(parts,id);
     meta.layout_build=build;
     meta.layout_bytes=0;
