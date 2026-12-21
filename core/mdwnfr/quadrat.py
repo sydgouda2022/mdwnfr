@@ -225,20 +225,34 @@ def compose(signs:list[str],column_width:float,
         not math.isfinite(column_width) or column_width<=0):
         raise ValueError('Nonempty signs and positive finite column width required')
     width=float(column_width)
-    bounds=glyph_geometry()
-    ink_scans=glyph_scanlines()
-    optics=glyph_optical_factors()
-    profiles=glyph_profiles()
-    ratios=[_shape_ratio(s,glyph_metrics) for s in signs]
-    natural_heights=[bounds[s][3]-bounds[s][1] for s in signs]
-    natural_extents=[max(bounds[s][2]-bounds[s][0],
-                         bounds[s][3]-bounds[s][1]) for s in signs]
-    boosts=[optics[s] for s in signs]
+    ratios=tuple(_shape_ratio(s,glyph_metrics) for s in signs)
     expected_gap=gap_for_column(width)
     gap=expected_gap if gap is None else float(gap)
     if not math.isclose(gap,expected_gap,rel_tol=1e-10,abs_tol=1e-10):
         raise ValueError('Layout gap must equal 10% of the active column width')
 
+    return _select_rows(tuple(signs),width,ratios,gap,regroup)
+
+
+@lru_cache(maxsize=8192)
+def _pair_advance(first, second, w1, h1, w2, h2, gap):
+    # Glyphs use the pinned ink catalogue. Equal pairs can recur in many
+    # spellings, but even a small change in dimensions requires a new scan.
+    scans=glyph_scanlines()
+    return _silhouette_advance(scans[first],scans[second],w1,h1,w2,h2,gap)
+
+
+@lru_cache(maxsize=1024)
+def _row_options(signs, width, ratios, gap):
+    """Measure each legal row once, independently of the requested break."""
+    bounds=glyph_geometry()
+    ink_scans=glyph_scanlines()
+    optics=glyph_optical_factors()
+    profiles=glyph_profiles()
+    natural_heights=[bounds[s][3]-bounds[s][1] for s in signs]
+    natural_extents=[max(bounds[s][2]-bounds[s][0],
+                         bounds[s][3]-bounds[s][1]) for s in signs]
+    boosts=[optics[s] for s in signs]
     # Keep the existing optically corrected standalone presentation.
     # Small signs are permitted to stand alone and grow proportionally.
     def single_dimensions(i:int)->tuple[float,float]:
@@ -250,7 +264,6 @@ def compose(signs:list[str],column_width:float,
 
     # (height, ((sign-index, x, y, width, height), ...)).
     # All returned coordinates are local to the row and preserve glyph ratios.
-    @lru_cache(maxsize=None)
     def horizontal(i:int):
         if i+1>=len(signs):
             return None
@@ -275,9 +288,7 @@ def compose(signs:list[str],column_width:float,
         def fit(factor:float):
             h1,h2=(natural_heights[j]*factor for j in indices)
             w1,w2=(ratios[j]*h for j,h in zip(indices,(h1,h2)))
-            advance=_silhouette_advance(ink_scans[signs[i]],
-                                        ink_scans[signs[i+1]],
-                                        w1,h1,w2,h2,gap)
+            advance=_pair_advance(signs[i],signs[i+1],w1,h1,w2,h2,gap)
             left=min(0.0,advance)
             right=max(w1,advance+w2)
             occupied=right-left
@@ -300,7 +311,6 @@ def compose(signs:list[str],column_width:float,
         shift=gap+(usable_width-occupied)/2
         return height,tuple((j,x+shift,y,w,h) for j,x,y,w,h in placements)
 
-    @lru_cache(maxsize=None)
     def vertical_pair(i:int):
         """Stack two low/compact signs in one quadrat, preserving their ratios."""
         if i+1>=len(signs):
@@ -340,7 +350,6 @@ def compose(signs:list[str],column_width:float,
         return result
 
 
-    @lru_cache(maxsize=None)
     def overlay_pair(i:int):
         # V71 has the attested alternate D36 overlaid with V28. Do not
         # infer superimposition from shape alone for arbitrary spellings.
@@ -352,7 +361,6 @@ def compose(signs:list[str],column_width:float,
         return height,tuple((j,(width-w)/2,(height-h)/2,w,h)
                             for j,(w,h) in zip(pair,dimensions))
 
-    @lru_cache(maxsize=None)
     def corner_insertion(i:int):
         # Unicode chapter 11 examples, coordinates in the unmirrored font.
         # Reserve the guest's whole rectangle and one standard gap on both
@@ -384,7 +392,6 @@ def compose(signs:list[str],column_width:float,
                 return host_h,((i,x0,0,host_w,host_h),(i+1,x0+x,y,w,h))
         return None
 
-    @lru_cache(maxsize=None)
     def small_grid(i:int,count:int):
         """Place three or four compact signs in deterministic 2x2 tabulation."""
         if count not in (3,4) or i+count>len(signs):
@@ -410,7 +417,6 @@ def compose(signs:list[str],column_width:float,
             boxes.append((j,x,y,w,h))
         return target,tuple(boxes)
 
-    @lru_cache(maxsize=None)
     def tall_stack(i:int):
         if i+2>=len(signs):
             return None
@@ -511,25 +517,32 @@ def compose(signs:list[str],column_width:float,
             area+=w*h*coverage
         return area
 
+    choices=[]
+    for i in range(len(signs)):
+        w,h=single_dimensions(i)
+        rows=((1,(h,((i,(width-w)/2,0.0,w,h),))),
+              (2,horizontal(i)), (2,vertical_pair(i)),
+              (3,small_grid(i,3)), (4,small_grid(i,4)),
+              (3,tall_stack(i)), (2,overlay_pair(i)), (2,corner_insertion(i)))
+        choices.append(tuple((mode,length,layout,visible_ink_area(layout[1]))
+                             for mode,(length,layout) in enumerate(rows)
+                             if layout is not None))
+    return tuple(choices)
+
+
+def _select_rows(signs,width,ratios,gap,regroup):
+    bounds=glyph_geometry()
+    options=_row_options(signs,width,ratios,gap)
+
     @lru_cache(maxsize=None)
     def choose(index:int):
         if index==len(signs):
             return (0,0.0,0.0,(),())
         possibilities=[]
-        for mode,(length,layout) in enumerate((
-            (1,(single_dimensions(index)[1],
-                ((index,(width-single_dimensions(index)[0])/2,0.0,
-                  *single_dimensions(index)),))),
-            (2,horizontal(index)),
-            (2,vertical_pair(index)),
-            (3,small_grid(index,3)),
-            (4,small_grid(index,4)),
-            (3,tall_stack(index)),
-            (2,overlay_pair(index)),
-            (2,corner_insertion(index)))):
-            if layout is None:
-                continue
-            if mode == 1 and corner_insertion(index) is not None and regroup is None:
+        for mode,length,layout,ink_area in options[index]:
+            # An attested corner insertion takes priority over a horizontal
+            # pair in the natural layout. Regrouping can request either.
+            if mode==1 and regroup is None and any(row[0]==7 for row in options[index]):
                 continue
             if regroup is not None:
                 at,selected=regroup
@@ -539,7 +552,7 @@ def compose(signs:list[str],column_width:float,
             tail=choose(index+length)
             if tail is None:continue
             nrows,remaining,area,rows,placements=tail
-            total_area=visible_ink_area(placed)+area
+            total_area=ink_area+area
             total_height=row_height+gap+remaining
             possibilities.append((nrows+1,total_height,total_area,
                                   ((tuple(range(index,index+length))),)+rows,
@@ -562,7 +575,8 @@ def compose(signs:list[str],column_width:float,
     y=0.0
     for row_indices,(row_height,positions),row_gap in zip(rows,layouts,gaps):
         front = None
-        if len(row_indices)==2 and overlay_pair(row_indices[0]) == (row_height,positions):
+        if len(row_indices)==2 and any(mode==6 and row==(row_height,positions)
+                                       for mode,_,row,_ in options[row_indices[0]]):
             front = max(row_indices,key=lambda j:glyph_categories()[signs[j]])
         for index,x,dy,w,h in positions:
             ink_y=y+dy

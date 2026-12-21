@@ -49,6 +49,76 @@ from .stage import aligned_top
 from .tables import TableError, paginate_table, typeset_table
 
 
+def _sector_trials(entries, obstacles, left, top, bottom, gap, bound):
+    """Reuse the vertical free intervals for all spacing trials in a sector.
+
+    Justification translates each row vertically. Its horizontal ink footprint
+    never changes. Sample the exact same masks once, and fall back to the
+    rounded projection for any trial touching a clearance tolerance.
+    """
+    if not obstacles:
+        # With no jumps each eligible sign adds one share before the last
+        # row. Rounded per-word corrections can differ by 5e-11 mm each.
+        final = entries[-1][1]
+        natural_end = (entries[0][2] + sum(q.height for _, q, _ in entries[:-1])
+                       + max(g.y + g.height for g in final.signs))
+        count = sum(len(q.signs) for _, q, _ in entries)
+        eligible = count - len(final.rows[-1])
+        guard = 1e-9 * (1 + count)
+
+        def clear_trial(share):
+            difference = natural_end + share * eligible - (bound + 1e-5)
+            return difference < 0 if abs(difference) > guard else None
+
+        return clear_trial
+
+    words = []
+    signs = 0
+    for item, shape, original_y in entries:
+        bold = max(g.font_size for g in shape.signs) * .006 if item.get('bold') else 0.
+        offsets = []
+        prior = 0
+        for row in shape.rows:
+            for j in row:
+                glyph = shape.signs[j]
+                x = left + glyph.x
+                for aid, mask, w, h, ox, flip, oy in obstacles:
+                    free = free_sectors(aid, mask=mask, image_width=w, image_height=h,
+                                        x_offset=ox, slot_left=x, slot_right=x + glyph.width,
+                                        top=top, bottom=bottom, clearance=gap + bold,
+                                        flip=flip, image_top=oy)
+                    intervals = [(a - glyph.y, min(b, bottom - bold, bound)
+                                  - glyph.y - glyph.height) for a, b in free]
+                    offsets.append((prior, intervals))
+            prior += len(row)
+        words.append((original_y, shape.height, prior, offsets))
+        signs += prior
+
+    # The exact test admits 1e-5 mm at the boundary. Include its full
+    # tolerance plus a guard for ten-decimal spacing and accumulation.
+    guard = 1.01e-5 + 1e-9 * signs
+
+    def trial(share):
+        cursor = words[0][0]
+        uncertain = False
+        for start, height, count, offsets in words:
+            y = max(start, cursor)
+            for prior, intervals in offsets:
+                position = y + prior * share
+                for a, b in intervals:
+                    if a - guard <= position <= b + guard:
+                        # A row at the paper's top cannot move upwards.
+                        if (position <= a + guard and a > top) or position >= b - guard:
+                            uncertain = True
+                        break
+                else:
+                    return False
+            cursor = y + height + count * share
+        return None if uncertain else True
+
+    return trial
+
+
 def _layout(doc: dict, glyph_metrics: dict | None,
             previous: tuple[dict, dict, dict | None] | None,
             compact: bool = False, *, register_projection: bool = False,
@@ -167,6 +237,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
     # Legal ink origins depend on the current obstacle set, slot and spelling,
     # not the advancing word cursor. Reuse them across repeated words.
     origin_cache = {}
+    word_shapes = {}
     slot = len(columns)  # restart only at certified complete text-only lanes
     pending = []             # (object, quadrat, y) in one reading-order lane
     trailing_frames = []     # (column seed, obstacle index) since last word
@@ -219,10 +290,15 @@ def _layout(doc: dict, glyph_metrics: dict | None,
 
     def quadrat_for(item):
         signs=tuple(item['signs'])
+        if signs in word_shapes:
+            return word_shapes[signs]
         ratios = tuple(_shape_ratio(sign, metrics) for sign in signs)
         before = _cached_quadrat.cache_info().misses
         shape = _cached_quadrat(signs, width, ratios)
         stats['composed_quadrats'] += _cached_quadrat.cache_info().misses - before
+        if len(word_shapes)>=4096:
+            word_shapes.clear()
+        word_shapes[signs]=shape
         return shape
 
     def clear_page():
@@ -387,14 +463,25 @@ def _layout(doc: dict, glyph_metrics: dict | None,
             # A completed column is justified to its legal lower boundary.
             # Preserve glyph sizes and constrain expansion by the same
             # silhouette checks; the final incomplete lane stays natural.
+            trial = (_sector_trials(entries, nearby, left, top, bottom, gap, bound)
+                     if not nearby and target > 0 else None)
+
+            def fits(amount):
+                decision = trial(amount) if trial is not None else None
+                if decision is None:
+                    return sector_safe(project_sector(entries, amount), bound)
+                return decision
+
             share = target
-            if share > 0 and not sector_safe(project_sector(entries, share), bound):
+            if share > 0 and not fits(share):
                 # Artwork collision can be nonuniform by height. Find the
                 # first legal limit without making the whole column rigid.
+                if nearby:
+                    trial = _sector_trials(entries, nearby, left, top, bottom, gap, bound)
                 lo, hi = 0.0, share
                 for _ in range(24):
                     mid = (lo + hi) / 2
-                    if sector_safe(project_sector(entries, mid), bound):
+                    if fits(mid):
                         lo = mid
                     else:
                         hi = mid
@@ -476,10 +563,12 @@ def _layout(doc: dict, glyph_metrics: dict | None,
     def word_origins(shape,item):
         """Legal ink origins reused until the obstacle field changes."""
         bold=bool(item.get('bold',False))
-        key=(slot,shape,bold)
+        # With no obstacles the same shape has identical limits in every
+        # lane. Keep the shape alive while using its identity as a fast key.
+        key=(slot if obstacles else None,id(shape),bold)
         cached=origin_cache.get(key)
         if cached is not None:
-            return cached
+            return cached[1]
         lane_x=slot*width
         clearance=gap
         nearby=obstacles_at(slot)
@@ -489,7 +578,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                           if bold else 0)
         if len(origin_cache)>=1024:
             origin_cache.clear()
-        origin_cache[key]=allowed
+        origin_cache[key]=(shape,allowed)
         return allowed
 
     def alternatives(item):

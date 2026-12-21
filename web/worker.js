@@ -14,22 +14,36 @@ async function boot() {
     const meta=await response.json();
     if (meta.pyodide_version!=='0.27.8' || !meta.offline_ready)
       throw new Error('The installed Python 3.12 runtime is incomplete');
-    const {loadPyodide}=await import(LOCAL+'pyodide.mjs');
-    const pyodide=await loadPyodide({indexURL:LOCAL});
-    const pythonVersion=pyodide.runPython('import sys; sys.version.split()[0]');
-    if (!pythonVersion.startsWith('3.12.')) {
-      throw new Error('Wrong browser Python runtime: expected 3.12, found '+pythonVersion);
-    }
     if (!Array.isArray(meta.python_files) || !meta.python_files.includes('api.py'))
       throw new Error('Missing editor module inventory');
     for (const name of meta.python_files) {
       if (typeof name !== 'string' || !/^(?:[a-zA-Z_]\w*\/)*[a-zA-Z_]\w*\.(?:py|json)$/.test(name))
         throw new Error('Invalid editor module path');
-      const file=await fetch('/core/mdwnfr/'+name,{cache:'force-cache'});
-      if (!file.ok) throw new Error('Cannot load editor file '+name);
+    }
+    // Fetch the verified inventory alongside WASM startup. Bound concurrency
+    // so a cold offline installation still has room for fonts and UI assets.
+    const files=new Array(meta.python_files.length);
+    let next=0;
+    async function fetchFiles(){
+      while(next<files.length){
+        const index=next++,name=meta.python_files[index];
+        const file=await fetch('/core/mdwnfr/'+name,{cache:'force-cache'});
+        if (!file.ok) throw new Error('Cannot load editor file '+name);
+        files[index]=new Uint8Array(await file.arrayBuffer());
+      }
+    }
+    const [pyodide]=await Promise.all([
+      import(LOCAL+'pyodide.mjs').then(({loadPyodide})=>loadPyodide({indexURL:LOCAL})),
+      ...Array.from({length:6},fetchFiles)
+    ]);
+    const pythonVersion=pyodide.runPython('import sys; sys.version.split()[0]');
+    if (!pythonVersion.startsWith('3.12.')) {
+      throw new Error('Wrong browser Python runtime: expected 3.12, found '+pythonVersion);
+    }
+    for (const [index,name] of meta.python_files.entries()) {
       const target='/home/pyodide/mdwnfr/'+name;
       pyodide.FS.mkdirTree(target.slice(0,target.lastIndexOf('/')));
-      pyodide.FS.writeFile(target,await file.text());
+      pyodide.FS.writeFile(target,files[index]);
     }
     // Dictionary prediction runs in the independent headless keyboard worker.
     pyodide.runPython("import sys;sys.path.insert(0, '/home/pyodide')");

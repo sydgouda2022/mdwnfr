@@ -14,6 +14,7 @@ from .document import (
 from .geometry import writing_scale
 from .quadrat import (
     _cached_quadrat as _cached_quadrat,
+    _row_options,
     gap_for_column,
     regrouping_cost,
 )
@@ -276,10 +277,11 @@ def _adaptive_candidates(spelling, width, ratios):
     starts=sorted({j for row in natural.rows for j in (row[0],row[-1])})
     if len(starts)>10:starts=starts[:5]+starts[-5:]
     seen={natural};options=[]
+    rows=_row_options(spelling,width,ratios,gap_for_column(width))
     for i in starts:
-        for mode in range(6):
-            try:shape=_cached_quadrat(spelling,width,ratios,regroup=(i,mode))
-            except ValueError:continue
+        for mode,_,_,_ in rows[i]:
+            if mode>=6:continue
+            shape=_cached_quadrat(spelling,width,ratios,regroup=(i,mode))
             if shape in seen:continue
             seen.add(shape)
             cost=regrouping_cost(natural,shape)

@@ -19,7 +19,7 @@ const numerals=[...('𓏺𓏻𓏼𓏽𓏾𓏿𓐀𓐁𓐂')].map((sign,i)=>({sig
  {sign:'𓂭',value:'10,000'},{sign:'𓆐',value:'100,000'},{sign:'𓁨',value:'1,000,000'}]);
 const worker=new Worker('/worker.js',{type:'module'});
 // Separate Python layout worker: lengthy reflow never blocks document edits.
-// Created lazily by the browser on first layout job; it loads no lexicon.
+// Warm the runtime for a populated library without opening any document.
 let layoutWorker=null,layoutRestarts=0,layoutIdleTimer=null;
 function releaseLayoutWorker(){
  if(layoutIdleTimer!==null){clearTimeout(layoutIdleTimer);layoutIdleTimer=null;}
@@ -3225,7 +3225,8 @@ worker.onmessage=async ev=>{
 worker.onerror=e=>{ready=false;setLibraryBusy(true);showLibraryError('Python runtime error: '+e.message);status('Python runtime unavailable',true);};
 function handleLayoutMessage(ev){
  const m=ev.data;
- if(m.type==='ready')return;
+ if(m.type==='ready'){scheduleLayoutIdle();return;}
+ if(m.type==='fatal'&&!layoutPending.size&&!doc){releaseLayoutWorker();return;}
  if(m.type==='fatal'){handleLayoutError({message:m.error});return;}
  if(m.id!==undefined&&layoutPending.has(m.id)){
   const {resolve,reject}=layoutPending.get(m.id);layoutPending.delete(m.id);
@@ -3312,16 +3313,28 @@ async function initialize(){
   if(!Array.isArray(writingProfile.personal_entries)) writingProfile.personal_entries=[];
   // No implicit 'Untitled' document, and no last-document auto-open.
   await renderDocList();
- }catch(e){showLibraryError('Unable to load the documents library: '+e.message);status(String(e.message),true);}
+ }catch(e){showLibraryError('Unable to load the documents library: '+e.message);status(String(e.message),true);return;}
+ if(!document.hidden&&!layoutWorker&&!doc&&$('doc-list').querySelector('.document-open')){
+  // An optional warmup must never block library access or a later retry.
+  try{getLayoutWorker().postMessage({method:'boot'});}
+  catch{releaseLayoutWorker();}
+ }
 }
 async function openDocument(id){
  if(libraryBusy||!ready)return;
  setLibraryBusy(true);showLibraryError();
  try{
   const entry=await load(id);
-  if(entry&&unembeddedArtwork(entry.items).size)await ensureArtworkCatalog();
   if(!entry)throw new Error('Document not found. It may have been deleted.');
-  const opened=await rpc('session_open',{document:entry});
+  // Both workers validate their own snapshot. Let them run in parallel;
+  // only the editor receipt can authorize opening. Settle an early layout
+  // failure here and surface it through the normal revision-checked queue.
+  const initialLayout=layoutRpc('layout_open',{document:entry,summary_only:true})
+   .then(result=>({result}),error=>({error}));
+  const [opened]=await Promise.all([
+   rpc('session_open',{document:entry}),
+   unembeddedArtwork(entry.items).size?ensureArtworkCatalog():null
+  ]);
   figureDigests=opened.figure_digests;
   draftStyles=opened.draft_styles;
   nameCatalog=opened.cartouche_names||{};
@@ -3334,9 +3347,11 @@ async function openDocument(id){
   showEditor();alignInitialWritingSurface=true;refreshZoomOptions();setUiFromDoc();drawKeys();renderComposer();
   // An editor can close while its first layout is still running. Start the
   // recency write now, so the next library read can't overtake it.
-  void reflow();
+  void reflow(initialLayout);
   await markOpened(id);
  }catch(e){
+  // A failed artwork load may race a successful editor session.
+  if(!doc&&ready)void rpc('session_close').catch(()=>{});
   showLibrary();showLibraryError('Unable to open document: '+e.message);
   status('Could not open document',true);
  }finally{setLibraryBusy(false);}
@@ -3577,9 +3592,9 @@ $('redo').onclick=()=>replayHistory('redo');
 // Only one geometry calculation is queued at a time. Edits stay on the
 // independent document worker and new revisions replace obsolete queued jobs.
 // The renderer never sees a half-computed layout.
-function reflow(){
+function reflow(initialLayout=null){
  if(!doc || editorScreen.hidden)return Promise.resolve();
- const request={version:++layoutVersion,snapshot:doc};
+ const request={version:++layoutVersion,snapshot:doc,initialLayout};
  queuedLayout=request;
  return pumpLayoutQueue();
 }
@@ -3588,9 +3603,15 @@ async function pumpLayoutQueue(){
  layoutInFlight=true;
  try{
   while(queuedLayout){
-   const {version,snapshot}=queuedLayout;queuedLayout=null;
+   const {version,snapshot,initialLayout}=queuedLayout;queuedLayout=null;
    try{
-    const outcome=await sendLayoutRequest(snapshot);
+    let outcome;
+    if(initialLayout){
+     const {result,error}=await initialLayout;
+     if(error)throw error;
+     outcome=result;
+     recordLayoutReceipt(outcome,snapshot.id);
+    }else outcome=await sendLayoutRequest(snapshot);
     if(version!==layoutVersion||!doc||snapshot.id!==doc.id||
        snapshot.revision!==doc.revision||editorScreen.hidden)continue;
     layoutCache=outcome.layout;paint(outcome.layout);layoutRestarts=0;
