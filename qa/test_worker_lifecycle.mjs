@@ -62,8 +62,8 @@ for(const engine of [chromium,webkit]){
   await create.click();
   await check(0);
   await back();
-  const first=page.getByRole('button',{name:'Open Untitled',exact:true});
-  const second=page.getByRole('button',{name:'Open Untitled 2',exact:true});
+  const first=page.getByRole('button',{name:'Open 𓏛 𓏺',exact:true});
+  const second=page.getByRole('button',{name:'Open 𓏛 𓏻',exact:true});
   await first.click();
   await check(1);
   assert.equal(await page.evaluate(()=>window.starts),1,'Switching reuses one idle worker');

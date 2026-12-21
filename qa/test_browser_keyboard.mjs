@@ -299,11 +299,11 @@ try{
       }));
     }finally{db.close();}
   });
-    if(snapshot.some(doc=>doc.name==='Untitled'&&doc.tables.length===2))break;
+    if(snapshot.some(doc=>doc.name==='𓏛 𓏺'&&doc.tables.length===2))break;
     await page.waitForTimeout(200);
   }
   console.log('TABLE_DB_DIAGNOSTICS',JSON.stringify(snapshot));
-  const tables=snapshot.find(doc=>doc.name==='Untitled'&&doc.tables.length===2)?.tables||[];
+  const tables=snapshot.find(doc=>doc.name==='𓏛 𓏺'&&doc.tables.length===2)?.tables||[];
   assert.equal(tables.length,2,'Both existing and configured tables persist');
   assert.equal(tables.at(-1).rows,3);
   assert.equal(tables.at(-1).cols,4);

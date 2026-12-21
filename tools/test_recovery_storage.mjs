@@ -226,7 +226,7 @@ assert.equal((await list()).find(x=>x.id==='d1').last_opened_at,opened);
 await moveToTrash('d4',1);await emptyTrash(await listTrash());
 assert.equal(await load('d4'),undefined);
 assert.equal((await listTrash()).length,0);
-assert.equal(await nextUntitled(),'Untitled');
+assert.equal(await nextUntitled(),'𓏛 𓏺');
 const atSeven={...identity,revision:7,saveKey:(await loadForEditor('d1')).saveKey};
 assert.equal(await writeLayoutPart(atSeven,'map',part),true);
 await moveToTrash('d3',4);
