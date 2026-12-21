@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import {chromium,webkit} from 'playwright';
 import {exercise} from './engines.mjs';
 
+const wordCount=Number(process.env.MDWNFR_LARGE_WORDS||10000);
+assert.ok(Number.isSafeInteger(wordCount)&&wordCount>=10000);
+
 for(const engine of [chromium,webkit]){
  if(!exercise(engine))continue;
  const browser=await engine.launch({headless:true});
@@ -50,14 +53,14 @@ for(const engine of [chromium,webkit]){
   });
   await page.goto('http://127.0.0.1:8123/');
   await page.waitForFunction(()=>!document.querySelector('#create-document').disabled);
-  await page.evaluate(async()=>{
+  await page.evaluate(async(wordCount)=>{
    const {save}=await import('/storage.js');
-   const items=Array.from({length:10000},(_,i)=>({
+   const items=Array.from({length:wordCount},(_,i)=>({
     type:'word',id:'w'+i,signs:['𓅓'],symbol_ids:['g'+i],color:'#192433',bold:false,lexicon_ref:null
    }));
    await save({schema:1,id:'long',revision:0,name:'Long roll',direction:'rtl',surface:'papyrus',
     font_size_pt:10,papyrus_height_mm:300,margins_mm:{top:18,bottom:18,left:18,right:18},items},null);
-  });
+  },wordCount);
   await page.reload();
   const open=page.getByRole('button',{name:'Open Long roll',exact:true,disabled:false});
   await open.waitFor();
@@ -72,12 +75,12 @@ for(const engine of [chromium,webkit]){
     return {ms:Math.round(performance.now()-window.start),visible:document.querySelectorAll('.paper .word').length,
      calls:window.calls,replies:window.replies,words:document.querySelector('#wordcount').textContent};
    });
-   assert.equal(result.words,'10000 words');
+   assert.equal(result.words,`${wordCount} words`);
    const preview=await page.evaluate(()=>window.preview);
-   assert.ok(preview&&!preview.inert&&preview.count>0&&preview.count<10000,JSON.stringify(preview));
+   assert.ok(preview&&!preview.inert&&preview.count>0&&preview.count<wordCount,JSON.stringify(preview));
    assert.equal(preview.mode,kind==='first'?'prefix':'saved');
    assert.equal(await page.locator('.opening-view').count(),0);
-   assert.ok(result.visible>0&&result.visible<10000);
+   assert.ok(result.visible>0&&result.visible<wordCount);
    for(const method of ['session_open','layout_open']){
     assert.equal(result.calls.filter(call=>call===method).length,1);
    }
@@ -94,7 +97,7 @@ for(const engine of [chromium,webkit]){
     assert.ok(result.replies.includes('saved_layout'),JSON.stringify(result.replies));
     assert.ok(result.replies.includes('saved_drawing'),JSON.stringify(result.replies));
    }
-   console.log(engine.name(),kind,'10000 words to first viewport',result.ms,'ms',result.visible,'mounted');
+   console.log(engine.name(),kind,`${wordCount} words to first viewport`,result.ms,'ms',result.visible,'mounted');
    await page.locator('#library').click();
    await open.waitFor();
    if(kind==='reopen'){await page.reload();await open.waitFor();}
@@ -156,7 +159,7 @@ for(const engine of [chromium,webkit]){
    const d=await (await import('/storage.js')).load('long');
    return [d.revision,d.items.length,d.items[0].signs.join(''),d.items.at(-1).id];
   });
-  assert.deepEqual(stored,[3,10000,signs,'w9999']);
+  assert.deepEqual(stored,[3,wordCount,signs,'w'+(wordCount-1)]);
   await open.click();
   await page.waitForFunction(value=>document.querySelector('#pages .word[data-id="w0"]')?.getAttribute('aria-label')==='Word '+value,signs);
   console.log(engine.name(),'PASS edit during validation, undo/redo during layout, save and reopen');
