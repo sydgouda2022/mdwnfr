@@ -60,7 +60,7 @@ const functions=[...app.matchAll(/(?:^|\n)(?:async )?function ([A-Za-z_$][\w$]*)
 assert.equal(new Set(functions).size,functions.length,'Duplicate editor function implementation');
 const rpc=[...api.matchAll(/name=="([a-z_]+)"/g)].map(m=>m[1]);
 assert.deepEqual(new Set(rpc),new Set([
- 'new','papyrus_grid','transact','session_open','session_close','session_edit','session_history','layout',
+ 'new','papyrus_grid','transact','session_open','session_close','session_edit','session_section','session_history','layout',
  'layout_checkpoint','layout_resume','layout_open','layout_sync','layout_columns','layout_page','import_document','word_xml','convert_document','print_layout','portable_document','validate_name_rules'
 ]),'A new or retired Python RPC route must be deliberately reviewed');
 // Only the layout worker's own cache may request these Python operations.

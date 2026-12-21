@@ -982,10 +982,8 @@ button:disabled{opacity:.42;cursor:not-allowed}
 #nested-keyboard-actions button:disabled{display:none}
 #cell-tools button{flex:none;white-space:nowrap}
 
-/* The first section remains readable while the full layout is validated. */
-.opening-view{position:absolute;inset:0;z-index:25;background:var(--bg);overflow:hidden;pointer-events:auto}
-.library-screen>.opening-view{top:calc(78px + env(safe-area-inset-top))}
-.opening-scroll{position:absolute;inset:0;overflow:auto;overscroll-behavior:contain;display:flex;align-items:flex-start;padding:20px 20px 52px}
-.opening-scroll .page-shell{overflow:hidden;margin:auto}
-.opening-label{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);padding:7px 15px;border-radius:16px;background:#102d51;color:white;white-space:nowrap;font:500 13px system-ui;pointer-events:none}
+/* Editable first section. Retain the normal paper, controls and keyboard. */
+.opening-view{overflow:hidden}
+.editor-screen[data-opening] .subtitle{font-size:0}
+.editor-screen[data-opening] .subtitle::after{content:"Loading remaining columns…";font:11px system-ui}
 @media print{.opening-view{display:none!important}}
