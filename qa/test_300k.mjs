@@ -75,10 +75,14 @@ for(const engine of [chromium,webkit]){
     }
     postMessage(m,...rest){
      if(m.id!==undefined)this.work.set(m.id,[m.method,performance.now()]);
-     return super.postMessage(m,...rest);
+     const started=performance.now();
+     const res=super.postMessage(m,...rest);
+     if(window.steps&&['layout_open','session_open'].includes(m.method))
+      steps.push([m.method,Math.round(started-t0),Math.round(performance.now()-t0)]);
+     return res;
     }
    };
-   window.startMark=()=>{window.metrics=[];window.t0=performance.now()};
+   window.startMark=()=>{window.steps=[];window.metrics=[];window.t0=performance.now()};
    window.finishMark=async()=>{
     await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
     const nodes=document.querySelectorAll('.paper .word');
@@ -102,18 +106,29 @@ for(const engine of [chromium,webkit]){
    await card.evaluate(b=>{startMark();b.click()});
    await page.waitForFunction(()=>document.querySelector('.opening-view .word[data-index="1"]'));
    const info=await page.evaluate(async()=>{
+    // A user cannot tap the next control until the browser presents it.
+    async function painted(name){
+     const t=performance.now();
+     const first=await new Promise(r=>requestAnimationFrame(()=>r(performance.now())));
+     await new Promise(r=>requestAnimationFrame(r));
+     steps.push([name,Math.round(t-t0),Math.round(first-t0),Math.round(performance.now()-t0)]);
+    }
     const host=document.querySelector('.opening-view');
     const word=host.querySelector('.word[data-index="1"]');
     const before=word.getAttribute('aria-label').slice(5);
     const mode=host.dataset.mode;
     const box=word.getBoundingClientRect();
     if(host.inert||!box.width||box.right<0||box.left>=innerWidth)throw Error('Word not interactive');
+    await painted('paper');
     word.click();
+    await painted('menu');
     if(!word.classList.contains('selected'))throw Error('Word not selected');
     document.querySelector('#word-action-edit').click();
+    await painted('keyboard');
     const key=document.querySelector('#keys .key');
     key.click();
     const now=performance.now();
+    await painted('spelling');
     const choice=document.querySelector('#suggestions .user-choice');
     if(!choice||document.querySelector('#keyboard-panel').hidden)throw Error('No active keyboard');
     const after=choice.querySelector('.facing-sequence').textContent;
@@ -125,7 +140,7 @@ for(const engine of [chromium,webkit]){
     if(ink?.textContent!==after||getComputedStyle(word.querySelector('svg')).visibility!=='hidden')
      throw Error('Missing inline pending spelling');
     const inlineMs=Math.round(performance.now()-tap);
-    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    await painted('pending');
     const rect=ink.getBoundingClientRect(),area=document.querySelector('#canvas-area').getBoundingClientRect();
     const keyboard=document.querySelector('#keyboard-panel').getBoundingClientRect();
     const visible=ink.isConnected&&rect.width>0&&rect.height>0&&rect.right>area.left&&rect.left<area.right&&
@@ -136,6 +151,7 @@ for(const engine of [chromium,webkit]){
      beforeValidation:!window.metrics.some(m=>m.op==='session_open'),
      bounds:[rect.x,rect.y,rect.width,rect.height,keyboard.top,area.top,area.bottom]};
    });
+   log(stage+'Steps',await page.evaluate(()=>steps));
    log(stage+'Input',info);
    assert.ok(info.visible&&info.beforeValidation,JSON.stringify(info));
    if(expected)assert.equal(info.before,expected);
