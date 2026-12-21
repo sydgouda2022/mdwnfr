@@ -26,59 +26,79 @@ export async function filterLibrary(entries,query){
  }
 }
 
-// The library reuses the editor's sign inventory, with a device keyboard
-// switch for imported filenames. Typing never routes into an open document.
-export function libraryInput(value,rename,draw){
- const dialog=$('library-input'),field=$('library-query');
- const title=rename?'Rename document':'Search names and content';
- dialog.setAttribute('aria-label',title);field.setAttribute('aria-label',title);
- dialog.returnValue='';field.value=value;field.inputMode='none';
- field.required=rename;
- function replace(text){
-  field.setRangeText(text,field.selectionStart,field.selectionEnd,'end');
-  field.focus({preventScroll:true});
- }
- function keys(group){
-  const host=$('library-keys');
-  host.hidden=false;
-  field.inputMode='none';
-  for(const tab of $('library-groups').querySelectorAll('[data-group]'))
-   tab.setAttribute('aria-pressed',String(tab.dataset.group===group));
-  draw(host,group,Math.max(5,Math.floor((dialog.clientWidth-28)/50)),replace);
-  host.scrollTop=0;
- }
- $('library-erase').onclick=()=>{
-  if(field.selectionStart===field.selectionEnd){
-   const end=field.selectionStart;
-   const last=Array.from(field.value.slice(0,end)).at(-1);
-   if(last)field.setSelectionRange(end-last.length,end);
-  }
-  replace('');
+// The actual editor keyboard is temporarily hosted in the top-layer dialog.
+// The field owns its draft. A suggestion replaces only the active word.
+export function libraryInput(value,rename,refresh){
+ const dialog=$('library-input'),field=$('library-query'),panel=$('keyboard-panel');
+ const anchor=document.createComment('keyboard home'),hidden=panel.hidden;
+ panel.before(anchor);dialog.append(panel);panel.hidden=false;
+ const label=rename?'Rename document':'Search names and content';
+ dialog.setAttribute('aria-label',label);field.setAttribute('aria-label',label);
+ dialog.returnValue='';field.required=rename;field.value=value;
+ const update=()=>{
+  field.classList.toggle('signs-only',/^[\u{13000}-\u{1342f}\s]*$/u.test(field.value));
+  $('library-input-ok').disabled=rename&&!field.value.trim();
+  refresh();
  };
- $('library-native').onclick=()=>{
-  field.blur();field.inputMode='text';$('library-keys').hidden=true;field.focus();
+ const replace=(text,from=field.selectionStart,to=field.selectionEnd)=>{
+  field.setRangeText(text,from,to,'end');field.focus({preventScroll:true});update();
  };
- $('library-space').onclick=()=>replace(' ');
- $('library-input-close').onclick=()=>dialog.close();
- for(const tab of $('library-groups').querySelectorAll('[data-group]'))tab.onclick=()=>keys(tab.dataset.group);
- dialog.showModal();keys('unilaterals');field.focus();field.select();
- return new Promise(resolve=>{
+ function erase(){
+  const end=field.selectionEnd;
+  let start=field.selectionStart;
+  if(start===end)start-=(Array.from(field.value.slice(0,start)).at(-1)||'').length;
+  replace('',start,end);
+ }
+ function word(){
+  if(field.selectionStart!==field.selectionEnd)return '';
+  return field.value.slice(0,field.selectionStart).match(/[\u{13000}-\u{1342f}]+$/u)?.[0]||'';
+ }
+ function choose(signs){
+  const start=field.selectionStart-word().length;
+  const suffix=field.value.slice(field.selectionEnd).match(/^[\u{13000}-\u{1342f}]* */u)[0];
+  replace(signs.join('')+' ',start,field.selectionEnd+suffix.length);
+ }
+ const result=new Promise(resolve=>{
   dialog.onclose=()=>{
-   $('library-keys').replaceChildren();
+   anchor.replaceWith(panel);panel.hidden=hidden;
+   field.oninput=field.onkeyup=field.onpointerup=field.onclick=null;
+   dialog.onkeydown=null;
    resolve(dialog.returnValue==='ok'?field.value.trim():null);
   };
  });
+ dialog.onkeydown=e=>{
+  e.stopPropagation();
+  if(e.key==='Backspace'&&e.target!==field){e.preventDefault();erase();}
+ };
+ $('library-input-close').onclick=()=>dialog.close();
+ $('library-space').onclick=()=>replace(' ');
+ field.oninput=field.onkeyup=field.onpointerup=update;
+ field.onclick=()=>{panel.hidden=false;};
+ dialog.showModal();field.focus();field.select();
+ return {result,replace,erase,choose,update,word,canErase:()=>field.selectionEnd>0};
+}
+
+// Keep browser zoom separate from the editor's own document magnification.
+// Single-finger scrolling and individual repeated taps must still work.
+export function fixedViewport(){
+ const prevent=e=>{if(e.cancelable)e.preventDefault();};
+ const capture={capture:true,passive:false};
+ for(const type of ['gesturestart','gesturechange','gestureend'])document.addEventListener(type,prevent,capture);
+ for(const type of ['touchstart','touchmove'])document.addEventListener(type,e=>{
+  if(e.touches.length>1)prevent(e);
+ },capture);
+ document.addEventListener('wheel',e=>{if(e.ctrlKey||e.metaKey)prevent(e);},capture);
+ document.addEventListener('dblclick',e=>{if(!e.target.closest('input,textarea,[contenteditable]'))prevent(e);},capture);
 }
 
 // Touch starts as ordinary scrolling. Only a stationary hold may turn into
 // a drag. Dropping on Trash invokes the same confirmation as the action menu.
-export function libraryGestures(root,changeDensity){
- let gesture,pinch,ghost;
+export function libraryGestures(root){
+ let gesture,ghost;
  const bin=$('library-trash');
- const distance=touches=>Math.hypot(touches[0].clientX-touches[1].clientX,touches[0].clientY-touches[1].clientY);
  function reset(){
   gesture?.button.closest('article')?.classList.remove('held');
-  clearTimeout(gesture?.timer);gesture=null;pinch=null;
+  clearTimeout(gesture?.timer);gesture=null;
   ghost?.remove();ghost=null;bin.classList.remove('over-trash');
  }
  function over(x,y){
@@ -101,9 +121,6 @@ export function libraryGestures(root,changeDensity){
  });
  root.addEventListener('touchstart',event=>{
   reset();
-  if(event.touches.length===2&&root.dataset.view==='grid'){
-   event.preventDefault();pinch=distance(event.touches);return;
-  }
   const button=event.target.closest('.document-open');
   if(event.touches.length!==1||!button||button.disabled)return;
   const {clientX:x,clientY:y}=event.touches[0];
@@ -112,11 +129,8 @@ export function libraryGestures(root,changeDensity){
   },450)};
  },{passive:false});
  root.addEventListener('touchmove',event=>{
-  if(pinch&&event.touches.length===2){
-   event.preventDefault();
-   const next=distance(event.touches);
-   if(next>pinch*1.25||next<pinch*.8){changeDensity(next>pinch?-1:1);pinch=next;}
-  }else if(gesture){
+  if(event.touches.length!==1){reset();return;}
+  if(gesture){
    const {clientX:x,clientY:y}=event.touches[0];
    if(gesture.held){event.preventDefault();move(x,y);}
    else if(Math.hypot(x-gesture.x,y-gesture.y)>10)reset();
@@ -129,7 +143,7 @@ export function libraryGestures(root,changeDensity){
    const {clientX:x,clientY:y}=event.changedTouches[0];
    if(ghost&&over(x,y))card.querySelector('.delete-action').click();
    else if(!ghost)card.querySelector('.document-more').click();
-  }else if(pinch)event.preventDefault();
+  }
   reset();
  },{passive:false});
  root.addEventListener('touchcancel',reset);

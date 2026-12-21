@@ -31,10 +31,13 @@ for(const engine of [chromium,webkit]){
   await page.goto('http://127.0.0.1:8123/');
   const ready=()=>page.waitForFunction(()=>!document.getElementById('library-import').disabled,null,{timeout:180000});
   await ready();
-  await page.locator('#library-import').click();
-  assert.equal(await page.locator('#import-options button').count(),4);
-  await page.locator('#import-dismiss').click();
+  const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.click('#library-import')]);
   const input=page.locator('#library-import-file');
+  assert.equal(await chooser.element().getAttribute('id'),'library-import-file');
+  assert.equal(await page.locator('#import-options').count(),0);
+  const types=(await input.getAttribute('accept')).split(',');
+  for(const extension of ['.pdf','.docx','.mdwnfr','.json'])assert(types.includes(extension));
+  assert(!types.includes('*/*'));
   const stored=()=>page.evaluate(async()=>{
    const {list,load}=await import('/storage.js');
    const result={};
@@ -45,11 +48,11 @@ for(const engine of [chromium,webkit]){
    return result;
   });
   const wordFile={name:'Words.docx',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',buffer:docx};
-  await input.setInputFiles(wordFile);
-  await page.locator('#dialog-cancel').click();await ready();
+  await chooser.setFiles({name:'unsupported.txt',mimeType:'text/plain',buffer:Buffer.from('invalid')});
+  await ready();
+  assert.match(await page.locator('#library-error').textContent(),/Unsupported file type/);
   assert.deepEqual(await stored(),{});
-  await input.setInputFiles(wordFile);
-  await page.locator('#dialog-ok').click();await ready();
+  await input.setInputFiles(wordFile);await ready();
   assert.deepEqual((await stored()).Words,[['word','𓅓𓈖',0],['word','𓂋',0]],await page.locator('#library-error').textContent());
   await input.setInputFiles({name:'Pages.pdf',mimeType:'application/pdf',buffer:makePdf()});
   await ready();
@@ -59,6 +62,6 @@ for(const engine of [chromium,webkit]){
   await page.locator('#doc-list .document-card').filter({hasText:'Pages'}).locator('.document-open').click();
   await page.waitForFunction(()=>document.querySelectorAll('#pages .clipart-image').length===2,null,{timeout:90000});
   assert.deepEqual(errors,[]);
-  console.log('PASS Word runs, cancellation and PDF pages survive reopening');
+  console.log('PASS direct picker, unsupported file rejection, Word runs and PDF pages survive reopening');
  }finally{await browser.close();}
 }

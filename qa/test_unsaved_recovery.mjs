@@ -67,7 +67,7 @@ for (const engine of [chromium, webkit]) {
 
     const library = await openLibrary(context, errors);
     await library.locator('#library-import-file').setInputFiles(path);
-    await library.locator('#dialog-ok').click();
+    await library.locator('#library-input-ok').click();
     await library.waitForFunction(() => document.querySelectorAll('#doc-list .document-card').length === 2);
     const documents = await savedDocuments(library);
     assert.deepEqual(documents.find(doc => doc.id === original.id), original);

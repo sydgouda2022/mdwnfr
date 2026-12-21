@@ -50,7 +50,7 @@ for(const [label,engine] of [['chromium-phone',chromium],['webkit-ipad',webkit]]
   assert(menuBounds.x>=0&&menuBounds.y>=0&&menuBounds.x+menuBounds.width<= (label.startsWith('chromium')?390:1024)+1);
   if(label.startsWith('chromium'))assert(menuBounds.y+menuBounds.height>=843,'Phone actions form a bottom sheet');
   const downloadEvent=page.waitForEvent('download');
-  await page.locator('#doc-list .document-menu:not([hidden]) .document-action').filter({hasText:'Export file'}).click();
+  await page.locator('#doc-list .document-menu:not([hidden]) .document-action').and(page.locator('[aria-label="Export file"]')).click();
   const download=await downloadEvent;
   assert.ok(download.suggestedFilename().endsWith('.mdwnfr'));
   const saved=await download.path();
@@ -64,17 +64,18 @@ for(const [label,engine] of [['chromium-phone',chromium],['webkit-ipad',webkit]]
   await page.route('**/artwork/**',route=>route.abort());
 
   await page.locator('#library-import-file').setInputFiles(saved);
-  await page.locator('#dialog-ok').click();
+  await page.locator('#library-input-ok').click();
   await page.waitForFunction(()=>document.querySelectorAll('#doc-list .document-card').length===2,null,{timeout:90000});
   assert.match(await page.locator('#doc-list').textContent(),/imported/);
-  await page.locator('#library-sort').selectOption('name');
+  await page.click('#library-sort');
+  await page.click('[data-sort=name]');
   await page.locator('#library-view-grid').click();
   await page.waitForFunction(()=>document.querySelector('#doc-list')?.dataset.view==='grid');
   await page.locator('#library-view-list').click();
   await page.waitForFunction(()=>document.querySelector('#doc-list')?.dataset.view==='list');
   assert.equal(await page.locator('#doc-list .document-logo').first().textContent(),'𓏞');
   await page.locator('#doc-list .document-more').last().click();
-  await page.locator('#doc-list .document-menu:not([hidden]) button').filter({hasText:/^Pin$/}).click();
+  await page.locator('#doc-list .document-menu:not([hidden]) button').and(page.locator('[aria-label=Pin]')).click();
   await page.waitForFunction(()=>document.querySelector('#doc-list .library-section-heading')?.textContent==='Pinned');
 
   await page.locator('#library-import-file').setInputFiles({
@@ -98,7 +99,7 @@ for(const [label,engine] of [['chromium-phone',chromium],['webkit-ipad',webkit]]
   assert.equal(await page.locator('#library-trash-items .trash-entry').count(),1);
   const trashBounds=await page.locator('#library-trash-dialog').boundingBox();
   assert.equal(Math.round(trashBounds.width),label.startsWith('chromium')?390:1024);
-  await page.locator('#library-trash-items .trash-entry button').filter({hasText:'Restore'}).click();
+  await page.locator('#library-trash-items .trash-entry button').and(page.locator('[aria-label=Restore]')).click();
   await page.waitForFunction(()=>document.querySelectorAll('#doc-list .document-card').length===2);
   await page.locator('#library-trash-close').click();
   assert.equal(await page.locator('#library-trash-dialog').isVisible(),false);
@@ -121,7 +122,7 @@ for(const [label,engine] of [['chromium-phone',chromium],['webkit-ipad',webkit]]
   await page.locator('#library-trash-dialog').waitFor({state:'visible'});
   assert.equal(await page.locator('.trash-entry input:checked').count(),2);
   await page.locator('#trash-restore-selected').click();
-  await page.waitForFunction(()=>document.querySelector('#library-trash-items').textContent==='Trash is empty.');
+  await page.waitForFunction(()=>!!document.querySelector('#library-trash-items .trash-empty-state'));
   assert.equal(await page.locator('#doc-list .document-card').count(),2);
   await page.keyboard.press('Escape');
   assert.equal(await page.evaluate(()=>document.activeElement.id),'library-trash');
