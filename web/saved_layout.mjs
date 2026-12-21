@@ -37,7 +37,7 @@ export function savedLayout(handler){
  function clear(){
   key=null;haveMap=false;previous=null;pending.clear();
  }
- async function open(payload,identity){
+ async function open(payload,identity,openingJSON){
   clear();
   if(!identity||!validBuild(identity.build)||payload.metrics||!payload.summary_only)return null;
   const {id,revision}=payload.document;
@@ -46,7 +46,7 @@ export function savedLayout(handler){
    const stored=await read(candidate,'map');
    if(!stored?.ok||!stored.snapshot)return null;
    const answer=JSON.parse(handler(JSON.stringify({method:'layout_resume',
-    document:payload.document,snapshot:stored.snapshot})));
+    document:payload.document,snapshot:stored.snapshot}),openingJSON));
    if(!answer.ok)return null;
    key=candidate;haveMap=true;
    return answer;

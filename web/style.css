@@ -983,7 +983,27 @@ button:disabled{opacity:.42;cursor:not-allowed}
 #cell-tools button{flex:none;white-space:nowrap}
 
 /* Editable first section. Retain the normal paper, controls and keyboard. */
-.opening-view{overflow:hidden}
+/* Shadow the rectangular shell without filtering every SVG on each edit. */
+.opening-view{overflow:hidden;contain:paint;filter:none;box-shadow:0 6px 14px #243b551a}
+.editor-screen[data-opening] :is(.editor-topbar,.keyboard-panel,.object-quick-actions,.edit-menu){
+ -webkit-backdrop-filter:none;backdrop-filter:none
+}
 .editor-screen[data-opening] .subtitle{font-size:0}
 .editor-screen[data-opening] .subtitle::after{content:"Loading remaining columns…";font:11px system-ui}
 @media print{.opening-view{display:none!important}}
+
+/* A dotted baseline distinguishes unconfirmed input from composed ink. */
+.opening-ink{
+ position:absolute;z-index:9;pointer-events:none;display:flex;align-items:center;
+ justify-content:center;gap:.32em;padding:2px 4px;border-radius:4px;white-space:nowrap;
+ background:var(--paper);border-bottom:2px dotted #217abc;font:24px/1.12 var(--gfont);
+ box-shadow:0 1px 4px #16375525
+}
+.pending-spelling{display:inline-flex;align-items:center}
+.pending-spelling>span{display:inline-block;direction:ltr;unicode-bidi:isolate}
+.opening-ink[data-edge=replace]{left:50%;top:50%;min-width:100%;min-height:100%;transform:translate(-50%,-50%)}
+.opening-ink[data-edge=before]{bottom:100%;left:50%;transform:translateX(-50%)}
+.opening-ink[data-edge=after]{top:100%;left:50%;transform:translateX(-50%)}
+.opening-ink[data-edge=offscreen]{top:8px;left:50%;transform:translateX(-50%);max-width:94%;overflow:hidden}
+.word:has(>.opening-ink[data-edge=replace])>.glyph-ink-svg{visibility:hidden}
+@media print{.opening-ink{display:none!important}.word>.glyph-ink-svg{visibility:visible!important}}

@@ -29,6 +29,17 @@ for(const engine of [chromium,webkit]){
     }
     postMessage(message,...args){
      window.calls.push(message.method);
+     if(window.rejectEdit&&message.method==='session_edit'){
+      window.rejectEdit=false;
+      queueMicrotask(()=>this.dispatchEvent(new MessageEvent('message',{
+       data:{id:message.id,ok:false,error:'Rejected test spelling'}
+      })));
+      return;
+     }
+     if(window.pauseSection&&message.method==='session_section'){
+      window.resumeSection=()=>super.postMessage(message,...args);
+      return;
+     }
      if(window.holdOpening&&['session_open','layout_open'].includes(message.method)){
       window[message.method]=()=>super.postMessage(message,...args);
       return;
@@ -102,10 +113,34 @@ for(const engine of [chromium,webkit]){
   const signs='𓅓'+await key.locator('.key-glyph').textContent();
   await key.click();
   await page.locator('#suggestions .user-choice').click();
+  const pending=first.locator('.opening-ink[data-edge="replace"]');
+  assert.equal(await pending.isVisible(),true);
+  assert.equal(await pending.textContent(),signs);
+  assert.equal(await first.locator('.glyph-ink-svg').isVisible(),false);
   assert.equal(await page.evaluate(()=>window.calls.includes('session_edit')),false);
-  await page.evaluate(()=>window.session_open());
+  assert.equal(await page.locator('.opening-view').getAttribute('data-revision'),'0');
+  assert.equal(await page.evaluate(async()=>{
+   const d=await (await import('/storage.js')).load('long');
+   return d.items[0].signs.join('');
+  }),'𓅓');
+  // A rejected edit must restore the word and leave a retryable draft.
+  await page.evaluate(()=>{window.rejectEdit=true;window.session_open()});
+  await page.waitForFunction(()=>document.querySelector('#state').textContent.includes('Rejected test spelling'));
+  assert.equal(await pending.count(),0);
+  assert.equal(await first.locator('.glyph-ink-svg').isVisible(),true);
+  assert.equal(await first.getAttribute('aria-label'),'Word 𓅓');
+  const retry=page.locator('#suggestions .user-choice');
+  assert.equal(await retry.locator('.facing-sequence').textContent(),signs);
+  await page.evaluate(()=>{window.pauseSection=true});
+  await retry.click();
+  await page.waitForFunction(()=>!!window.resumeSection);
+  assert.equal(await pending.textContent(),signs);
+  await page.evaluate(()=>{window.pauseSection=false;window.resumeSection()});
   await page.waitForFunction(value=>document.querySelector(
    '.opening-view[data-revision="1"] .word[data-id="w0"]')?.getAttribute('aria-label')==='Word '+value,signs);
+  assert.equal(await page.locator('.opening-ink').count(),0);
+  assert.equal(await first.locator('.glyph-ink-svg').isVisible(),true);
+  console.log(engine.name(),'PASS immediate pending ink, rejection rollback and retry through delayed section');
   await page.evaluate(()=>document.getElementById('undo').click());
   await page.waitForFunction(()=>document.querySelector(
    '.opening-view[data-revision="2"] .word[data-id="w0"]')?.getAttribute('aria-label')==='Word 𓅓');
