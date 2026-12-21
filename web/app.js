@@ -5577,6 +5577,20 @@ document.addEventListener('keydown',e=>{
 });
 // Only typeset visible names. The plain Unicode title is usable before the
 // Python worker is ready and remains the fallback for mixed-script names.
+// Keep the same right-facing signs before composition and for long titles.
+// Only exceptional signs need an extra counter-mirror in the plain fallback.
+function plainLibraryTitle(node){
+ const title=node.dataset.title;
+ if(!Array.from(title).some(sign=>NO_MIRROR_HIEROGLYPHS.has(sign))){
+  node.textContent=title;return;
+ }
+ node.replaceChildren();
+ for(const sign of title){
+  if(!NO_MIRROR_HIEROGLYPHS.has(sign)){node.append(sign);continue;}
+  const span=document.createElement('span');span.className='facing-sign mirrored-sign';
+  span.textContent=sign;node.append(span);
+ }
+}
 let titleObserver;
 function composeLibraryTitles(root){
  titleObserver?.disconnect();
@@ -5595,7 +5609,7 @@ function composeLibraryTitles(root){
     const width=shapes.reduce((sum,q)=>sum+q.width,0);
     const size=parseFloat(getComputedStyle(node).fontSize);
     const scale=Math.min(1.12/height,(node.closest('button').clientWidth/size-.13*(words.length-1))/width);
-    if(scale*height<.76){node.textContent=node.dataset.title;continue;}
+    if(scale*height<.76){plainLibraryTitle(node);continue;}
     const row=document.createElement('span');row.className='title-composed';row.dir='rtl';
     for(const shape of shapes){
      const ink=document.createElement('span');
@@ -5647,7 +5661,7 @@ async function renderDocList(){
   const detail=document.createElement('span');detail.className='document-details';
   const name=document.createElement('strong');name.className='document-name';name.textContent=title;
   name.dir='auto';
-  if(/^[\u{13000}-\u{1342f}\s]+$/u.test(title)){name.lang='egy';name.dataset.title=title;}
+  if(/^[\u{13000}-\u{1342f}\s]+$/u.test(title)){name.lang='egy';name.dataset.title=title;plainLibraryTitle(name);}
   detail.append(name);open.append(preview,detail);
   const controls=document.createElement('div');controls.className='document-actions';
   const more=document.createElement('button');more.type='button';more.className='document-more';

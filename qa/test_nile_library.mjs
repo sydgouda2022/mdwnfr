@@ -16,7 +16,7 @@ for(const engine of [chromium,webkit]){
   await ready();
   await page.evaluate(async()=>{
    const {save,setPinned,markOpened}=await import('/storage.js');
-   const names=['𓇋 𓀀','𓋹 𓈖𓈖','𓅓 𓇳','𓇳 𓏏','𓎟','𓅓 𓂀','𓏛'];
+   const names=['𓇋 𓀀 𓏛 𓂀 𓇳 𓋹 𓇋 𓇳','𓋹 𓈖𓈖','𓅓 𓇳','𓇳 𓏏','𓎟','𓅓 𓂀','𓏛'];
    for(const [index,name] of names.entries()){
     const id='doc'+index;
     const items=index===4?[{type:'word',id:'w0',signs:['𓆑'],symbol_ids:['g0'],color:'#192433',bold:false,lexicon_ref:null}]:[];
@@ -36,6 +36,8 @@ for(const engine of [chromium,webkit]){
   const [first,second,third]=await Promise.all([0,1,2].map(i=>docs.nth(i).boundingBox()));
   assert(first.x>second.x&&first.y===second.y&&third.y>second.y&&first.x===third.x);
   await root.locator('.title-composed .hieroglyph-direction-layer[data-writing-direction=rtl]').first().waitFor({state:'attached'});
+  const heights=await root.locator('.document-name').evaluateAll(names=>names.map(n=>Math.round(n.getBoundingClientRect().height)));
+  assert.equal(new Set(heights).size,1,'Long and composed titles reserve the same row height');
   await page.selectOption('#library-sort','name');
   await page.waitForFunction(()=>Array.from(document.querySelectorAll('.library-section-heading')).at(-1)?.textContent==='Documents');
   assert.equal(await root.locator('[aria-current=true]').getAttribute('aria-label'),'Open 𓇳 𓏏');
