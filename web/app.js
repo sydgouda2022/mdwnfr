@@ -3543,10 +3543,14 @@ async function openDocument(id){
   }
   // The first view can collect input. Only the editor worker can accept
   // changes. A layout failure follows the usual revision-checked queue.
-  const initialLayout=layoutRpc('layout_open',{document:entry,summary_only:true},{build:layoutBuild,saveKey})
+  // Encode once. Structured cloning hundreds of thousands of records twice
+  // can stall the UI for seconds. Each worker decodes its own Python copy.
+  const source=longRoll?{document:{id:entry.id,revision:entry.revision},
+    openingJSON:JSON.stringify(entry)}:{document:entry};
+  const initialLayout=layoutRpc('layout_open',{...source,summary_only:true},{build:layoutBuild,saveKey})
    .then(result=>({result}),error=>({error}));
   if(!ready&&!(await engineStarted))throw Error('Editor unavailable');
-  const [opened]=await Promise.all([rpc('session_open',{document:entry}),artwork]);
+  const [opened]=await Promise.all([rpc('session_open',source),artwork]);
   figureDigests=opened.figure_digests;
   draftStyles=opened.draft_styles;
   nameCatalog=opened.cartouche_names||{};

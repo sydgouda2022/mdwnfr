@@ -18,6 +18,8 @@ def _discard_legacy_overlays(document: dict) -> None:
     """Drop obsolete overlap metadata when importing older saved documents."""
     def clean(items):
         for item in items:
+            if not isinstance(item, dict):
+                raise ValueError("Invalid document item")
             if item.get("type")=="word":
                 item.pop("overlays",None)
             elif item.get("type") in ("cartouche","register"):
@@ -137,8 +139,17 @@ def handle(request: dict, *, _from_json: bool = False) -> dict:
     raise ValueError(f"Unknown RPC: {name}")
 
 
-def handle_json(payload: str) -> str:
+def handle_json(payload: str, opening_json: str | None = None) -> str:
     try:
-        return json.dumps({"ok":True,**handle(json.loads(payload), _from_json=True)},ensure_ascii=False)
+        request = json.loads(payload)
+        if opening_json is not None:
+            if request.get("method") not in ("session_open", "layout_open", "layout_resume"):
+                raise ValueError("Unexpected opening snapshot")
+            document = json.loads(opening_json)
+            if not isinstance(document, dict) or request["document"] != {
+                    "id": document["id"], "revision": document["revision"]}:
+                raise ValueError("Opening snapshot does not match document")
+            request["document"] = document
+        return json.dumps({"ok":True,**handle(request, _from_json=True)},ensure_ascii=False)
     except (KeyError, TypeError, ValueError) as exc:
         return json.dumps({"ok":False,"error":str(exc),"type":type(exc).__name__},ensure_ascii=False)
