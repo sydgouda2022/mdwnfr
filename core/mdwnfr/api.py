@@ -44,15 +44,6 @@ def handle(request: dict, *, _from_json: bool = False) -> dict:
         return {**_document_session.open(request["document"], _from_json=_from_json),
                 "draft_styles": draft_styles(), "cartouche_names": CATALOG,
                 "figure_digests": {key:row[0] for key,row in LANDMARKS.items()}}
-    if name=="title_shapes":
-        from .quadrat import compose_cached
-        words = request['words']
-        if not isinstance(words, list) or len(words) > 96:
-            raise ValueError("Invalid title batch")
-        return {"shapes": [compose_cached(list(w), 10).payload()
-                           if isinstance(w, str) and 1 <= len(w) <= 8
-                           and all(0x13000 <= ord(c) <= 0x1342f for c in w)
-                           else None for w in words]}
     if name=="validate_name_rules":
         from .name_rules import validate_rules
         validate_rules(request["rules"])

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
   <meta name="theme-color" content="#102d51" />
   <meta name="mdwnfr-build" content="development" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -25,74 +25,51 @@
  </header>
  <nav class="library-tools" aria-label="Library">
   <div class="library-toolbar library-island">
-   <button id="library-import" type="button" disabled aria-label="Import document" title="Import document"><svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-6-6 6 6 6-6M3 15v5h18v-5"/></svg><span class="visually-hidden">Import</span></button>
-   <div class="library-search-tool"><button id="library-search" type="button" aria-label="Search names and content" title="Search"><svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 6 6"/></svg></button></div>
+   <button id="library-import" type="button" disabled aria-label="Import document"><svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-6-6 6 6 6-6M3 15v5h18v-5"/></svg><span class="visually-hidden">Import</span></button>
+   <div class="library-search-tool"><button id="library-search" type="button" aria-label="Search names and content"><svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 6 6"/></svg></button></div>
   </div>
   <div class="library-island library-options">
-   <label class="library-sort-control" title="Sort documents"><svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 20V4L2 9m5-5 5 5m5-5v16l-5-5m5 5 5-5"/></svg>
-    <select id="library-sort" aria-label="Sort documents"><option value="recent">Last opened</option><option value="name">Name</option></select>
-   </label>
-   <div class="library-view-controls" role="group" aria-label="Document view"><button id="library-view-grid" type="button" aria-label="Grid view" title="Grid view" aria-pressed="false"><svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></button><button id="library-view-list" type="button" aria-label="List view" title="List view" aria-pressed="false"><svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3" cy="6" r="1" fill="currentColor"/><circle cx="3" cy="12" r="1" fill="currentColor"/><circle cx="3" cy="18" r="1" fill="currentColor"/></svg></button></div>
+   <div class="library-sort-control"><button id="library-sort" type="button" aria-label="Sort documents" aria-expanded="false" aria-controls="sort-options"><svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 20V4L2 9m5-5 5 5m5-5v16l-5-5m5 5 5-5"/></svg>
+   </button>
+    <div id="sort-options" class="library-island" role="group" aria-label="Sort by" hidden>
+     <button data-sort="recent" aria-label="Last opened" type="button"><svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg></button>
+     <button data-sort="name" aria-label="Name" type="button" lang="egy">𓏞</button>
+    </div>
+   </div>
+   <div class="library-view-controls" role="group" aria-label="Document view"><button id="library-view-grid" type="button" aria-label="Grid view" aria-pressed="false"><svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></button><button id="library-view-list" type="button" aria-label="List view" aria-pressed="false"><svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3" cy="6" r="1" fill="currentColor"/><circle cx="3" cy="12" r="1" fill="currentColor"/><circle cx="3" cy="18" r="1" fill="currentColor"/></svg></button></div>
   </div>
  </nav>
  <button type="button" id="search-clear" aria-label="Clear search" hidden><span></span> ×</button>
- <dialog id="library-input" aria-label="Document name">
-  <form method="dialog">
-   <div class="library-input-row">
-    <button type="button" id="library-input-close" aria-label="Cancel">×</button>
-    <input id="library-query" autocomplete="off" inputmode="none" dir="auto" aria-label="Search names and content"/>
-    <button type="button" id="library-erase" aria-label="Backspace">⌫</button>
-    <button value="ok" id="library-input-ok" aria-label="Confirm">✓</button>
-   </div>
-   <div id="library-groups" role="group" aria-label="Sign groups">
-    <button type="button" data-group="unilaterals" aria-label="Unilaterals">𓅓</button>
-    <button type="button" data-group="bilaterals" aria-label="Bilaterals">𓉐</button>
-    <button type="button" data-group="trilaterals" aria-label="Trilaterals">𓋹</button>
-    <button type="button" data-group="others" aria-label="Other signs">𓂀</button>
-    <button type="button" data-group="numbers" aria-label="Numerals">𓏺𓎆</button>
-    <button type="button" id="library-space" aria-label="Space">␣</button>
-    <button type="button" id="library-native" aria-label="Device keyboard">⌨</button>
-   </div>
-   <div id="library-keys"></div>
-  </form>
- </dialog>
  <main class="library-main">
-  <input id="library-import-file" type="file" accept=".mdwnfr,.json,application/json,.pdf,.docx" hidden aria-label="Choose an editable backup, PDF pages or DOCX hieroglyphs"/>
-  <dialog id="import-options" aria-labelledby="import-label">
-   <h2 id="import-label">Import a document</h2>
-   <button type="button" id="import-backup">Editable backup <small>MdwNfr or JSON · Keep the complete document</small></button>
-   <button type="button" id="import-pdf">PDF pages <small>Import up to 24 pages as images. Text stays part of the image.</small></button>
-   <button type="button" id="import-docx">Word document <small>DOCX · Edit hieroglyphs from the body text. Original formatting is skipped.</small></button>
-   <button type="button" id="import-dismiss">Cancel</button>
-  </dialog>
-  <div id="import-progress" hidden><output id="import-status"></output> <button id="import-cancel" type="button">Cancel import</button></div>
+  <input id="library-import-file" type="file" accept=".mdwnfr,.json,.pdf,.docx,application/json,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden aria-label="Choose an editable backup, PDF pages or DOCX hieroglyphs"/>
+  <div id="import-progress" hidden><output id="import-status" class="visually-hidden"></output><progress aria-label="Importing"></progress><button id="import-cancel" type="button" aria-label="Cancel import">×</button></div>
   <p class="library-error" id="library-error" role="alert" hidden></p>
   <p class="offline-notice" id="offline-notice" role="status" hidden></p>
    <button id="offline-retry" class="offline-retry" type="button" hidden>Retry offline setup</button>
   <div class="library-empty" id="library-empty" hidden>
    <button id="empty-new" type="button" aria-label="Create your first document" disabled><img src="/icons/document.svg" alt=""/><span>+</span></button>
-   <span id="search-empty" role="status" hidden>No matches</span>
+   <span id="search-empty" role="status" aria-label="No matches" hidden><svg width="54" height="54" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6"/></svg></span>
   </div>
   <div class="document-grid" dir="rtl" id="doc-list" aria-label="Documents"></div>
  </main>
  <div id="library-menu-shade" hidden aria-hidden="true"></div>
  <div id="library-trash-dialog" class="library-trash-dialog" role="dialog" aria-modal="true" aria-label="Recently deleted documents" hidden>
-  <section class="library-trash-sheet"><header><button id="library-trash-close" type="button" aria-label="Back to Documents" title="Back to Documents"><svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m14 5-7 7 7 7M7 12h14"/></svg></button><h2>Trash</h2><button id="trash-empty" type="button" class="trash-danger">Empty Trash</button></header>
-  <p>These documents remain on this device until permanently removed. Clearing site data also clears Trash.</p>
-  <p id="trash-error" role="alert" hidden></p><div id="library-trash-items" aria-live="polite"></div><div class="trash-actions"><button id="trash-select-all" type="button" hidden>Select all</button><button id="trash-restore-selected" type="button" disabled>Restore selected</button></div></section>
+  <section class="library-trash-sheet"><header><button id="library-trash-close" type="button" aria-label="Back to Documents"><svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m14 5-7 7 7 7M7 12h14"/></svg></button><h2 aria-label="Trash"></h2><button id="trash-empty" type="button" class="trash-danger" aria-label="Empty Trash"></button></header>
+  <p class="visually-hidden">These documents remain on this device until permanently removed. Clearing site data also clears Trash.</p>
+  <p id="trash-error" role="alert" hidden></p><div id="library-trash-items" aria-live="polite"></div><div class="trash-actions"><button id="trash-select-all" type="button" hidden aria-label="Select all"></button><button id="trash-restore-selected" type="button" disabled aria-label="Restore selected"></button></div></section>
  </div>
- <button id="library-trash" class="library-trash-fab" type="button" aria-label="Trash" title="Trash"><svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path class="trash-lid" d="M4 7h16M9 7V4h6v3"/><path d="M6 7l1 14h10l1-14M10 11v6m4-6v6"/></svg></button>
- <button id="create-document" type="button" class="create-document library-create-fab" disabled aria-label="New document" title="New document"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+ <button id="library-trash" class="library-trash-fab" type="button" aria-label="Trash"><svg class="library-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path class="trash-lid" d="M4 7h16M9 7V4h6v3"/><path d="M6 7l1 14h10l1-14M10 11v6m4-6v6"/></svg></button>
+ <button id="create-document" type="button" class="create-document library-create-fab" disabled aria-label="New document"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
 </section>
 
   <section id="editor-screen" class="editor-screen" aria-label="Hieroglyphic text editor" hidden>
     <header class="topbar editor-topbar">
-      <button id="library" class="editor-nav icon-control" title="Back to Documents" aria-label="Back to Documents">
+      <button id="library" class="editor-nav icon-control" aria-label="Back to Documents">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg><span class="back-label">Documents</span>
       </button>
       
       <img class="editor-app-icon" src="/icons/app-192.png" alt="" aria-hidden="true"/>
-      <div class="doc-title-wrap"><input id="docname" class="doc-title" aria-label="Document title" value="Untitled" maxlength="120"/><div class="subtitle">MdwNfr</div></div>
+      <div class="doc-title-wrap"><input id="docname" class="doc-title" dir="rtl" readonly inputmode="none" role="button" aria-haspopup="dialog" aria-label="Document title" value="Untitled" maxlength="120"/><div class="subtitle">MdwNfr</div></div>
       <span id="state" class="status" role="status">Loading…</span><button id="export-unsaved" type="button" hidden aria-label="Export unsaved document before closing">Export unsaved</button>
       <button id="format-toggle" type="button" class="icon-control panel-trigger" aria-label="Format panel" aria-controls="format-panel" aria-expanded="false" title="Format (Ctrl/Cmd+Shift+2)">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M7 15l5-11 5 11M9 12h6"/></svg>
@@ -297,7 +274,7 @@
         <button id="word-suggestions-toggle" class="suggestions-toggle" type="button" aria-label="Word suggestions" aria-pressed="true" title="Toggle dictionary suggestions"><span>Suggestions</span><span id="word-suggestions-state">On</span></button>
         <button id="backspace" type="button" class="keyboard-backspace" aria-label="Backspace" title="Erase one sign" disabled>⌫</button>
       </div>
-      <div class="keyboard-tabs" role="group" aria-label="Sign groups"><button class="tab active" data-tab="unilaterals">Unilaterals</button><button class="tab" data-tab="bilaterals">Bilaterals</button><button class="tab" data-tab="trilaterals">Trilaterals</button><button class="tab" data-tab="others">Other</button></div>
+      <div class="keyboard-tabs" role="group" aria-label="Sign groups"><button class="tab active" data-tab="unilaterals" data-sign="𓅓" aria-label="Unilaterals">Unilaterals</button><button class="tab" data-tab="bilaterals" data-sign="𓉐" aria-label="Bilaterals">Bilaterals</button><button class="tab" data-tab="trilaterals" data-sign="𓋹" aria-label="Trilaterals">Trilaterals</button><button class="tab" data-tab="others" data-sign="𓂀" aria-label="Other">Other</button></div>
       <div class="key-tools">
         <button id="shelf-toggle" type="button" aria-label="Favorites and recent signs" aria-pressed="false" aria-controls="sign-shelf">★</button>
         <div id="numbers" class="numbers" role="group" aria-label="Egyptian numerals"></div>
@@ -309,6 +286,14 @@
     </aside>
     <footer class="bottom-bar"><span id="wordcount">0 words</span><span id="revision">Revision 0</span><div class="zoom-control"><label for="zoom">Zoom</label><select id="zoom"><option value="fit-page">Fit Page</option><option value="fit-width">Fit Page Width</option><option value="1">100%</option><option value="1.5">150%</option><option value="2">200%</option></select></div></footer>
   </section>
+  <dialog id="library-input" aria-label="Document name">
+   <form method="dialog" class="library-input-row">
+    <button type="button" id="library-input-close" aria-label="Cancel">×</button>
+    <input id="library-query" dir="rtl" autocomplete="off" autocorrect="off" spellcheck="false" inputmode="none" aria-label="Search names and content"/>
+    <button type="button" id="library-space" aria-label="Space">␣</button>
+    <button type="submit" value="ok" id="library-input-ok" aria-label="Confirm">✓</button>
+   </form>
+  </dialog>
   <div class="dialog-backdrop hidden" id="dialog-backdrop" role="presentation"><div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" aria-describedby="dialog-desc"><h2 id="dialog-title">Document</h2><p id="dialog-desc"></p><input id="dialog-input" class="dialog-input" aria-label="Document name" maxlength="120" hidden/><div class="dialog-actions"><button id="dialog-cancel" type="button">Cancel</button><button id="dialog-ok" type="button">Continue</button></div></div></div>
 </div>
 <script type="module" src="/boot.mjs"></script>

@@ -65,7 +65,7 @@ async function readPdf(file,signal,progress){
  }
 }
 
-export async function convertFile(file,rpc,signal,progress,modal){
+export async function convertFile(file,rpc,signal,progress){
  const name=file.name.replace(/\.[^.]+$/,'').replace(/[\x00-\x1f]/g,' ').trim().slice(0,110)||'Imported';
  const kind=file.name.split('.').pop().toLowerCase();
  const limit=kind==='pdf'?25:10;
@@ -78,10 +78,7 @@ export async function convertFile(file,rpc,signal,progress,modal){
   signal.throwIfAborted();
   const {xml}=await rpc('word_xml',{data:btoa(chunks.join(''))});
   signal.throwIfAborted();
-  const {words,skipped}=parseWord(xml);
-  const result=await modal({title:'Import '+words.length+' hieroglyphic words?',
-   description:'Only Unicode hieroglyphs in the document body will become editable words. Formatting, images and '+skipped+' other characters will be skipped.',action:'Import'});
-  if(!result.confirmed)return null;
+  const {words}=parseWord(xml);
   data={words};
  }
  signal.throwIfAborted();

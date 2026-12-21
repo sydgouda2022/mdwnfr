@@ -159,7 +159,8 @@ try{
   const more=page.locator('#doc-list .document-more').first();
    assert.equal(await more.getAttribute('aria-expanded'),'false');
    await more.click();
-   assert.deepEqual(await page.locator('#doc-list .document-menu:not([hidden]) button').allTextContents(),['Pin','Rename','Export file','Move to Trash']);
+   assert.deepEqual(await page.locator('#doc-list .document-menu:not([hidden]) button').evaluateAll(nodes=>nodes.map(b=>b.getAttribute('aria-label'))),['Pin','Rename','Export file','Move to Trash']);
+   assert.equal(await page.locator('#doc-list .document-menu:not([hidden]) button svg').count(),4);
    await page.locator('#library-menu-shade').click({position:{x:3,y:3}});
    assert.equal(await page.locator('#doc-list .document-menu:not([hidden])').count(),0);
    assert.equal(await page.locator('#doc-list .document-preview').count(),1);
