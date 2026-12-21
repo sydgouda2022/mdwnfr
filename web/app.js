@@ -405,6 +405,7 @@ async function renderPapyrusWindow(){
    placementById.set(placement.id,{placement,column:col,pageIndex:0});
   slot.shell.replaceChildren();
   paintPageContent(slot,page,slot.shell);
+  drawOpeningInk(revision);
   rememberLayout();
   drawInsertionCaret();drawSelectionHandles();
   succeeded=true;
@@ -3195,6 +3196,7 @@ function closeWorkerSessions(){
  });
 }
 function showLibrary(){
+ openingInk.clear();drawOpeningInk();
  clearOpening();
  if(insertDraft)closeInsertSheet();
  ++layoutVersion;queuedLayout=null;detailGuard.clear();libraryScreen.hidden=false;editorScreen.hidden=true;
@@ -3407,6 +3409,7 @@ function displayOpening(entry,page,mode,start=0){
  placementById=placements;pageSlots=[slot];
  openingView=shell;
  $('pages').replaceChildren(shell);
+ drawOpeningInk(entry.revision);
  editorScreen.dataset.opening='true';
  $('canvas-loading').hidden=true;
  $('canvas-area').setAttribute('aria-busy','false');
@@ -3414,6 +3417,72 @@ function displayOpening(entry,page,mode,start=0){
   (rtl?canvas.scrollWidth-canvas.clientWidth-distance:distance);
  drawInsertionCaret();drawSelectionHandles();
  if(mode==='edit')requestAnimationFrame(keepWritingTargetVisible);
+}
+// A queued spelling is visual feedback only. Keep it outside the document,
+// layout, history and storage until the editing worker accepts the command.
+// Retire each spelling when its revision is actually painted, not when the
+// receipt arrives: section layout and full-roll layout can finish much later.
+const openingInk=new Set();
+let inkMounts=[];
+function queueOpeningInk(run,signs){
+ if(!openingView||run.path.length||run.command.words)return null;
+ const command=run.command;
+ if(command.op!=='insert_word'&&command.op!=='replace_signs')return null;
+ // A second submission in the same run follows the first, even if the
+ // replacement receipt hasn't advanced the canonical insertion point yet.
+ const prior=[...openingInk].reverse().find(item=>item.run===run);
+ const replace=command.op==='replace_signs'&&!prior;
+ const next=command.op==='insert_word'?doc.items[command.index]:null;
+ const anchor=prior?.anchor??command.id??next?.id??doc.items.at(-1)?.id;
+ const edge=replace?'replace':prior?.edge==='replace'?'after':prior?.edge??(next?'before':'after');
+ const item={run,anchor,edge,signs:signs.slice(),direction:keyboardWritingDirection(),revision:null};
+ openingInk.add(item);
+ drawOpeningInk();
+ return item;
+}
+function drawOpeningInk(revision=-1){
+ if(!openingInk.size&&!inkMounts.length)return;
+ for(const node of inkMounts)node.remove();
+ inkMounts=[];
+ const groups=new Map();
+ for(const item of openingInk){
+  if(item.revision!==null&&item.revision<=revision){openingInk.delete(item);continue;}
+  const location=placementById.get(item.anchor);
+  const host=location&&renderedWordNodes.get(location.placement);
+  // An append can target the unmounted end of a long roll. Do not imply
+  // it was inserted after the last word of the short opening window.
+  const mounted=host?.isConnected;
+  const parent=mounted?host:$('editor-workspace');
+  const edge=mounted?item.edge:'offscreen';
+  let group=groups.get(parent);
+  if(!group){group=new Map();groups.set(parent,group);}
+  let strip=group.get(edge);
+  if(!strip){
+   strip=document.createElement('span');
+   strip.className='opening-ink';
+   strip.dataset.edge=edge;
+   strip.dir=item.direction;
+   strip.setAttribute('role','status');
+   if(mounted){
+    strip.style.fontSize=Math.min(30,Math.max(16,parseFloat(host.style.width)*.68))+'px';
+    strip.style.color=location.placement.color||'#192433';
+    if(location.placement.bold)strip.style.fontWeight='bold';
+   }
+   group.set(edge,strip);inkMounts.push(strip);parent.append(strip);
+  }
+  // A new edit of the same word supersedes its older pending spelling.
+  if(edge==='replace')strip.replaceChildren();
+  const sequence=document.createElement('span');
+  sequence.className='pending-spelling';
+  for(const sign of item.signs){
+   const glyph=document.createElement('span');
+   glyph.textContent=sign;
+   if(mirrorSign(item.direction,sign))glyph.style.transform='scaleX(-1)';
+   sequence.append(glyph);
+  }
+  strip.append(sequence);
+  strip.setAttribute('aria-label','Pending spelling '+strip.textContent);
+ }
 }
 function refreshOpening(){
  const ticket=openingTicket;
@@ -4647,7 +4716,9 @@ function updateSelection(){
  updateObjectQuickActions();
 }
 function openWord(id){const target=objectById(id);if(!target||target.type!=='word')return;resetLocalEditor();
- selectionAnchorId=id;selectionFocusId=id;selectedId=id;editingId=id;buffer=target.signs.slice();drawKeys();renderComposer();updateSelection();if(activePanel!=='keyboard')switchPanel('keyboard');}
+ const draft=[...openingInk].reverse().find(item=>item.edge==='replace'&&item.anchor===id&&item.revision===null);
+ if(draft)typingRun=null;
+ selectionAnchorId=id;selectionFocusId=id;selectedId=id;editingId=id;buffer=(draft||target).signs.slice();drawKeys();renderComposer();updateSelection();if(activePanel!=='keyboard')switchPanel('keyboard');}
 // Glyphs change VISUAL facing only; logical input and codes never change.
 function keyboardWritingDirection(){
  // Edit an existing caption in its projected local direction; a new word
@@ -5060,16 +5131,21 @@ async function commit(candidate){
  const position=writingPosition();
  if(typingRun?.position!==position)typingRun=startTypingRun(position);
  const run=typingRun;if(!run)return;
+ const ink=queueOpeningInk(run,candidate.signs);
  run.pending++;pendingWords++;
  const message=pendingWords===1?'Inserting word…':'Inserting '+pendingWords+' words…';
  status(openingView?candidate.signs.join('')+' · '+message:message);
  buffer=[];renderSpelling();
  const success=await apply(()=>typingCommand(run,candidate),null,answer=>{
+  if(ink)ink.revision=answer.revision;
   advanceTyping(run,answer);
   // Preference writes already have their own ordered queue, drained on exit.
   void rememberChoice(candidate);
  });
- if(!success)run.unsaved.push(candidate.signs);
+ if(!success){
+  if(ink&&openingInk.delete(ink))drawOpeningInk();
+  run.unsaved.push(candidate.signs);
+ }
  pendingWords--;
  if(--run.pending)return;
  const focused=typingRun===run&&run.position===writingPosition();
