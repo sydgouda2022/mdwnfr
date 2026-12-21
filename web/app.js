@@ -2,7 +2,7 @@ import {installFigureGroup} from './figure_group.mjs';
 import {checkRaster,checkBackupDepth} from './import_limits.mjs';
 import {installStripNavigation} from './keyboard_navigation.mjs';
 import {createLayoutDetailGuard,materializeWindow} from './layout_detail.mjs';
-import {save,load,list,listTrash,moveToTrash,restoreSelected,emptyTrash,markOpened,setPinned,checkName,nextUntitled,loadProfile,updateProfile,updateDocumentIndex} from './storage.js';
+import {save,load,loadForEditor,list,listTrash,moveToTrash,restoreSelected,emptyTrash,markOpened,setPinned,checkName,nextUntitled,loadProfile,updateProfile,updateDocumentIndex} from './storage.js';
 import {createKeyboardFromData} from './vendor/hieroglyphic/keyboard_api.mjs';
 import {OTHER_SIGNS} from './keyboard_extra.mjs';
 import {NO_MIRROR_HIEROGLYPHS,mirrorSign,reverseVisualQuadrat} from './hieroglyph_facing.mjs';
@@ -299,6 +299,7 @@ async function renderPageDetails(index){
   slot.lastUsed=++pageUsageClock;
   const shell=slot.shell;
   paintPageContent(slot,p,shell);
+  rememberLayout();
   drawInsertionCaret();drawSelectionHandles();
   // Browser retains detailed geometry only for a bounded working set.
   const loaded=pageSlots.map((entry,i)=>({entry,i})).filter(v=>v.entry.page);
@@ -398,6 +399,7 @@ async function renderPapyrusWindow(){
    placementById.set(placement.id,{placement,column:col,pageIndex:0});
   slot.shell.replaceChildren();
   paintPageContent(slot,page,slot.shell);
+  rememberLayout();
   drawInsertionCaret();drawSelectionHandles();
   succeeded=true;
  })();
@@ -3242,11 +3244,19 @@ function handleLayoutError(e){
  releaseLayoutWorker();
  if(doc&&!editorScreen.hidden&&++layoutRestarts<=2)void reflow();
 }
-function layoutRpc(method,payload){
+const layoutBuild=document.querySelector('meta[name="mdwnfr-build"]')?.content;
+let persistedLayoutKey=null;
+function rememberLayout(){
+ if(!layoutWorker||!doc||doc.id!==persistedDocumentId||doc.revision!==persistedRevision||
+    layoutSyncedId!==doc.id||layoutSyncedRevision!==doc.revision)return;
+ layoutWorker.postMessage({method:'layout_save',payload:{
+  id:doc.id,revision:doc.revision,saveKey:persistedLayoutKey,build:layoutBuild}});
+}
+function layoutRpc(method,payload,identity){
  if(layoutIdleTimer!==null){clearTimeout(layoutIdleTimer);layoutIdleTimer=null;}
  return new Promise((resolve,reject)=>{
   const id=++nextLayoutReq;layoutPending.set(id,{resolve,reject});
-  getLayoutWorker().postMessage({id,method,payload});
+  getLayoutWorker().postMessage({id,method,payload,identity});
  });
 }
 function recordLayoutReceipt(outcome,documentId){
@@ -3324,12 +3334,12 @@ async function openDocument(id){
  if(libraryBusy||!ready)return;
  setLibraryBusy(true);showLibraryError();
  try{
-  const entry=await load(id);
+  const {entry,saveKey}=await loadForEditor(id);
   if(!entry)throw new Error('Document not found. It may have been deleted.');
   // Both workers validate their own snapshot. Let them run in parallel;
   // only the editor receipt can authorize opening. Settle an early layout
   // failure here and surface it through the normal revision-checked queue.
-  const initialLayout=layoutRpc('layout_open',{document:entry,summary_only:true})
+  const initialLayout=layoutRpc('layout_open',{document:entry,summary_only:true},{build:layoutBuild,saveKey})
    .then(result=>({result}),error=>({error}));
   const [opened]=await Promise.all([
    rpc('session_open',{document:entry}),
@@ -3342,7 +3352,7 @@ async function openDocument(id){
   for(const key of ['name-search','name-label','name-signs'])$(key).value='';
   $('name-notice').textContent='';$('name-add').open=false;
   resetLayoutSynchronization();detailGuard.clear();doc=entry;
-  persistedDocumentId=entry.id;persistedRevision=entry.revision;selectedTableCell=null;selectedId=null;selectionAnchorId=null;selectionFocusId=null;editingId=null;buffer=[];canUndo=false;canRedo=false;layoutCache=null;
+  persistedLayoutKey=saveKey;persistedDocumentId=entry.id;persistedRevision=entry.revision;selectedTableCell=null;selectedId=null;selectionAnchorId=null;selectionFocusId=null;editingId=null;buffer=[];canUndo=false;canRedo=false;layoutCache=null;
   caretIndex=doc.items.length;
   showEditor();alignInitialWritingSurface=true;refreshZoomOptions();setUiFromDoc();drawKeys();renderComposer();
   // An editor can close while its first layout is still running. Start the
@@ -3479,8 +3489,9 @@ async function flushAutosave(){
   const job=autosaveQueue.catch(()=>{}).then(async()=>{
    if(persistedDocumentId!==snapshot.id||persistedRevision===null)
     throw new Error('Save target changed; reopen the document');
-   await save(snapshot,persistedRevision);
+   persistedLayoutKey=await save(snapshot,persistedRevision);
    persistedRevision=snapshot.revision;
+   rememberLayout();
   });
   autosaveQueue=job;
  }

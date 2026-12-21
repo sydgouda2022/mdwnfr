@@ -1,3 +1,4 @@
+import {savedLayout} from './saved_layout.mjs';
 /* Dedicated browser adapter. ALL content/geometry decisions remain Python. */
 const LAYOUT_ONLY = new URL(self.location.href).searchParams.get('role') === 'layout';
 const LOCAL = '/vendor/pyodide/';
@@ -53,16 +54,35 @@ async function boot() {
   })();
   return bootPromise;
 }
-self.onmessage = async ev => {
+const saved=LAYOUT_ONLY?savedLayout(request=>handler(request)):null;
+// IndexedDB reads yield between requests. Keep open, details, edits and
+// close in message order even when a read finishes after a file switch.
+let queue=Promise.resolve();
+self.onmessage=ev=>{queue=queue.then(()=>dispatch(ev));};
+async function dispatch(ev) {
   const {id,method,payload}=ev.data;
   try {
     await boot();
     if (method === 'boot') return;
+    if(saved&&method==='layout_save'){
+      try{await saved.persist(payload);}catch{/* Cache quota cannot fail a document save. */}
+      return;
+    }
     const layoutMethods=['layout','layout_open','layout_sync','layout_page','layout_columns','print_layout'];
     if (LAYOUT_ONLY && method!=='session_close' && !layoutMethods.includes(method)) throw new Error('Layout worker accepts only layout jobs');
     if (!LAYOUT_ONLY && layoutMethods.includes(method)) throw new Error('Layout jobs belong to their isolated worker');
-    const response=JSON.parse(handler(JSON.stringify({method,...payload})));
+    if(method==='layout_checkpoint'||method==='layout_resume')
+      throw new Error('Internal layout method');
+    if(saved&&method==='session_close')saved.clear();
+    const detail=method==='layout_columns'||method==='layout_page';
+    const cached=method==='layout_open'?await saved.open(payload,ev.data.identity):
+      detail?await saved.detail(method,payload):null;
+    const response=cached||JSON.parse(handler(JSON.stringify({...payload,method})));
     self.postMessage({id,...response});
+    if(saved&&response.ok){
+      if(method==='layout_sync')saved.changed();
+      if(detail&&!cached)saved.capture(method,payload,response);
+    }
   } catch(err) {
     const explanation=String(err?.message||err);
     if(method==='boot') self.postMessage({type:'fatal',error:explanation});

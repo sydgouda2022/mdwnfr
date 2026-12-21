@@ -34,11 +34,17 @@ const db={
           });
           return r;
         }
+        const keyOf=k=>Array.isArray(k)?JSON.stringify(k):k;
         return {
-          get(k){return request(()=>structuredClone(map.get(k)));},
+          get(k){return request(()=>structuredClone(map.get(keyOf(k))));},
           getAll(){return request(()=>[...map.values()].map(x=>structuredClone(x)));},
-          put(o){return request(()=>{if(name==='documents'&&failNextDocumentWrite){failNextDocumentWrite=false;throw Error('Simulated quota/IO failure');}if(name==='document-snapshots'&&failNextSnapshotWrite){failNextSnapshotWrite=false;throw Error('Simulated snapshot quota failure');}map.set(o.key??o.id,structuredClone(o));return o.key??o.id;});},
-          delete(k){return request(()=>{map.delete(k);});},
+          put(o){return request(()=>{if(name==='documents'&&failNextDocumentWrite){failNextDocumentWrite=false;throw Error('Simulated quota/IO failure');}if(name==='document-snapshots'&&failNextSnapshotWrite){failNextSnapshotWrite=false;throw Error('Simulated snapshot quota failure');}map.set(keyOf(o.key??o.id),structuredClone(o));return o.key??o.id;});},
+          delete(k){return request(()=>{
+            if(k?.lower){
+              for(const [key,value] of map)if(Array.isArray(value.key)&&
+               k.lower.every((part,i)=>value.key[i]===part))map.delete(key);
+            }else map.delete(keyOf(k));
+          });},
           index(indexName){return {getAll(query){return request(()=>[...map.values()].filter(item=>item[schema.get(name)[indexName]]===query.value).map(item=>structuredClone(item)));}};},
         };
       }
@@ -63,7 +69,7 @@ const indexedDB={open(name,version){
  return req;
 }};
 const DateFake=class extends Date {static now(){return now;}};
-const context=vm.createContext({indexedDB,IDBKeyRange:{only:value=>({value})},
+const context=vm.createContext({indexedDB,IDBKeyRange:{only:value=>({value}),bound:(lower,upper)=>({lower,upper})},
  TextEncoder,structuredClone,crypto:webcrypto,Date:DateFake,console,setImmediate});
 const source=fs.readFileSync(new URL('../web/storage.js',import.meta.url),'utf8');
 // Exercise the real pruning logic with a smaller budget to avoid allocating
@@ -72,19 +78,38 @@ const testSource=source.replace('const MAX_SNAPSHOT_BYTES=40*1024*1024;',
   'const MAX_SNAPSHOT_BYTES=4096;');
 assert.notEqual(testSource,source,'Expected production history budget');
 vm.runInContext(testSource.replaceAll('export async function ','async function ').replaceAll('export function ','function ')+
- 'globalThis.storage={save,load,list,listSnapshots,restoreSnapshot,updateProfile,loadProfile,markOpened,setPinned,listTrash,moveToTrash,restoreSelected,emptyTrash,nextUntitled};',context);
+ 'globalThis.storage={loadForEditor,writeLayoutPart,readLayoutPart,save,load,list,listSnapshots,restoreSnapshot,updateProfile,loadProfile,markOpened,setPinned,listTrash,moveToTrash,restoreSelected,emptyTrash,nextUntitled};',context);
 const {save,load,list,listSnapshots,restoreSnapshot,updateProfile,loadProfile,markOpened,setPinned,listTrash,moveToTrash,restoreSelected,emptyTrash,nextUntitled}=context.storage;
 const doc=(rev)=>({id:'d1',name:'Papyrus',revision:rev,items:[{type:'word',id:'w1',signs:['𓅓']},...Array.from({length:rev},(_,i)=>({type:'word',id:`w${i+2}`,signs:['𓏏']}))],surface:'A4',direction:'rtl',created_at:'2026-01-01',updated_at:new DateFake(now).toISOString()});
-await save(doc(0));
+const {loadForEditor,writeLayoutPart,readLayoutPart}=context.storage;
+const firstKey=await save(doc(0));
+assert.equal((await loadForEditor('d1')).saveKey,firstKey);
+const identity={id:'d1',revision:0,saveKey:firstKey,build:'0123456789abcdef'};
+const part={bytes:200,text:'saved placement geometry'};
+assert.equal(await writeLayoutPart({...identity,saveKey:'stale'},'map',part),false);
+assert.equal(await writeLayoutPart(identity,'map',part),true);
+assert.equal(await writeLayoutPart(identity,'page:0',part),true);
+assert.equal((await readLayoutPart('d1','page:0')).text,part.text);
+assert.equal(await writeLayoutPart(identity,'page:1',{bytes:40*1024*1024}),false);
+failNextSnapshotWrite=true;
+await assert.rejects(writeLayoutPart(identity,'page:2',part));
+assert.equal((await load('d1')).revision,0,'Cache quota cannot discard a committed document');
 assert.equal((await listSnapshots('d1')).length,1,'first document gets a baseline snapshot');
 await save(doc(1));
+assert.equal(await readLayoutPart('d1','map'),undefined);
+assert.equal(await readLayoutPart('d1','page:0'),undefined);
+assert.equal(await writeLayoutPart(identity,'map',part),false,'Stale background write rejected');
 assert.equal((await listSnapshots('d1')).length,1,'rapid edit does not duplicate baseline');
 now+=6*60*1000;
 await save(doc(2));
 let history=await listSnapshots('d1');
 assert.equal(history.length,2);
 assert.equal(history[0].revision,1,'checkpoint captures preceding content');
+const atTwo={...identity,revision:2,saveKey:(await loadForEditor('d1')).saveKey};
+assert.equal(await writeLayoutPart(atTwo,'map',part),true);
 let restored=await restoreSnapshot('d1',history[0].key);
+assert.equal(await readLayoutPart('d1','map'),undefined);
+assert.equal(await writeLayoutPart(atTwo,'map',part),false);
 assert.equal(restored.revision,3);
 assert.equal(restored.items.length,2);
 assert.equal((await load('d1')).revision,3);
@@ -198,10 +223,13 @@ await moveToTrash('d4',1);await emptyTrash(await listTrash());
 assert.equal(await load('d4'),undefined);
 assert.equal((await listTrash()).length,0);
 assert.equal(await nextUntitled(),'Untitled');
+const atSeven={...identity,revision:7,saveKey:(await loadForEditor('d1')).saveKey};
+assert.equal(await writeLayoutPart(atSeven,'map',part),true);
 await moveToTrash('d3',4);
 await moveToTrash('d2',(await load('d2')).revision);
 await moveToTrash('d1',7);
 await emptyTrash(await listTrash());
 assert.equal((await list()).length,0);
+assert.equal(await readLayoutPart('d1','map'),undefined);
 assert.equal((await listSnapshots('d1')).length,0,'delete cleans recovery points');
 console.log('PASS: IndexedDB storage transactions, temporal snapshots, reversible restoration, rejected restore and deletion cleanup (simulated storage engine)');

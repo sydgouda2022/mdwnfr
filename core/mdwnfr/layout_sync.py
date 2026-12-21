@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from .commands import DOCUMENT_PROPERTIES
 from .figures import valid_adjustment
-from .document import MAX_ATOMIC_OBJECTS, DocumentError, fresh_id
+from .document import MAX_ATOMIC_OBJECTS, DocumentError, assert_document, fresh_id
 from .layout import LayoutSession, _art_x, expand_compact_layout, expand_compact_page
 
 
@@ -155,6 +155,48 @@ class LayoutDocumentSession:
                 'layout': summarize_layout(snapshot) if summary_only else
                 expand_compact_layout(snapshot, self._items_by_id, metrics),
                 'layout_stats':stats, 'sync_mode':'full_open'}
+
+    def checkpoint(self, document_id, revision):
+        """Return only compact placements. Never persist history or worker tokens."""
+        if (self.document is None or self.document['id'] != document_id
+                or self.document['revision'] != revision or self.layout_session._metrics):
+            raise LayoutRevisionConflict('No matching standard layout')
+        return self.layout_session._layout
+
+    def resume(self, document, snapshot):
+        """Adopt a local, build- and save-matched JSON projection after validation."""
+        assert_document(document)
+        if (snapshot['document_id'] != document['id']
+                or any(snapshot[k] != document[k] for k in ('revision','surface','direction'))
+                or not snapshot['pages']):
+            raise LayoutRevisionConflict('Saved layout does not match the document')
+        items = {obj['id']: obj for obj in document['items']}
+        placed = set()
+        for index, page in enumerate(snapshot['pages']):
+            if page['index'] != index:
+                raise DocumentError('Invalid saved page index')
+            for i, column in enumerate(page['columns']):
+                if column['index'] != i:
+                    raise DocumentError('Invalid saved column index')
+                if column['kind'] == 'composition':
+                    placed.update(member['id'] for member in column['placements'])
+                    continue
+                # JSON arrays must return to compact tuples for later edits.
+                column['placements'] = [tuple(record) for record in column['placements']]
+                for ident, _, _, _ in column['placements']:
+                    placed.add(ident)
+                if 'text_runs' in column:
+                    column['text_runs'] = [tuple(run) for run in column['text_runs']]
+        if placed != items.keys():
+            raise DocumentError('Saved layout has stale object identities')
+        summary = summarize_layout(snapshot)
+        session = LayoutSession(compact=True)
+        session._document, session._layout, session._metrics = document, snapshot, {}
+        self.document, self.layout_session = document, session
+        self._items_by_id, self._window = items, None
+        return {'document_id': document['id'], 'revision': document['revision'],
+                'layout': summary, 'layout_stats': {'mode':'saved_layout', 'computed_columns':0},
+                'sync_mode':'saved_layout'}
 
     def sync(self, document_id: str, base_revision: int, changes: list,
              metrics: dict | None = None, summary_only: bool = False) -> dict:

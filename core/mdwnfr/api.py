@@ -84,6 +84,12 @@ def handle(request: dict, *, _from_json: bool = False) -> dict:
     if name=="transact":
         _discard_legacy_overlays(request["document"])
         return {"document":transaction(request["document"],request["action"])}
+    if name=="layout_checkpoint":
+        return {"snapshot": _layout_document_session.checkpoint(
+            request["document_id"], request["revision"])}
+    if name=="layout_resume":
+        _discard_legacy_overlays(request["document"])
+        return _layout_document_session.resume(request["document"], request["snapshot"])
     if name=="layout_open":
         _discard_legacy_overlays(request["document"])
         return _layout_document_session.open(request["document"], request.get("metrics"),
