@@ -55,8 +55,15 @@ function assertUniqueName(name,id,entries){
 export async function checkName(name,id=null){assertUniqueName(name,id,await operation('readonly',s=>s.getAll(),INDEX));}
 export async function nextUntitled(){
  const names=new Set((await operation('readonly',s=>s.getAll(),INDEX)).map(x=>nameKey(x.name)));
- let name='Untitled';for(let i=2;names.has(nameKey(name));i++)name='Untitled '+i;
- return name;
+ // Papyrus roll and additive Egyptian numerals. Check Trash too, so names
+ // remain unique when a previously deleted document is restored.
+ for(let n=1;;n++){
+  let name='𓏛 ';
+  for(const [unit,sign] of [[1000000,'𓁨'],[100000,'𓆐'],[10000,'𓂭'],[1000,'𓆼'],[100,'𓍢'],[10,'𓎆']])
+   name+=sign.repeat(unit===1000000?Math.floor(n/unit):Math.floor(n/unit)%10);
+  if(n%10)name+=String.fromCodePoint(0x133f9+n%10);
+  if(!names.has(nameKey(name)))return name;
+ }
 }
 // A small indexed Unicode snippet enables previews without loading embedded images.
 export function countWords(items){

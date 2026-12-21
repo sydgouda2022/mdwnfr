@@ -17,7 +17,7 @@ SHELL = (
     'vendor/hieroglyphic/keyboard_api.mjs','vendor/hieroglyphic/keyboard_search.mjs',
     'vendor/hieroglyphic/keyboard_catalog.js','vendor/hieroglyphic/lexicon_install.mjs',
     'vendor/hieroglyphic/THIRD_PARTY_NOTICES.md',
-    'icons/app-192.png', 'icons/app-512.png',
+    'assets/nile.webp', 'icons/document.svg', 'icons/app-192.png', 'icons/app-512.png',
     'icons/apple-touch-icon.png', 'icons/keyboard_icon.svg',
 )
 RUNTIME = (

@@ -1,3 +1,4 @@
+import {filterLibrary,libraryInput,libraryGestures} from './library.mjs';
 import {readOpeningDrawing} from './saved_layout.mjs';
 import {installFigureGroup} from './figure_group.mjs';
 import {checkRaster,checkBackupDepth} from './import_limits.mjs';
@@ -741,12 +742,15 @@ function showPageInViewport(index){
 }
 let libraryBusy=false;
 const libraryPrefs=(()=>{
- try{const p=JSON.parse(localStorage.getItem('mdwnfr-library-view')||'{}');return {sort:p.sort==='name'?'name':'recent',view:['list','grid'].includes(p.view)?p.view:null};}
- catch{return {sort:'recent',view:null};}
+ try{const p=JSON.parse(localStorage.getItem('mdwnfr-library-view')||'{}');return {density:[0,1,2,3].includes(p.density)?p.density:1,sort:p.sort==='name'?'name':'recent',view:['list','grid'].includes(p.view)?p.view:null};}
+ catch{return {density:1,sort:'recent',view:null};}
 })();
 function libraryView(){return libraryPrefs.view||(matchMedia('(max-width: 720px)').matches?'list':'grid');}
-function libraryPreferencesChanged(){
+function saveLibraryPreferences(){
  try{localStorage.setItem('mdwnfr-library-view',JSON.stringify(libraryPrefs));}catch{}
+}
+function libraryPreferencesChanged(){
+ saveLibraryPreferences();
  void renderDocList().catch(e=>showLibraryError(e.message));
 }
 const libraryScreen=$('library-screen');
@@ -1471,7 +1475,9 @@ function glyphKeyRows(container,group,columns,accept){
    if(container.id==='keys')key.tabIndex=i===0&&!row.children.length?0:-1;
    key.append(facingSignNode(sign.glyph,'key-glyph'));
    key.title=sign.code;key.setAttribute('aria-label',sign.code+' '+sign.glyph);
-   bindSign(key,sign.glyph,accept);row.append(key);
+   if(container.id==='library-keys')key.onclick=()=>accept(sign.glyph);
+   else bindSign(key,sign.glyph,accept);
+   row.append(key);
   }
   container.append(row);
  }
@@ -1483,7 +1489,9 @@ function numeralKeyRow(container,accept){
   if(container.id==='numbers')key.tabIndex=container.children.length?-1:0;
   key.append(facingSignNode(n.sign,'glyph'));key.title='Egyptian numeral '+n.value;
   key.setAttribute('aria-label','Egyptian numeral '+n.value);
-  bindSign(key,n.sign,accept);container.append(key);
+  if(container.id==='library-keys')key.onclick=()=>accept(n.sign);
+  else bindSign(key,n.sign,accept);
+  container.append(key);
  }
 }
 $('insert-image-choose').onclick=()=>$('insert-image-file').click();
@@ -3221,7 +3229,7 @@ function showEditor(){
  requestAnimationFrame(()=>window.dispatchEvent(new Event('mdwnfr-editor-open')));
 }
 function setLibraryBusy(value){
- libraryBusy=value;$('create-document').disabled=value||!ready;
+ libraryBusy=value;$('empty-new').disabled=$('create-document').disabled=value||!ready;
  $('library-import').disabled=value||!ready;
  for(const btn of document.querySelectorAll('.document-grid button')){
   const needsEngine=btn.classList.contains('rename-action');
@@ -3604,6 +3612,7 @@ async function createDocument(){
  if(libraryBusy||!ready)return;
  setLibraryBusy(true);showLibraryError();
  try{
+  setSearch('');
   const name=await nextUntitled();
   const entry=(await rpc('new',{name})).document;
   await save(entry,null);
@@ -5251,7 +5260,36 @@ $('color-black').onclick=()=>styleSelected({color:'#192433'});
 $('color-red').onclick=()=>styleSelected({color:'#ac2533'});
 $('delete').onclick=()=>{hideEditMenu();deleteSelection();};
 $('library').onclick=()=>{closePanels();backToLibrary();};
-$('create-document').onclick=createDocument;
+$('empty-new').onclick=$('create-document').onclick=createDocument;
+let libraryQuery='';
+function setSearch(value){
+ libraryQuery=value;
+ $('search-clear').hidden=!value;
+ $('search-clear').querySelector('span').textContent=value;
+ document.querySelector('.library-main').scrollTop=0;
+}
+function libraryText(value,rename=false){
+ return libraryInput(value,rename,(host,group,columns,accept)=>{
+  if(group==='numbers')numeralKeyRow(host,accept);
+  else glyphKeyRows(host,group,columns,accept);
+ });
+}
+$('library-search').onclick=async()=>{
+ const value=await libraryText(libraryQuery);
+ if(value!==null){setSearch(value);libraryPreferencesChanged();}
+};
+$('search-clear').onclick=()=>{setSearch('');libraryPreferencesChanged();};
+let titleResize;
+function resizeTitles(){
+ clearTimeout(titleResize);
+ if(!libraryScreen.hidden)titleResize=setTimeout(()=>composeLibraryTitles($('doc-list')),160);
+}
+window.addEventListener('resize',resizeTitles);
+libraryGestures($('doc-list'),delta=>{
+ libraryPrefs.density=Math.min(3,Math.max(0,libraryPrefs.density+delta));
+ $('doc-list').dataset.density=libraryPrefs.density;
+ resizeTitles();saveLibraryPreferences();
+});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&doc)flushAutosave().catch(()=>{});});
 window.addEventListener('pagehide',()=>{if(doc)flushAutosave().catch(()=>{});});
 
@@ -5303,15 +5341,15 @@ function modal({title,description='',action='Continue',initialValue=null,destruc
 async function renameDocument(id){
  if(libraryBusy||!ready)return;
  const entry=await load(id);if(!entry){await renderDocList();return;}
- const decision=await modal({title:'Rename document',description:'Choose a name for this document.',action:'Rename',initialValue:entry.name});
- if(!decision.confirmed||decision.value===entry.name)return;
+ const newName=await libraryText(entry.name,true);
+ if(!newName||newName===entry.name)return;
  setLibraryBusy(true);showLibraryError();
  try{
   // Rename through the authoritative Python transaction engine.
   const latest=await load(id);
   if(!latest)throw new Error('Document no longer exists');
   if(latest.revision!==entry.revision)throw new Error('This document changed in another tab. Reopen it before renaming.');
-  const result=await rpc('transact',{document:latest,action:{op:'set_document',name:decision.value,base_revision:latest.revision}});
+  const result=await rpc('transact',{document:latest,action:{op:'set_document',name:newName,base_revision:latest.revision}});
   await save(result.document,latest.revision);
   await renderDocList();
  }catch(e){showLibraryError('Could not rename document: '+e.message);}
@@ -5390,7 +5428,7 @@ async function downloadEditableBackup(record){
  const payload=JSON.stringify({format:BACKUP_FORMAT,schema:1,document:portable});
  const blob=new Blob([payload],{type:'application/json'});
  if(blob.size>BACKUP_MAX_BYTES)throw Error('Portable backup exceeds 120 MiB');
- const safeName=(record.name||'document').replace(/[^a-z0-9_-]+/gi,'-').slice(0,60)||'document';
+ const safeName=Array.from((record.name||'document').replace(/[^\p{L}\p{N}_-]+/gu,'-')).slice(0,60).join('')||'document';
  const url=URL.createObjectURL(blob);
  const anchor=document.createElement('a');anchor.href=url;anchor.download=safeName+'.mdwnfr';
  document.body.append(anchor);anchor.click();anchor.remove();
@@ -5445,6 +5483,7 @@ $('library-import-file').onchange=async event=>{
   }
   if(imported.name!==name)imported=(await rpc('transact',{document:imported,action:{op:'set_document',name,base_revision:imported.revision}})).document;
   await save(imported,null);
+  setSearch('');
   await renderDocList();
  }catch(error){if(!signal.aborted)showLibraryError('Import failed: '+error.message);}
  finally{$('import-progress').hidden=true;$('import-cancel').onclick=null;setLibraryBusy(false);}
@@ -5536,17 +5575,60 @@ document.addEventListener('keydown',e=>{
  const trigger=$('doc-list').querySelector('.document-more[aria-expanded=true]');
  closeLibraryMenus();trigger?.focus();
 });
+// Only typeset visible names. The plain Unicode title is usable before the
+// Python worker is ready and remains the fallback for mixed-script names.
+let titleObserver;
+function composeLibraryTitles(root){
+ titleObserver?.disconnect();
+ const nodes=root.querySelectorAll('.document-name[lang=egy]');
+ if(!nodes.length)return;
+ async function draw(visible){
+  if(!await engineStarted)return;
+  for(const node of visible){
+   if(!node.isConnected||!libraryScreen.contains(node)||libraryScreen.hidden)continue;
+   const words=node.dataset.title.trim().split(/\s+/u);
+   if(words.some(w=>Array.from(w).length>8))continue;
+   try{
+    const {shapes}=await rpc('title_shapes',{words});
+    if(!node.isConnected||!shapes.every(Boolean))continue;
+    const height=Math.max(...shapes.map(q=>q.height));
+    const width=shapes.reduce((sum,q)=>sum+q.width,0);
+    const size=parseFloat(getComputedStyle(node).fontSize);
+    const scale=Math.min(1.12/height,(node.closest('button').clientWidth/size-.13*(words.length-1))/width);
+    if(scale*height<.76){node.textContent=node.dataset.title;continue;}
+    const row=document.createElement('span');row.className='title-composed';row.dir='rtl';
+    for(const shape of shapes){
+     const ink=document.createElement('span');
+     ink.style.width=shape.width*scale+'em';ink.style.height=shape.height*scale+'em';
+     drawQuadratInk(ink,shape,'#191817',false,'rtl');row.append(ink);
+    }
+    node.replaceChildren(row);
+   }catch{/* Unsupported compositions retain their readable filename. */}
+  }
+ }
+ if(!('IntersectionObserver' in window)){void draw(nodes);return;}
+ titleObserver=new IntersectionObserver((records,observer)=>{
+  const visible=records.filter(r=>r.isIntersecting).map(r=>r.target);
+  for(const node of visible)observer.unobserve(node);
+  void draw(visible);
+ },{root:document.querySelector('.library-main')});
+ for(const node of nodes)titleObserver.observe(node);
+}
 let libraryRender=0;
 async function renderDocList(){
  const generation=++libraryRender;
  closeLibraryMenus();const root=$('doc-list');
  const byName=(a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:'base'})||a.name.localeCompare(b.name)||a.id.localeCompare(b.id);
- const entries=(await list()).sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)||(a.pinned||libraryPrefs.sort==='name'?byName(a,b):(b.last_opened_at||'').localeCompare(a.last_opened_at||'')||byName(a,b)));
+ const all=await list();
+ if(generation!==libraryRender)return;
+ const latest=all.reduce((best,e)=>e.last_opened_at&&(e.last_opened_at>(best?.last_opened_at||''))?e:best,null);
+ const entries=(await filterLibrary(all,libraryQuery)).sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)||(libraryPrefs.sort==='name'?byName(a,b):(b.last_opened_at||'').localeCompare(a.last_opened_at||'')||byName(a,b)));
  if(generation!==libraryRender)return;
  root.replaceChildren();
- const view=libraryView();root.dataset.view=view;$('library-sort').value=libraryPrefs.sort;$('library-sort-label').textContent=libraryPrefs.sort==='name'?'Name (A–Z)':'Last opened';
+ const view=libraryView();root.dataset.view=view;$('library-sort').value=libraryPrefs.sort;root.dataset.density=libraryPrefs.density;
  $('library-view-list').setAttribute('aria-pressed',String(view==='list'));$('library-view-grid').setAttribute('aria-pressed',String(view==='grid'));
  $('library-empty').hidden=entries.length>0;
+ $('empty-new').hidden=!!libraryQuery;$('search-empty').hidden=!libraryQuery;
  $('library-count').textContent=entries.length?entries.length+' document'+(entries.length===1?'':'s'):'';
  let section=null;
  for(const entry of entries){
@@ -5554,16 +5636,19 @@ async function renderDocList(){
   if(section!==pinned){section=pinned;const heading=document.createElement('h2');heading.className='library-section-heading';heading.textContent=pinned?'Pinned':(libraryPrefs.sort==='name'?'Documents':'Recent');root.append(heading);}
   const title=entry.name||'Untitled';
   const card=document.createElement('article');card.className='document-card';
+  if(pinned)card.dataset.pinned='';
+  if(entry===latest)card.dataset.latest='';
   const open=document.createElement('button');open.className='document-open';open.type='button';
+  open.draggable=true;
+  if(entry===latest)open.setAttribute('aria-current','true');
   open.setAttribute('aria-label','Open '+title);open.onclick=()=>{closeLibraryMenus();void openDocument(entry.id);};
   const preview=document.createElement('span');preview.className='document-preview';preview.setAttribute('aria-hidden','true');
   const logo=document.createElement('span');logo.className='document-logo';logo.textContent='𓏞';preview.append(logo);
   const detail=document.createElement('span');detail.className='document-details';
   const name=document.createElement('strong');name.className='document-name';name.textContent=title;
-  const date=document.createElement('span');date.className='document-date';
-  const stamp=new Date(entry.last_opened_at||'');
-  date.textContent=Number.isNaN(stamp.getTime())?'Never opened':'Opened '+new Intl.DateTimeFormat(undefined,{year:'numeric',month:'short',day:'numeric'}).format(stamp);
-  detail.append(name,date);open.append(preview,detail);
+  name.dir='auto';
+  if(/^[\u{13000}-\u{1342f}\s]+$/u.test(title)){name.lang='egy';name.dataset.title=title;}
+  detail.append(name);open.append(preview,detail);
   const controls=document.createElement('div');controls.className='document-actions';
   const more=document.createElement('button');more.type='button';more.className='document-more';
   more.innerHTML=libraryMenuIcons.more;more.setAttribute('aria-label','More options for '+title);more.setAttribute('aria-expanded','false');more.setAttribute('aria-haspopup','menu');
@@ -5596,6 +5681,7 @@ async function renderDocList(){
   pin.onclick=async()=>{closeLibraryMenus();if(libraryBusy)return;try{await setPinned(entry.id,!entry.pinned);showLibraryError();await renderDocList();}catch(e){showLibraryError(e.message);}};
   menu.append(pin,rename,exportBtn,del);controls.append(more,menu);card.append(open,controls);root.append(card);
  }
+ composeLibraryTitles(root);
  setLibraryBusy(libraryBusy);
 }
 
