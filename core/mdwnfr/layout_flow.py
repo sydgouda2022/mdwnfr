@@ -257,10 +257,23 @@ def _layout(doc: dict, glyph_metrics: dict | None,
         stats.update(replayed_lanes=0, reused_justifications=0)
     run_start = None
 
+    # Every candidate spelling in the lane sees the same obstacle field.
+    # Forget the answer on page turns and whenever a frame moves or arrives.
+    current_lane = None
     def obstacles_at(index):
+        nonlocal current_lane
+        if current_lane is not None and current_lane[0] == index:
+            return current_lane[1]
         left = index * width
-        return [ob for ob in obstacles if ob[4] - gap < left + width
-                and ob[4] + ob[2] + gap > left]
+        nearby = [ob for ob in obstacles if ob[4] - gap < left + width
+                  and ob[4] + ob[2] + gap > left]
+        current_lane = (index, nearby)
+        return nearby
+
+    def reset_origins():
+        nonlocal current_lane
+        current_lane = None
+        origin_cache.clear()
 
     def replay_lane(record):
         nonlocal slot
@@ -306,7 +319,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
         slot = 0
         obstacles = []
         word_ink_by_slot = {}
-        origin_cache.clear()
+        reset_origins()
 
     def align_trailing_frames():
         """Move a closing run of inline names as a unit, keeping its text rigid.
@@ -345,7 +358,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
                 seed['placements'][0] = (pos[0], round(y, 5), *pos[2:])
             else:
                 pos['y'] = round(y, 5)
-        origin_cache.clear()
+        reset_origins()
         return start + shift - gap
 
     def finish_lane(overflow=False):
@@ -565,13 +578,13 @@ def _layout(doc: dict, glyph_metrics: dict | None,
         bold=bool(item.get('bold',False))
         # With no obstacles the same shape has identical limits in every
         # lane. Keep the shape alive while using its identity as a fast key.
-        key=(slot if obstacles else None,id(shape),bold)
+        nearby=obstacles_at(slot)
+        key=(slot if nearby else None,id(shape),bold)
         cached=origin_cache.get(key)
         if cached is not None:
             return cached[1]
         lane_x=slot*width
         clearance=gap
-        nearby=obstacles_at(slot)
         allowed=free_word_starts(shape,column_left=lane_x,
             top=top,bottom=bottom,clearance=clearance,obstacles=nearby,
             ink_expansion=max((g.font_size for g in shape.signs),default=0)*.006
@@ -587,8 +600,11 @@ def _layout(doc: dict, glyph_metrics: dict | None,
         return _adaptive_candidates(signs,width,ratios)
 
     def first_origin(shape,item,start):
-        return next((max(a,start) for a,b in word_origins(shape,item)
-                     if max(a,start)<=b+1e-7),None)
+        for a,b in word_origins(shape,item):
+            origin = a if start < a else start
+            if origin <= b + 1e-7:
+                return origin
+        return None
 
     def legal_at(shape,item,origin):
         return any(a-1e-6<=origin<=b+1e-6 for a,b in word_origins(shape,item))
@@ -1003,7 +1019,7 @@ def _layout(doc: dict, glyph_metrics: dict | None,
             if inline:
                 trailing_frames.append((seed, len(obstacles)))
             obstacles.append(new_obstacle)
-            origin_cache.clear()
+            reset_origins()
             # Keep pending quadrats, current slot and their natural y cursor.
             # Their column can continue once the object occupies its contour.
 

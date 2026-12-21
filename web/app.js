@@ -1,3 +1,4 @@
+import {readOpeningDrawing} from './saved_layout.mjs';
 import {installFigureGroup} from './figure_group.mjs';
 import {checkRaster,checkBackupDepth} from './import_limits.mjs';
 import {installStripNavigation} from './keyboard_navigation.mjs';
@@ -1099,6 +1100,7 @@ $('context-edit').onclick=()=>{
  target.scrollIntoView({block:'nearest'});
 };
 function setCanvasLoading(loading){
+ if(!loading)clearOpening();
  $('canvas-loading').hidden=!loading;
  $('canvas-area').setAttribute('aria-busy',String(loading));
 }
@@ -3192,6 +3194,7 @@ function closeWorkerSessions(){
  });
 }
 function showLibrary(){
+ clearOpening();
  if(insertDraft)closeInsertSheet();
  ++layoutVersion;queuedLayout=null;detailGuard.clear();libraryScreen.hidden=false;editorScreen.hidden=true;
  closeWorkerSessions();
@@ -3218,18 +3221,26 @@ function setLibraryBusy(value){
  libraryBusy=value;$('create-document').disabled=value||!ready;
  $('library-import').disabled=value||!ready;
  for(const btn of document.querySelectorAll('.document-grid button')){
-  const needsEngine=btn.classList.contains('document-open')||btn.classList.contains('rename-action');
+  const needsEngine=btn.classList.contains('rename-action');
   btn.disabled=value||(needsEngine&&!ready);
  }
 }
 
+let signalBoot;
+const engineStarted=new Promise(resolve=>{signalBoot=resolve;});
 worker.onmessage=async ev=>{
  const m=ev.data;
- if(m.type==='fatal'){ready=false;setLibraryBusy(true);$('library-state').textContent='Editor unavailable';showLibraryError('Python runtime could not start: '+m.error);status('Python runtime unavailable',true);return;}
- if(m.type==='ready') {ready=true;status('Ready');setLibraryBusy(false);await initialize();return;}
+ if(m.type==='fatal'){signalBoot(false);ready=false;setLibraryBusy(true);$('library-state').textContent='Editor unavailable';showLibraryError('Python runtime could not start: '+m.error);status('Python runtime unavailable',true);return;}
+ if(m.type==='ready'){
+  await profileLoaded;
+  ready=true;signalBoot(true);
+  if(!libraryBusy)status('Ready');
+  setLibraryBusy(libraryBusy);
+  return;
+ }
  if(m.id!==undefined&&pending.has(m.id)) {const {resolve,reject}=pending.get(m.id);pending.delete(m.id);m.ok?resolve(m):reject(new Error(m.error));}
 };
-worker.onerror=e=>{ready=false;setLibraryBusy(true);showLibraryError('Python runtime error: '+e.message);status('Python runtime unavailable',true);};
+worker.onerror=e=>{signalBoot(false);ready=false;setLibraryBusy(true);showLibraryError('Python runtime error: '+e.message);status('Python runtime unavailable',true);};
 function handleLayoutMessage(ev){
  const m=ev.data;
  if(m.type==='ready'){scheduleLayoutIdle();return;}
@@ -3322,34 +3333,93 @@ function setUiFromDoc(indexReady=false){
  // which word is selected. Refresh the contextual strip from that revision.
  updateObjectQuickActions();
 }
+const profileLoaded=loadProfile().then(profile=>{
+ writingProfile={...emptyProfile(),...(profile||{})};
+ if(!Array.isArray(writingProfile.personal_entries))writingProfile.personal_entries=[];
+}).catch(e=>showLibraryError('Unable to load preferences: '+e.message));
 async function initialize(){
- try {
-  writingProfile={...emptyProfile(),...(await loadProfile()||{})};
-  if(!Array.isArray(writingProfile.personal_entries)) writingProfile.personal_entries=[];
-  // No implicit 'Untitled' document, and no last-document auto-open.
-  await renderDocList();
- }catch(e){showLibraryError('Unable to load the documents library: '+e.message);status(String(e.message),true);return;}
+ try{await renderDocList();}
+ catch(e){showLibraryError('Unable to read local documents: '+e.message);return;}
  if(!document.hidden&&!layoutWorker&&!doc&&$('doc-list').querySelector('.document-open')){
   // An optional warmup must never block library access or a later retry.
   try{getLayoutWorker().postMessage({method:'boot'});}
   catch{releaseLayoutWorker();}
  }
 }
+// A bounded, inert first view is separate from the editable document. A
+// partial roll cannot decide final spacing or supply selections or exports.
+let openingView=null,openingTicket=null;
+function clearOpening(){
+ openingView?.remove();openingView=null;openingTicket=null;
+}
+function displayOpening(entry,page,mode){
+ const host=document.createElement('div');
+ host.className='opening-view';host.dataset.mode=mode;
+ const label=document.createElement('div');label.className='opening-label';
+ label.textContent='Preview · Preparing editor…';label.setAttribute('role','status');
+ const scroller=document.createElement('div');scroller.className='opening-scroll';
+ const shell=document.createElement('div');shell.className='page-shell';shell.inert=true;
+ scroller.append(shell);host.append(scroller,label);
+ const objects=new Map();
+ for(const col of page.columns)for(const item of col.placements){
+  if(item.type!=='word'){
+   const source=entry.items.find(o=>o.id===item.id);
+   if(!source)return;
+   objects.set(item.id,source);
+  }
+ }
+ paintPageContent(null,{...page,direction:entry.direction},shell,objects);
+ const paper=shell.firstElementChild;
+ const scale=Math.min(2,Math.max(110,innerHeight-165)/(page.height*pxmm));
+ // A saved window has absolute coordinates on the full roll. Keep the
+ // scroll range bounded to its actual columns, including the leading margin.
+ let left=page.width,right=0;
+ for(const col of page.columns){
+  left=Math.min(left,col.x);right=Math.max(right,col.x+col.width);
+  for(const item of col.placements){
+   left=Math.min(left,item.x);right=Math.max(right,item.x+(item.width_mm??col.width));
+  }
+ }
+ const rtl=entry.direction==='rtl';
+ const shift=rtl?Math.max(0,left-4):0;
+ const width=rtl?page.width-shift:Math.min(page.width,right+4);
+ shell.style.width=mm(width*scale);shell.style.height=mm(page.height*scale);
+ paper.style.left=mm(-shift*scale);
+ paper.style.transform='scale('+scale+')';
+ openingView=host;
+ (editorScreen.hidden?libraryScreen:$('canvas-loading')).append(host);
+ if(entry.direction==='rtl')scroller.scrollLeft=scroller.scrollWidth;
+}
 async function openDocument(id){
- if(libraryBusy||!ready)return;
- setLibraryBusy(true);showLibraryError();
+ if(libraryBusy)return;
+ setLibraryBusy(true);showLibraryError();status('Opening document…');
+ const ticket={};openingTicket=ticket;
  try{
-  const {entry,saveKey}=await loadForEditor(id);
+  const {entry,saveKey,openingPart}=await loadForEditor(id);
   if(!entry)throw new Error('Document not found. It may have been deleted.');
+  const identity={build:layoutBuild,saveKey};
+  // Queue the preview ahead of full layout. The editing worker can start
+  // independently, even while the opening drawing is being decoded.
+  const longRoll=entry.surface==='papyrus'&&entry.items.length>=5000;
+  const saved=longRoll&&openingPart?await readOpeningDrawing(
+   {...identity,id:entry.id,revision:entry.revision},openingPart).catch(()=>null):null;
+  const artwork=unembeddedArtwork(entry.items).size?ensureArtworkCatalog():Promise.resolve();
+  let preview=null;
+  if(longRoll&&!saved&&!entry.relations?.length){
+   const prefix={...entry,items:entry.items.slice(0,384)};
+   preview=layoutRpc('layout',{document:prefix}).then(r=>r.layout.pages[0],()=>null);
+  }
+  void Promise.all([saved||preview,artwork]).then(([page])=>{
+   if(page&&openingTicket===ticket)displayOpening(entry,page,saved?'saved':'prefix');
+  }).catch(()=>{});
+
   // Both workers validate their own snapshot. Let them run in parallel;
   // only the editor receipt can authorize opening. Settle an early layout
   // failure here and surface it through the normal revision-checked queue.
   const initialLayout=layoutRpc('layout_open',{document:entry,summary_only:true},{build:layoutBuild,saveKey})
    .then(result=>({result}),error=>({error}));
-  const [opened]=await Promise.all([
-   rpc('session_open',{document:entry}),
-   unembeddedArtwork(entry.items).size?ensureArtworkCatalog():null
-  ]);
+  if(!ready&&!(await engineStarted))throw Error('Editor unavailable');
+  const [opened]=await Promise.all([rpc('session_open',{document:entry}),artwork]);
   figureDigests=opened.figure_digests;
   draftStyles=opened.draft_styles;
   nameCatalog=opened.cartouche_names||{};
@@ -3359,7 +3429,13 @@ async function openDocument(id){
   resetLayoutSynchronization();detailGuard.clear();doc=entry;
   persistedLayoutKey=saveKey;persistedDocumentId=entry.id;persistedRevision=entry.revision;selectedTableCell=null;selectedId=null;selectionAnchorId=null;selectionFocusId=null;editingId=null;buffer=[];canUndo=false;canRedo=false;layoutCache=null;
   caretIndex=doc.items.length;
-  showEditor();alignInitialWritingSurface=true;refreshZoomOptions();setUiFromDoc();drawKeys();renderComposer();
+  const scroller=openingView?.firstElementChild;
+  const offset=scroller?.scrollLeft;
+  showEditor();
+  if(openingView){
+   $('canvas-loading').append(openingView);scroller.scrollLeft=offset;
+  }
+  alignInitialWritingSurface=true;refreshZoomOptions();setUiFromDoc();drawKeys();renderComposer();
   // An editor can close while its first layout is still running. Start the
   // recency write now, so the next library read can't overtake it.
   void reflow(initialLayout);
@@ -3635,7 +3711,7 @@ async function pumpLayoutQueue(){
     else if($('state').textContent==='Loading document…'&&persistedRevision===doc.revision)
      status(savedMessage(doc.revision));
    }catch(e){
-    if(version===layoutVersion)status('Layout: '+e.message,true);
+    if(version===layoutVersion){setCanvasLoading(false);status('Layout: '+e.message,true);}
    }
   }
  }finally{layoutInFlight=false;}
@@ -5501,4 +5577,4 @@ window.addEventListener('beforeunload',event=>{
 // Library appears immediately, even if the Python engine is still loading.
 showLibrary();
 showOfflineReadiness();
-renderDocList().catch(e=>showLibraryError('Unable to read local documents: '+e.message));
+void initialize();

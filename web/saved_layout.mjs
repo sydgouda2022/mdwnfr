@@ -17,6 +17,15 @@ async function read(key,part){
  if((await fingerprint(key,part,saved.text)).hash!==saved.hash)return null;
  return JSON.parse(saved.text);
 }
+// Only a drawing from the exact save and build can be shown before the
+// worker finishes validating the full map. Never adopt it as editable state.
+export async function readOpeningDrawing(key,part){
+ if(!validBuild(key.build)||!/^columns:0:0:[0-9]+$/.test(part))return null;
+ const drawing=await read(key,part);
+ if(drawing?.document_id!==key.id||drawing.revision!==key.revision||
+    drawing.start!==0||drawing.page?.index!==0||!drawing.page.columns?.length)return null;
+ return drawing.page;
+}
 async function write(key,part,text){
  const meta=await fingerprint(key,part,text);
  return writeLayoutPart(key,part,{...meta,text});

@@ -15,29 +15,28 @@ async function activate(worker) {
   });
 }
 
-async function boot() {
+async function prepareRelease() {
   if('serviceWorker' in navigator){
     let updateError=null;
     try{
-      const registration=await navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'});
-      // An already-coherent offline release must not wait for a network update.
-      // New releases still use the existing atomic activation path.
-      let coherent=false;
+      // A controlled tab can prove coherence from the installed cache alone.
+      // Never block that path on registration or an update-server round trip.
       if(navigator.serviceWorker.controller){
-        try{
-          const current=document.querySelector('meta[name="mdwnfr-build"]')?.content;
-          const response=await fetch('/index.html',{cache:'no-store'});
-          if(response.ok){
-           const html=new DOMParser().parseFromString(await response.text(),'text/html');
-           coherent=html.querySelector('meta[name="mdwnfr-build"]')?.content===current;
+        const current=document.querySelector('meta[name="mdwnfr-build"]')?.content;
+        const response=await fetch('/index.html',{cache:'no-store'}).catch(()=>null);
+        if(response?.ok&&current){
+          const html=new DOMParser().parseFromString(await response.text(),'text/html');
+          if(html.querySelector('meta[name="mdwnfr-build"]')?.content===current){
+            void navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'})
+              .then(reg=>reg.update()).catch(()=>{});
+            return true;
           }
-        }catch(_){}
+        }
       }
-      if(coherent)void registration.update().catch(()=>{});
-      else{
-       await registration.update().catch(error=>{updateError=error;});
-       await activate(registration.installing||registration.waiting||registration.active);
-      }
+      const registration=await navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'});
+      if(!registration.installing&&!registration.waiting)
+        await registration.update().catch(error=>{updateError=error;});
+      await activate(registration.installing||registration.waiting||registration.active);
     }catch(error){updateError=error;}
     // A freshly installed worker can activate before clients.claim() has
     // assigned a controller to this tab. Never import new JS into HTML from
@@ -65,7 +64,7 @@ async function boot() {
     const complete=html.querySelector('meta[name="mdwnfr-build"]')?.content;
     if(current!==complete){
       if(updateError)throw updateError;
-      location.reload();return;
+      location.reload();return false;
     }
     // An unavailable update server must not block a coherent offline release.
   }
@@ -76,10 +75,10 @@ async function boot() {
     stylesheet.onload=resolve;stylesheet.onerror=resolve;
     stylesheet.href='/style.css?boot='+Date.now();
   });
-  await import('./app.js');
+  return true;
 }
 
-boot().catch(error=>{
+prepareRelease().then(proceed=>proceed&&import('./app.js')).catch(error=>{
   const message=document.getElementById('library-error');
   message.hidden=false;message.textContent='MdwNfr could not finish loading. Reopen the app to retry. '+error.message;
   document.getElementById('library-state').textContent='Could not start';

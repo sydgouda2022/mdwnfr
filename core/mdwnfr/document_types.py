@@ -174,11 +174,14 @@ def replace_nested_word(existing: dict | None, signs: list[str]) -> dict:
     }
 
 
+_WORD_COLOR = re.compile(r"#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?")
+
+
 def validate_word_record(obj: dict) -> None:
     """Validate imported word styles as rigorously as native Unicode."""
     validate_signs(obj.get("signs"))
     color = obj.get("color")
-    if not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?", color):
+    if not isinstance(color, str) or not _WORD_COLOR.fullmatch(color):
         raise DocumentError("Invalid word color")
     if type(obj.get("bold")) is not bool:
         raise DocumentError("Word bold must be a boolean")
@@ -190,9 +193,10 @@ def validate_word_record(obj: dict) -> None:
     atoms = obj.get("symbol_ids")
     if not isinstance(atoms, list) or len(atoms) != len(obj["signs"]):
         raise DocumentError("Every symbol must have one persistent ID")
-    if len(set(atoms)) != len(atoms) or any(
-        not isinstance(uid, str) or not uid or len(uid) > 128 for uid in atoms
-    ):
+    for uid in atoms:
+        if not isinstance(uid, str) or not uid or len(uid) > 128:
+            raise DocumentError("Invalid symbol identity")
+    if len(atoms) > 1 and len(set(atoms)) != len(atoms):
         raise DocumentError("Invalid symbol identity")
 
 

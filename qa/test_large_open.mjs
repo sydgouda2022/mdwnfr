@@ -13,6 +13,12 @@ for(const engine of [chromium,webkit]){
   await page.addInitScript(()=>{
    const Native=window.Worker;
    window.calls=[];
+   new MutationObserver(()=>{
+    const host=document.querySelector('.opening-view');
+    if(!host||window.preview)return;
+    window.preview={mode:host.dataset.mode,inert:host.querySelector('.page-shell').inert,
+      count:host.querySelectorAll('.register-word').length};
+   }).observe(document,{childList:true,subtree:true});
    window.replies=[];
    window.Worker=class extends Native{
     constructor(...args){
@@ -43,7 +49,7 @@ for(const engine of [chromium,webkit]){
   assert.equal(await page.evaluate(()=>calls.includes('layout_open')||calls.includes('session_open')),false,
    'Library warmup must never open a document');
   for(const kind of ['first','reopen','restart']){
-   await open.evaluate(button=>{window.calls=[];window.replies=[];window.start=performance.now();button.click();});
+   await open.evaluate(button=>{window.preview=null;window.calls=[];window.replies=[];window.start=performance.now();button.click();});
    await page.waitForFunction(()=>document.querySelector('.paper .word[data-id="w0"]')&&
     document.querySelector('#canvas-loading').hidden);
    const result=await page.evaluate(async()=>{
@@ -52,6 +58,10 @@ for(const engine of [chromium,webkit]){
      calls:window.calls,replies:window.replies,words:document.querySelector('#wordcount').textContent};
    });
    assert.equal(result.words,'10000 words');
+   const preview=await page.evaluate(()=>window.preview);
+   assert.ok(preview?.inert&&preview.count>0&&preview.count<10000,JSON.stringify(preview));
+   assert.equal(preview.mode,kind==='first'?'prefix':'saved');
+   assert.equal(await page.locator('.opening-view').count(),0);
    assert.ok(result.visible>0&&result.visible<10000);
    for(const method of ['session_open','layout_open']){
     assert.equal(result.calls.filter(call=>call===method).length,1);
