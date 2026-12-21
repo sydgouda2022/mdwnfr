@@ -16,8 +16,8 @@ for(const engine of [chromium,webkit]){
    new MutationObserver(()=>{
     const host=document.querySelector('.opening-view');
     if(!host||window.preview)return;
-    window.preview={mode:host.dataset.mode,inert:host.querySelector('.page-shell').inert,
-      count:host.querySelectorAll('.register-word').length};
+    window.preview={mode:host.dataset.mode,inert:host.inert,
+      count:host.querySelectorAll('.word').length};
    }).observe(document,{childList:true,subtree:true});
    window.replies=[];
    window.Worker=class extends Native{
@@ -29,6 +29,10 @@ for(const engine of [chromium,webkit]){
     }
     postMessage(message,...args){
      window.calls.push(message.method);
+     if(window.holdOpening&&['session_open','layout_open'].includes(message.method)){
+      window[message.method]=()=>super.postMessage(message,...args);
+      return;
+     }
      super.postMessage(message,...args);
     }
    };
@@ -51,7 +55,7 @@ for(const engine of [chromium,webkit]){
   for(const kind of ['first','reopen','restart']){
    await open.evaluate(button=>{window.preview=null;window.calls=[];window.replies=[];window.start=performance.now();button.click();});
    await page.waitForFunction(()=>document.querySelector('.paper .word[data-id="w0"]')&&
-    document.querySelector('#canvas-loading').hidden);
+    document.querySelector('#canvas-loading').hidden&&!document.querySelector('.opening-view'));
    const result=await page.evaluate(async()=>{
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     return {ms:Math.round(performance.now()-window.start),visible:document.querySelectorAll('.paper .word').length,
@@ -59,7 +63,7 @@ for(const engine of [chromium,webkit]){
    });
    assert.equal(result.words,'10000 words');
    const preview=await page.evaluate(()=>window.preview);
-   assert.ok(preview?.inert&&preview.count>0&&preview.count<10000,JSON.stringify(preview));
+   assert.ok(preview&&!preview.inert&&preview.count>0&&preview.count<10000,JSON.stringify(preview));
    assert.equal(preview.mode,kind==='first'?'prefix':'saved');
    assert.equal(await page.locator('.opening-view').count(),0);
    assert.ok(result.visible>0&&result.visible<10000);
@@ -84,6 +88,43 @@ for(const engine of [chromium,webkit]){
    await open.waitFor();
    if(kind==='reopen'){await page.reload();await open.waitFor();}
   }
+  // Hold both engines so even a fast runner must accept the first edit
+  // before validation, and show its receipt before the full layout returns.
+  await open.evaluate(button=>{
+   window.calls=[];window.holdOpening=true;button.click();
+  });
+  await page.waitForFunction(()=>window.session_open&&window.layout_open&&
+   document.querySelector('.opening-view .word[data-id="w0"]'));
+  const first=page.locator('.opening-view .word[data-id="w0"]');
+  await first.click();
+  await page.locator('#word-action-edit').click();
+  const key=page.locator('#keys .key').first();
+  const signs='𓅓'+await key.locator('.key-glyph').textContent();
+  await key.click();
+  await page.locator('#suggestions .user-choice').click();
+  assert.equal(await page.evaluate(()=>window.calls.includes('session_edit')),false);
+  await page.evaluate(()=>window.session_open());
+  await page.waitForFunction(value=>document.querySelector(
+   '.opening-view[data-revision="1"] .word[data-id="w0"]')?.getAttribute('aria-label')==='Word '+value,signs);
+  await page.evaluate(()=>document.getElementById('undo').click());
+  await page.waitForFunction(()=>document.querySelector(
+   '.opening-view[data-revision="2"] .word[data-id="w0"]')?.getAttribute('aria-label')==='Word 𓅓');
+  await page.evaluate(()=>document.getElementById('redo').click());
+  await page.waitForFunction(()=>document.querySelector('.opening-view[data-revision="3"]')&&
+   document.querySelector('#state').textContent.includes('Saved locally'));
+  await page.evaluate(()=>{window.holdOpening=false;window.layout_open()});
+  await page.waitForFunction(value=>!document.querySelector('.opening-view')&&
+   document.querySelector('#pages .word[data-id="w0"]')?.getAttribute('aria-label')==='Word '+value,signs);
+  await page.locator('#library').click();
+  await open.waitFor();
+  const stored=await page.evaluate(async()=>{
+   const d=await (await import('/storage.js')).load('long');
+   return [d.revision,d.items.length,d.items[0].signs.join(''),d.items.at(-1).id];
+  });
+  assert.deepEqual(stored,[3,10000,signs,'w9999']);
+  await open.click();
+  await page.waitForFunction(value=>document.querySelector('#pages .word[data-id="w0"]')?.getAttribute('aria-label')==='Word '+value,signs);
+  console.log(engine.name(),'PASS edit during validation, undo/redo during layout, save and reopen');
   assert.deepEqual(errors,[]);
  }finally{await browser.close();}
 }

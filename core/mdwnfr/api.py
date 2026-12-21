@@ -48,6 +48,27 @@ def handle(request: dict, *, _from_json: bool = False) -> dict:
         return {"valid":True}
     if name=="session_edit":
         return _document_session.edit(request["action"])
+    if name=="session_section":
+        # A bounded projection for typing while the independent layout worker
+        # is busy. Never expose a slice as an editable or savable session.
+        doc = _document_session.document
+        if (not doc or doc['id'] != request['document_id'] or
+                doc['revision'] != request['revision']):
+            raise ValueError('Stale editing section')
+        focus = request['focus']
+        if type(focus) is not int or not 0 <= focus <= len(doc['items']):
+            raise ValueError('Invalid editing position')
+        if doc['surface'] != 'papyrus' or doc.get('relations'):
+            raise ValueError('Section requires an independent papyrus stream')
+        # Keep the first section stable when typing near its start. Near
+        # the end, include the final item even for an append at EOF.
+        count = 384
+        start = 0 if focus < count-32 else min(focus-count//2, len(doc['items'])-count)
+        start = max(0, start)
+        items = doc['items'][start:start+count]
+        page = layout_document({**doc, 'items': items})['pages'][0]
+        return {'document_id': doc['id'], 'revision': doc['revision'],
+                'start': start, 'page': page}
     if name=="session_history":
         return _document_session.history(request["direction"])
     if name=="word_xml":
