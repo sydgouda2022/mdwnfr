@@ -47,6 +47,7 @@ jobs:
           trap 'kill "$server"' EXIT
           curl --fail --retry 5 --retry-connrefused http://127.0.0.1:8123/runtime-status.json
           python tools/verify.py ${{ matrix.engine }} 2>&1 | tee /tmp/mdwnfr-browser.log
+          MDWNFR_QA_ENGINES=${{ matrix.engine }} MDWNFR_LARGE_WORDS=300000 node qa/test_large_open.mjs 2>&1 | tee /tmp/mdwnfr-large-open.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

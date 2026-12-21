@@ -71,8 +71,7 @@ jobs:
           PY
       - name: Verify source authority, layout and editor regression
         run: python tools/verify.py source
-      - name: Profile mixed-document layout throughput (PR diagnostics)
-        if: github.event_name == 'pull_request'
+      - name: Profile mixed-document layout throughput
         run: |
           PYTHONPATH=core python tools/benchmark_layout.py --words 1000 --artworks 6
           PYTHONPATH=core python tools/benchmark_layout.py --surface A4 --font-size 18 --words 1000 --artworks 4 --edit-at 0.9 --require-page-reuse
