@@ -63,7 +63,8 @@ for(const [label,engine] of [['chromium-phone',chromium],['webkit-ipad',webkit]]
   assert.equal(artwork.asset_snapshot.mask.length,10924);
   await page.route('**/artwork/**',route=>route.abort());
 
-  await page.locator('#library-import-file').setInputFiles(saved);
+  // Playwright's backing path is an extensionless UUID. Use the exported filename.
+  await page.locator('#library-import-file').setInputFiles({name:download.suggestedFilename(),mimeType:'application/json',buffer:await readFile(saved)});
   await page.locator('#library-input-ok').click();
   await page.waitForFunction(()=>document.querySelectorAll('#doc-list .document-card').length===2,null,{timeout:90000});
   assert.match(await page.locator('#doc-list').textContent(),/imported/);

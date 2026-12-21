@@ -66,7 +66,8 @@ for (const engine of [chromium, webkit]) {
     assert.ok(backup.items[0].asset_snapshot.data_url.startsWith('data:image/png'));
 
     const library = await openLibrary(context, errors);
-    await library.locator('#library-import-file').setInputFiles(path);
+    // Playwright's backing path is an extensionless UUID. Use the exported filename.
+    await library.locator('#library-import-file').setInputFiles({name:download.suggestedFilename(),mimeType:'application/json',buffer:await readFile(path)});
     await library.locator('#library-input-ok').click();
     await library.waitForFunction(() => document.querySelectorAll('#doc-list .document-card').length === 2);
     const documents = await savedDocuments(library);
