@@ -384,14 +384,19 @@ async function renderPapyrusWindow(){
   // The Python server applies a strict cap; for unusually zoomed-out views,
   // request the first 256 columns and continue shifting as users scroll.
   const previous=paintedWindow?.id===documentId ? paintedWindow : null;
-  const response=await layoutRpc('layout_columns',{
-   document_id:documentId,revision,index:0,start,limit:Math.min(256,end-start),
-   window_token:previous?.token||''});
+  // A zoom or resize can request the same verified range. Keep placement
+  // identities and their live glyph nodes, even after a disk-cache hit.
+  const sameWindow=previous?.revision===revision&&previous.windowKey===windowKey;
+  const response=sameWindow
+   ? {page:previous.page,window_token:previous.token}
+   : await layoutRpc('layout_columns',{
+      document_id:documentId,revision,index:0,start,limit:Math.min(256,end-start),
+      window_token:previous?.token||''});
   if(pageSlots[0]!==slot||!detailGuard.current(documentId,revision,generation))return;
   // A fast scroll can overtake the worker. Never paint a superseded window.
   if(slot.wantWindow!==windowKey){succeeded=true;return;}
   const page=materializeWindow(response,previous);
-  paintedWindow={id:documentId,token:response.window_token,page};
+  paintedWindow={id:documentId,revision,windowKey,token:response.window_token,page};
   const old=slot.page;
   if(old)for(const c of old.columns)for(const p of c.placements)placementById.delete(p.id);
   slot.page=page;slot.windowKey=windowKey;
