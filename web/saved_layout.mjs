@@ -84,6 +84,13 @@ export function savedLayout(handler){
   if(!entries.length)return;
   const {id,revision}=identity;
   if(!haveMap){
+   // A long roll can take seconds to serialize. Publish its small opening
+   // drawing first so an immediate reopen can read it independently.
+   const first=entries.find(([part,d])=>part.startsWith('columns:0:0:')&&d.total_columns>512);
+   if(first&&await write(identity,first[0],JSON.stringify(first[1]))){
+    pending.delete(first[0]);
+    entries.splice(entries.indexOf(first),1);
+   }
    const text=handler(JSON.stringify({method:'layout_checkpoint',document_id:id,revision}));
    if(!JSON.parse(text).ok||!await write(identity,'map',text))return;
    key=identity;haveMap=true;
