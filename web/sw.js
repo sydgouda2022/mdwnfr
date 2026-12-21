@@ -45,13 +45,18 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
   const keys=new Set((await cache.keys()).map(key=>new URL(key.url).pathname));
   const missing=publication.assets.filter(record=>!keys.has(record.path));
   try{
-    for(let i=0;i<missing.length;i+=3){
-      const batch=missing.slice(i,i+3);
-      const results=await Promise.allSettled(batch.map(async record=>
-        cache.put(record.path,await verifiedResponse(record))));
-      const failure=results.find(item=>item.status==='rejected');
-      if(failure)throw failure.reason;
+    // Keep the network busy even when one large runtime file is outstanding.
+    // Drain in-flight writes before rolling back a failed installation.
+    let next=0, failure;
+    async function installNext(){
+      while(!failure&&next<missing.length){
+        const record=missing[next++];
+        try{await cache.put(record.path,await verifiedResponse(record));}
+        catch(error){failure=error;}
+      }
     }
+    await Promise.all(Array.from({length:6},installNext));
+    if(failure)throw failure;
     await cache.put(MANIFEST,new Response(JSON.stringify(publication),{
       headers:{'Content-Type':'application/json'}}));
   }catch(error){

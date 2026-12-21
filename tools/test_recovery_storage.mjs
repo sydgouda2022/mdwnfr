@@ -87,7 +87,10 @@ assert.equal((await loadForEditor('d1')).saveKey,firstKey);
 const identity={id:'d1',revision:0,saveKey:firstKey,build:'0123456789abcdef'};
 const part={bytes:200,text:'saved placement geometry'};
 assert.equal(await writeLayoutPart({...identity,saveKey:'stale'},'map',part),false);
+assert.equal(await writeLayoutPart(identity,'columns:0:0:64',part),true);
+assert.equal((await loadForEditor('d1')).openingPart,'columns:0:0:64');
 assert.equal(await writeLayoutPart(identity,'map',part),true);
+assert.equal((await readLayoutPart('d1','columns:0:0:64')).text,part.text);
 assert.equal(await writeLayoutPart(identity,'page:0',part),true);
 assert.equal((await readLayoutPart('d1','page:0')).text,part.text);
 assert.equal(await writeLayoutPart(identity,'page:1',{bytes:40*1024*1024}),false);
@@ -98,6 +101,7 @@ assert.equal((await listSnapshots('d1')).length,1,'first document gets a baselin
 await save(doc(1));
 assert.equal(await readLayoutPart('d1','map'),undefined);
 assert.equal(await readLayoutPart('d1','page:0'),undefined);
+assert.equal((await loadForEditor('d1')).openingPart,undefined);
 assert.equal(await writeLayoutPart(identity,'map',part),false,'Stale background write rejected');
 assert.equal((await listSnapshots('d1')).length,1,'rapid edit does not duplicate baseline');
 now+=6*60*1000;

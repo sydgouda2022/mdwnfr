@@ -17,6 +17,15 @@ async function read(key,part){
  if((await fingerprint(key,part,saved.text)).hash!==saved.hash)return null;
  return JSON.parse(saved.text);
 }
+// Only a drawing from the exact save and build can be shown before the
+// worker finishes validating the full map. Never adopt it as editable state.
+export async function readOpeningDrawing(key,part){
+ if(!validBuild(key.build)||!/^columns:0:0:[0-9]+$/.test(part))return null;
+ const drawing=await read(key,part);
+ if(drawing?.document_id!==key.id||drawing.revision!==key.revision||
+    drawing.start!==0||drawing.page?.index!==0||!drawing.page.columns?.length)return null;
+ return drawing.page;
+}
 async function write(key,part,text){
  const meta=await fingerprint(key,part,text);
  return writeLayoutPart(key,part,{...meta,text});
@@ -75,6 +84,13 @@ export function savedLayout(handler){
   if(!entries.length)return;
   const {id,revision}=identity;
   if(!haveMap){
+   // A long roll can take seconds to serialize. Publish its small opening
+   // drawing first so an immediate reopen can read it independently.
+   const first=entries.find(([part,d])=>part.startsWith('columns:0:0:')&&d.total_columns>512);
+   if(first&&await write(identity,first[0],JSON.stringify(first[1]))){
+    pending.delete(first[0]);
+    entries.splice(entries.indexOf(first),1);
+   }
    const text=handler(JSON.stringify({method:'layout_checkpoint',document_id:id,revision}));
    if(!JSON.parse(text).ok||!await write(identity,'map',text))return;
    key=identity;haveMap=true;

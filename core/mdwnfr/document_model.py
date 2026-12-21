@@ -19,7 +19,6 @@ from .document_types import (
     SURFACES,
     DocumentError,
     fresh_id,
-    symbol_ids_for_word,
     valid_name,
     validate_cartouche_word,
     validate_nested_position,
@@ -302,7 +301,7 @@ def validated_ids(doc: dict, *, register_projection: bool = False) -> set[str]:
             ids.add(oid)
             if obj["type"] == "word":
                 validate_word_record(obj)
-                for symbol_id in symbol_ids_for_word(obj):
+                for symbol_id in obj["symbol_ids"]:
                     if symbol_id in ids:
                         raise DocumentError("Duplicate symbol ID")
                     ids.add(symbol_id)

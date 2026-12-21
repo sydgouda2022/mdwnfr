@@ -160,7 +160,8 @@ export async function loadForEditor(id){
  return new Promise((resolve,reject)=>{
   const tx=db.transaction([STORE,INDEX],'readonly');
   const doc=tx.objectStore(STORE).get(id),meta=tx.objectStore(INDEX).get(id);
-  tx.oncomplete=()=>resolve({entry:doc.result,saveKey:meta.result?.layout_key??null});
+  tx.oncomplete=()=>resolve({entry:doc.result,saveKey:meta.result?.layout_key??null,
+    openingPart:meta.result?.opening_part});
   tx.onabort=()=>reject(tx.error||Error('Cannot load document'));
  });
 }
@@ -183,14 +184,16 @@ export async function writeLayoutPart({id,revision,saveKey,build},part,record){
    const meta=check.result;
    if(!meta||meta.deleted_at||meta.revision!==revision||(meta.layout_key??null)!==saveKey)return;
    if(meta.layout_build!==build){
-    if(part!=='map')return;
+    if(part!=='map'&&!part.startsWith('columns:0:0:'))return;
     clearLayout(parts,id);
     meta.layout_build=build;
     meta.layout_bytes=0;
+    delete meta.opening_part;
    }
    const size=(meta.layout_bytes||0)+record.bytes;
    if(size>LAYOUT_BUDGET)return;
    parts.put({...record,key:layoutKey(id,part)});
+   if(part.startsWith('columns:0:0:'))meta.opening_part=part;
    index.put({...meta,layout_bytes:size});
    written=true;
   };

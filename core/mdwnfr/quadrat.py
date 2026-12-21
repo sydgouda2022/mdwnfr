@@ -597,6 +597,11 @@ def _adjust_row_gaps(quadrat:Quadrat,changes:list[float])->Quadrat:
     if any(not math.isfinite(g) or g < -1e-9 for g in updated):
         raise ValueError("A row's whitespace cannot be negative")
     corrected=tuple(max(0.0,g) for g in updated)
+    # The first row never moves. Single-row words only change their
+    # trailing space, so their immutable glyph boxes can be shared.
+    if len(quadrat.rows)==1:
+        return Quadrat(quadrat.width,quadrat.height+corrected[0]-gaps[0],
+                       quadrat.signs,quadrat.rows,corrected)
     revised=[None]*len(quadrat.signs)
     shift=0.0
     for row_number,indices in enumerate(quadrat.rows):
