@@ -983,7 +983,11 @@ button:disabled{opacity:.42;cursor:not-allowed}
 #cell-tools button{flex:none;white-space:nowrap}
 
 /* Editable first section. Retain the normal paper, controls and keyboard. */
-.opening-view{overflow:hidden}
+/* Shadow the rectangular shell without filtering every SVG on each edit. */
+.opening-view{overflow:hidden;contain:paint;filter:none;box-shadow:0 6px 14px #243b551a}
+.editor-screen[data-opening] :is(.editor-topbar,.keyboard-panel,.object-quick-actions,.edit-menu){
+ -webkit-backdrop-filter:none;backdrop-filter:none
+}
 .editor-screen[data-opening] .subtitle{font-size:0}
 .editor-screen[data-opening] .subtitle::after{content:"Loading remaining columns…";font:11px system-ui}
 @media print{.opening-view{display:none!important}}

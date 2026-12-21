@@ -54,7 +54,10 @@ async function boot() {
   })();
   return bootPromise;
 }
-const saved=LAYOUT_ONLY?savedLayout(request=>handler(request)):null;
+function dispatchPython(request,openingJSON){
+  return openingJSON===undefined?handler(request):handler(request,openingJSON);
+}
+const saved=LAYOUT_ONLY?savedLayout(dispatchPython):null;
 // IndexedDB reads yield between requests. Keep open, details, edits and
 // close in message order even when a read finishes after a file switch.
 let queue=Promise.resolve();
@@ -75,9 +78,16 @@ async function dispatch(ev) {
       throw new Error('Internal layout method');
     if(saved&&method==='session_close')saved.clear();
     const detail=method==='layout_columns'||method==='layout_page';
-    const cached=method==='layout_open'?await saved.open(payload,ev.data.identity):
+    // Keep the large string out of the envelope, including cache resume.
+    const openingJSON=payload?.openingJSON;
+    if(openingJSON!==undefined){
+      if(!['session_open','layout_open'].includes(method)||typeof openingJSON!=='string')
+        throw Error('Invalid opening snapshot');
+      delete payload.openingJSON;
+    }
+    const cached=method==='layout_open'?await saved.open(payload,ev.data.identity,openingJSON):
       detail?await saved.detail(method,payload):null;
-    const response=cached||JSON.parse(handler(JSON.stringify({...payload,method})));
+    const response=cached||JSON.parse(dispatchPython(JSON.stringify({...payload,method}),openingJSON));
     self.postMessage({id,...response});
     if(saved&&response.ok){
       if(method==='layout_sync')saved.changed();
