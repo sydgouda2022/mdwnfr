@@ -322,7 +322,7 @@ def typeset_table(obj:dict, sign_width:float, width_mm:float|None, usable_height
     width_mm is the available frame width, never a requested table size.
     The formula evaluator and visible text share the same geometry.
     """
-    from .quadrat import compose, gap_for_column
+    from .quadrat import compose_cached, gap_for_column
     from .document_types import symbol_ids_for_word
     values=evaluate_table(obj)
     ncols=len(obj['rows'][0]); nrows=len(obj['rows'])
@@ -360,7 +360,7 @@ def typeset_table(obj:dict, sign_width:float, width_mm:float|None, usable_height
                     words=[(entry['id'], signs, '#192433',False,atoms)]
             glyphs=[]
             for oid, signs, color, bold, atom_ids in words:
-                quad=compose(signs,sign_width,metrics).payload()
+                quad=compose_cached(signs,sign_width,metrics).payload()
                 for glyph,uid in zip(quad['signs'],atom_ids):
                     glyph['id']=uid
                 runs = list(_table_runs(quad, horizontal, direction))

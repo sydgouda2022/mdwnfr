@@ -6,7 +6,7 @@ The page renderer is intentionally passive: it draws the supplied SVG path.
 from __future__ import annotations
 
 from math import isfinite
-from .quadrat import compose, gap_for_column
+from .quadrat import compose_cached, gap_for_column
 
 MAX_CARTOUCHE_WORDS = 48
 _BAR_OFFSET = 7 / 13.5
@@ -104,7 +104,7 @@ def typeset_cartouche(obj: dict, sign_width: float, available_width: float,
     # vertical. Never reduce the font to solve enclosure overflow.
     scale=1.0
     stroke=round(.034*sign_width,5)
-    quadrats=[compose(w['signs'],sign_width,metrics) for w in words]
+    quadrats=[compose_cached(w['signs'],sign_width,metrics) for w in words]
     gap=gap_for_column(sign_width)
     if horizontal:
         inner_w=sum(q.width for q in quadrats)+gap*max(0,len(quadrats)-1)

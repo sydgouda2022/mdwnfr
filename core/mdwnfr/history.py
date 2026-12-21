@@ -17,6 +17,7 @@ from .commands import (
     TABLE_EDITS,
 )
 from .document import symbol_ids_for_word, transaction, validated_margins
+from .document_types import _locate
 
 
 def recorded_transaction(document: dict, action: dict) -> dict:
@@ -26,9 +27,13 @@ def recorded_transaction(document: dict, action: dict) -> dict:
     a new one. Replay actions intentionally omit base_revision; transaction()
     checks against the actual current revision at replay time.
     """
+    return record_change(document, action, transaction(document, action))
+
+
+def record_change(document: dict, action: dict, new: dict) -> dict:
+    """Build the same reversible patches for either validated transaction path."""
     op = action.get('op')
     before = document['items']
-    new = transaction(document, action)
     after = new['items']
     if new is document:
         return {'document':new,'undo':None,'redo':None}
@@ -97,7 +102,7 @@ def recorded_transaction(document: dict, action: dict) -> dict:
         undo = {'op':'delete', 'id':obj['id']}
         redo = {'op':'insert_existing', 'index':index, 'object':obj}
     elif op == 'delete':
-        index = next(i for i,item in enumerate(before) if item['id'] == action['id'])
+        index = _locate(before, action['id'], action.get('index'))
         obj = deepcopy(before[index])
         undo = {'op':'splice','index':index,'delete_count':0,
                 'objects':[obj],'fresh_ids':False}
@@ -107,8 +112,8 @@ def recorded_transaction(document: dict, action: dict) -> dict:
         undo = {'op':'move','id':action['id'],'index':prior}
         redo = {'op':'move','id':action['id'],'index':action['index']}
     elif op == 'replace_signs':
-        old = next(item for item in before if item['id'] == action['id'])
-        updated = next(item for item in after if item['id'] == action['id'])
+        index = _locate(before, action['id'], action.get('index'))
+        old, updated = before[index], after[index]
         undo = {'op':'replace_signs','id':action['id'],'signs':deepcopy(old['signs']),
                 'symbol_ids':symbol_ids_for_word(old),
                 'lexicon_ref':old.get('lexicon_ref')}
@@ -116,8 +121,8 @@ def recorded_transaction(document: dict, action: dict) -> dict:
                 'symbol_ids':symbol_ids_for_word(updated),
                 'lexicon_ref':updated.get('lexicon_ref')}
     elif op == 'set_word_style':
-        old = next(item for item in before if item['id'] == action['id'])
-        updated = next(item for item in after if item['id'] == action['id'])
+        index = _locate(before, action['id'], action.get('index'))
+        old, updated = before[index], after[index]
         undo = {'op':'set_word_style','id':action['id'],'color':old['color'],'bold':old['bold']}
         redo = {'op':'set_word_style','id':action['id'],'color':updated['color'],'bold':updated['bold']}
     elif op == 'set_nested_position':

@@ -61,8 +61,17 @@ assert.equal(new Set(functions).size,functions.length,'Duplicate editor function
 const rpc=[...api.matchAll(/name=="([a-z_]+)"/g)].map(m=>m[1]);
 assert.deepEqual(new Set(rpc),new Set([
  'new','papyrus_grid','transact','session_open','session_close','session_edit','session_history','layout',
- 'layout_open','layout_sync','layout_columns','layout_page','import_document','word_xml','convert_document','print_layout','portable_document','validate_name_rules'
+ 'layout_checkpoint','layout_resume','layout_open','layout_sync','layout_columns','layout_page','import_document','word_xml','convert_document','print_layout','portable_document','validate_name_rules'
 ]),'A new or retired Python RPC route must be deliberately reviewed');
+// Only the layout worker's own cache may request these Python operations.
+const worker=read('web/worker.js');
+const cache=read('web/saved_layout.mjs');
+for(const method of ['layout_checkpoint','layout_resume']){
+ assert.ok(cache.includes("method:'"+method+"'"));
+ assert.ok(!app.includes("'"+method+"'"));
+}
+assert.match(worker,/if\(method==='layout_checkpoint'\|\|method==='layout_resume'\)\s*throw/,
+ 'Reject external requests to internal layout operations');
 for(const retired of [
  'web/quadrat_preview.mjs','web/lexicon/coverage.json',
  'docs/LAYOUT_ENGINE_V2.md','tools/benchmark_layout_v2.py',

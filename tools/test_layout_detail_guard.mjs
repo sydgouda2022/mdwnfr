@@ -35,3 +35,15 @@ state.visible=true;
 assert(recover('document-1',4,12,conflict));
 assert.equal(repairs,3);
 console.log('PASS: stale page/column detail requests ignored; one bounded repair per revision');
+
+import {materializeWindow} from '../web/layout_detail.mjs';
+const kept={kind:'words',index:1,placements:[{id:'word'}]};
+const fresh={kind:'clipart',index:0};
+const reply={page:{columns:[fresh],dividers:[{x:7}]},reused_columns:[1]};
+const page=materializeWindow(reply,{page:{columns:[kept]}});
+assert.deepEqual(page.columns,[fresh,kept]);
+assert.equal(page.columns[1],kept);
+assert.equal(page.dividers,reply.page.dividers);
+assert.throws(()=>materializeWindow(reply,null),{code:'LayoutRevisionConflict'});
+assert.equal(materializeWindow({page},null),page);
+console.log('PASS: viewport deltas preserve order, identity and current dividers');

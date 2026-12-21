@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import {chromium,webkit} from 'playwright';
+import {exercise} from './engines.mjs';
+
+for(const engine of [chromium,webkit]){
+ if(!exercise(engine))continue;
+ const browser=await engine.launch({headless:true});
+ try{
+  const page=await browser.newPage({viewport:{width:1024,height:768},serviceWorkers:'block'});
+  page.setDefaultTimeout(120000);
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.addInitScript(()=>{
+   const Native=window.Worker;
+   window.calls=[];
+   window.replies=[];
+   window.Worker=class extends Native{
+    constructor(...args){
+     super(...args);
+     this.addEventListener('message',({data})=>{
+      if(data.sync_mode||data.detail_mode)window.replies.push(data.sync_mode||data.detail_mode);
+     });
+    }
+    postMessage(message,...args){
+     window.calls.push(message.method);
+     super.postMessage(message,...args);
+    }
+   };
+  });
+  await page.goto('http://127.0.0.1:8123/');
+  await page.waitForFunction(()=>!document.querySelector('#create-document').disabled);
+  await page.evaluate(async()=>{
+   const {save}=await import('/storage.js');
+   const items=Array.from({length:10000},(_,i)=>({
+    type:'word',id:'w'+i,signs:['𓅓'],symbol_ids:['g'+i],color:'#192433',bold:false,lexicon_ref:null
+   }));
+   await save({schema:1,id:'long',revision:0,name:'Long roll',direction:'rtl',surface:'papyrus',
+    font_size_pt:10,papyrus_height_mm:300,margins_mm:{top:18,bottom:18,left:18,right:18},items},null);
+  });
+  await page.reload();
+  const open=page.getByRole('button',{name:'Open Long roll',exact:true,disabled:false});
+  await open.waitFor();
+  assert.equal(await page.evaluate(()=>calls.includes('layout_open')||calls.includes('session_open')),false,
+   'Library warmup must never open a document');
+  for(const kind of ['first','reopen','restart']){
+   await open.evaluate(button=>{window.calls=[];window.replies=[];window.start=performance.now();button.click();});
+   await page.waitForFunction(()=>document.querySelector('.paper .word[data-id="w0"]')&&
+    document.querySelector('#canvas-loading').hidden);
+   const result=await page.evaluate(async()=>{
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    return {ms:Math.round(performance.now()-window.start),visible:document.querySelectorAll('.paper .word').length,
+     calls:window.calls,replies:window.replies,words:document.querySelector('#wordcount').textContent};
+   });
+   assert.equal(result.words,'10000 words');
+   assert.ok(result.visible>0&&result.visible<10000);
+   for(const method of ['session_open','layout_open']){
+    assert.equal(result.calls.filter(call=>call===method).length,1);
+   }
+   assert.ok(result.calls.includes('layout_columns'));
+   if(kind==='first'){
+    assert.ok(result.replies.includes('full_open'));
+    await page.waitForFunction(async()=>{
+     const {readLayoutPart}=await import('/storage.js');
+     const list=await (await import('/storage.js')).list();
+     const map=await readLayoutPart('long','map');
+     return map?.bytes>0&&list[0].layout_bytes>map.bytes;
+    });
+   }else{
+    assert.ok(result.replies.includes('saved_layout'),JSON.stringify(result.replies));
+    assert.ok(result.replies.includes('saved_drawing'),JSON.stringify(result.replies));
+   }
+   console.log(engine.name(),kind,'10000 words to first viewport',result.ms,'ms',result.visible,'mounted');
+   await page.locator('#library').click();
+   await open.waitFor();
+   if(kind==='reopen'){await page.reload();await open.waitFor();}
+  }
+  assert.deepEqual(errors,[]);
+ }finally{await browser.close();}
+}

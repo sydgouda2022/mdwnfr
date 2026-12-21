@@ -196,5 +196,13 @@ def validate_word_record(obj: dict) -> None:
         raise DocumentError("Invalid symbol identity")
 
 
-def _locate(items: list[dict], obj_id: str) -> int:
+def _locate(items: list[dict], obj_id: str, hint: int | None = None) -> int:
+    # A numeric position is only a hint. Identity remains authoritative even
+    # for stale callers and the single-word projection used in name matching.
+    if type(hint) is int and 0 <= hint < len(items) and items[hint]["id"] == obj_id:
+        return hint
+    # IDs are unique in a validated stream. Undo after typing and edits of
+    # the last word need no linear search through earlier columns.
+    if items and items[-1]["id"] == obj_id:
+        return len(items) - 1
     return next((i for i, item in enumerate(items) if item["id"] == obj_id), -1)

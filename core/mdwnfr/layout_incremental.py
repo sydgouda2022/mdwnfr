@@ -250,17 +250,43 @@ class LayoutSession:
     be committed on screen. Only accepted latest revisions update this cache.
     """
     def __init__(self, compact: bool = False):
+        self._lanes = {}
         self.compact = compact
         self._document = None
         self._layout = None
         self._metrics = None
 
     def calculate(self, document: dict, metrics: dict | None = None) -> tuple[dict, dict]:
+        self._lanes = {}
         metrics = metrics or {}
         prior = (self._document, self._layout, self._metrics) if self._document else (None, None, None)
         if self._document is not None and document['revision'] < self._document['revision']:
             # Old job: generate a correct result, but never poison newer state.
             return incremental_layout_document(document, *prior[:2], metrics, prior[2], compact=self.compact)
         result, stats = incremental_layout_document(document, *prior[:2], metrics, prior[2], compact=self.compact)
+        self._document, self._layout, self._metrics = document, result, metrics
+        return result, stats
+
+    def calculate_worker_snapshot(self, document, metrics=None):
+        """Cache only validated, copy-on-write records owned by the worker."""
+        assert_document(document)
+        if not self.compact or document['surface'] != 'papyrus' or document.get('relations'):
+            return self.calculate(document, metrics)
+        metrics = metrics or {}
+        previous = {}
+        if (self._document is not None and metrics == self._metrics and
+                all(document.get(k) == self._document.get(k) for k in LAYOUT_PARAMETERS)):
+            previous = self._lanes
+        styled = (_reuse_style_only_layout(document, self._document, self._layout,
+                                           metrics, self._metrics, True)
+                  if previous else None)
+        if styled is not None:
+            result, stats = styled
+        else:
+            # Publish both passes together, only after successful layout.
+            fresh = {}
+            result, stats = _layout(document, metrics, None, compact=True,
+                                    lane_cache=(previous, fresh), validated=True)
+            self._lanes = fresh
         self._document, self._layout, self._metrics = document, result, metrics
         return result, stats

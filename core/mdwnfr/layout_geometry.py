@@ -13,7 +13,8 @@ from .document import (
 )
 from .geometry import writing_scale
 from .quadrat import (
-    compose,
+    _cached_quadrat as _cached_quadrat,
+    _row_options,
     gap_for_column,
     regrouping_cost,
 )
@@ -266,16 +267,6 @@ def _logical_auto_flip(owner:dict, logical_x:float, image_w:float,
     return _physical_auto_flip(owner,physical_x,page_w,direction,papyrus)
 
 
-@lru_cache(maxsize=32768)
-def _cached_quadrat(spelling: tuple[str, ...], width: float,
-                    ratios: tuple[float, ...],
-                    gap: float | None = None, regroup: tuple[int,int] | None = None):
-    # Using normalized outline ratios and the shared gap in the key prevents
-    # stale geometry after either font metrics or column spacing changes.
-    return compose(list(spelling), width, dict(zip(spelling, ratios)),
-                   gap=gap,regroup=regroup)
-
-
 @lru_cache(maxsize=2048)
 def _adaptive_candidates(spelling, width, ratios):
     """Bounded local alternatives using only the canonical row constructors."""
@@ -286,10 +277,11 @@ def _adaptive_candidates(spelling, width, ratios):
     starts=sorted({j for row in natural.rows for j in (row[0],row[-1])})
     if len(starts)>10:starts=starts[:5]+starts[-5:]
     seen={natural};options=[]
+    rows=_row_options(spelling,width,ratios,gap_for_column(width))
     for i in starts:
-        for mode in range(6):
-            try:shape=_cached_quadrat(spelling,width,ratios,regroup=(i,mode))
-            except ValueError:continue
+        for mode,_,_,_ in rows[i]:
+            if mode>=6:continue
+            shape=_cached_quadrat(spelling,width,ratios,regroup=(i,mode))
             if shape in seen:continue
             seen.add(shape)
             cost=regrouping_cost(natural,shape)

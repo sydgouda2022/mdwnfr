@@ -69,6 +69,31 @@ export function countWords(items){
   return total;
  },0);
 }
+
+// Maintain the editor's derived values from the same immutable deltas that
+// drive layout. A one-word append touches only the appended record.
+export function updateDocumentIndex(index,total,before,after,change){
+ if(!change){
+  index.clear();
+  for(let i=0;i<after.length;i++)index.set(after[i].id,i);
+  return countWords(after);
+ }
+ if(change.kind==='splice'){
+  const {index:start,delete_count:removed,objects}=change;
+  const deleted=before.slice(start,start+removed);
+  for(const item of deleted)index.delete(item.id);
+  const end=removed===objects.length?start+removed:after.length;
+  for(let i=start;i<end;i++)index.set(after[i].id,i);
+  return total-countWords(deleted)+countWords(objects);
+ }
+ if(change.kind==='move'||change.kind==='relocate'){
+  const {from_index:from,to_index:to}=change;
+  for(let i=Math.min(from,to);i<=Math.max(from,to);i++)index.set(after[i].id,i);
+  return change.kind==='move'?total:total-countWords([before[from]])+countWords([after[to]]);
+ }
+ for(const {index:i} of change.updates||[])total+=countWords([after[i]])-countWords([before[i]]);
+ return total;
+}
 function previewWords(items){
  const words=[];
  function collect(arr){
@@ -124,6 +149,56 @@ async function operation(mode,fn,store=STORE){
   tx.onabort=()=>reject(tx.error||new Error('Document storage transaction aborted'));
  });
 }
+// Derived layout data has an array key, disjoint from the string keys of
+// recovery copies. No snapshot metadata, document schema or DB upgrade.
+const layoutKey=(id,part)=>['layout',id,part];
+const clearLayout=(store,id)=>store.delete(IDBKeyRange.bound(['layout',id],['layout',id,[]]));
+const LAYOUT_BUDGET=32*1024*1024;
+
+export async function loadForEditor(id){
+ const db=await database();
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction([STORE,INDEX],'readonly');
+  const doc=tx.objectStore(STORE).get(id),meta=tx.objectStore(INDEX).get(id);
+  tx.oncomplete=()=>resolve({entry:doc.result,saveKey:meta.result?.layout_key??null});
+  tx.onabort=()=>reject(tx.error||Error('Cannot load document'));
+ });
+}
+
+export async function readLayoutPart(id,part){
+ return operation('readonly',s=>s.get(layoutKey(id,part)),SNAPSHOTS);
+}
+
+// An optional write always follows the document commit. Check the save
+// identity again inside the transaction, including after undo or restore.
+export async function writeLayoutPart({id,revision,saveKey,build},part,record){
+ if(record.bytes>LAYOUT_BUDGET)return false;
+ const db=await database();
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction([INDEX,SNAPSHOTS],'readwrite');
+  const index=tx.objectStore(INDEX),parts=tx.objectStore(SNAPSHOTS);
+  const check=index.get(id);
+  let written=false;
+  check.onsuccess=()=>{
+   const meta=check.result;
+   if(!meta||meta.deleted_at||meta.revision!==revision||(meta.layout_key??null)!==saveKey)return;
+   if(meta.layout_build!==build){
+    if(part!=='map')return;
+    clearLayout(parts,id);
+    meta.layout_build=build;
+    meta.layout_bytes=0;
+   }
+   const size=(meta.layout_bytes||0)+record.bytes;
+   if(size>LAYOUT_BUDGET)return;
+   parts.put({...record,key:layoutKey(id,part)});
+   index.put({...meta,layout_bytes:size});
+   written=true;
+  };
+  tx.oncomplete=()=>resolve(written);
+  tx.onabort=()=>reject(tx.error||Error('Layout storage unavailable'));
+ });
+}
+
 // A document, its library metadata, and any recovery snapshot commit together.
 // A failed transaction never leaves a snapshot pointing at an unsaved document.
 // Large recovery is best-effort in a SEPARATE transaction. A quota error in
@@ -159,7 +234,7 @@ async function captureLargeSnapshot(id,previous,capturedAt,bytes){
 }
 
 export async function save(doc,expectedRevision){
- const id=doc.id;
+ const id=doc.id,saveKey=crypto.randomUUID();
  const db=await database();
  return new Promise((resolve,reject)=>{
   const tx=db.transaction([STORE,INDEX,SNAPSHOTS,SNAPSHOT_META],'readwrite');
@@ -190,6 +265,8 @@ export async function save(doc,expectedRevision){
     if(eligible&&bytes>MAX_SNAPSHOT_BYTES&&bytes<=MAX_LARGE_SNAPSHOT_BYTES)
      largeCandidate={document:previousDocument,at:now,bytes};
     const updatedIndex={...summary(doc),pinned:!!oldIndex?.pinned,last_opened_at:oldIndex?.last_opened_at||'',created_at:oldIndex?.created_at||doc.created_at||new Date(now).toISOString(),updated_at:new Date(now).toISOString(),last_snapshot_at:oldIndex?.last_snapshot_at||0};
+    updatedIndex.layout_key=saveKey;
+    if(oldIndex?.layout_bytes)clearLayout(snapshots,id);
     docs.put(doc);
     if(canCapture){
      const key=snapshotKey(id,now);
@@ -217,10 +294,10 @@ export async function save(doc,expectedRevision){
    oldReq.onsuccess=summaryReq.onsuccess=namesReq.onsuccess=ready;
   }catch(e){fail(e);return;}
   tx.oncomplete=()=>{
-   if(!largeCandidate){resolve();return;}
+   if(!largeCandidate){resolve(saveKey);return;}
    // Never surface optional backup-quota failures as document-save failures.
    captureLargeSnapshot(id,largeCandidate.document,largeCandidate.at,largeCandidate.bytes)
-    .then(()=>resolve(),()=>resolve());
+    .then(()=>resolve(saveKey),()=>resolve(saveKey));
   };
   tx.onerror=()=>{if(!failed)reject(tx.error||new Error('Save failed'));};
   tx.onabort=()=>{if(!failed)reject(tx.error||new Error('Save aborted'));};
@@ -264,7 +341,9 @@ export async function restoreSnapshot(id,key,expectedRevision=undefined){
    restored={...structuredClone(source.document),id,name:current.name,revision:current.revision+1,
              updated_at:new Date(now).toISOString()};
    docs.put(restored);
-   index.put({...indexReq.result,...summary(restored),last_snapshot_at:now});
+   if(indexReq.result.layout_bytes)clearLayout(snapshots,id);
+   index.put({...indexReq.result,...summary(restored),last_snapshot_at:now,
+              layout_key:crypto.randomUUID(),layout_build:null,layout_bytes:0});
    const req=metas.index('by_document').getAll(IDBKeyRange.only(id));
    req.onsuccess=()=>{
     const checkpoint={key:originalKey,document_id:id,captured_at:now,revision:current.revision,
@@ -349,6 +428,7 @@ export async function emptyTrash(entries){
    const current=req.result.filter(e=>e.deleted_at),expected=new Map(entries.map(e=>[e.id,e]));
    if(current.length!==expected.size||current.some(e=>!sameTrashEntry(e,expected.get(e.id)))){tx.abort();return;}
    for(const e of current){
+    if(e.layout_bytes)clearLayout(snapshots,e.id);
     docs.delete(e.id);index.delete(e.id);
     const history=metas.index('by_document').getAll(IDBKeyRange.only(e.id));
     history.onsuccess=()=>{for(const m of history.result){snapshots.delete(m.key);metas.delete(m.key);}};

@@ -148,8 +148,8 @@ def insert_existing(items: list[dict], action: dict) -> None:
     obj = deepcopy(action.get("object"))
     if not isinstance(obj, dict) or obj.get("type") not in SUPPORTED:
         raise DocumentError("Invalid existing document object")
-    if any(item.get("id") == obj.get("id") for item in items):
-        raise DocumentError("Duplicate document object ID")
+    # The transaction checks all incoming IDs, including nested symbols and
+    # cells, before publication. A separate root-only scan duplicates that work.
     items.insert(index, obj)
 
 
@@ -171,7 +171,7 @@ def insert_word(items: list[dict], action: dict) -> None:
 def edit_item(document: dict, result: dict, action: dict) -> None:
     op = action["op"]
     items = result["items"]
-    idx = _locate(items, action.get("id", ""))
+    idx = _locate(items, action.get("id", ""), action.get("index"))
     if idx < 0:
         raise DocumentError("Document object not found")
     if op == "replace_signs":

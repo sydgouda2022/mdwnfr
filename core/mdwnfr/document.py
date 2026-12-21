@@ -195,6 +195,17 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
     retain stable IDs when edited/moved; their numeric indices may change.
     """
     assert_document(document, register_projection=register_projection)
+    result = _apply_command(document, action, register_projection=register_projection)
+    if result is not document:
+        assert_document(result, register_projection=register_projection)
+        from .layout import validate_linked_geometry
+
+        validate_linked_geometry(document, result, register_projection=register_projection)
+    return result
+
+
+def _apply_command(document: dict, action: dict, *, register_projection: bool = False) -> dict:
+    """Build a private candidate. The caller must validate it before publication."""
     base = action.get("base_revision", document["revision"])
     if base != document["revision"]:
         raise RevisionConflict(f"Expected revision {base}; current {document['revision']}")
@@ -295,10 +306,4 @@ def transaction(document: dict, action: dict, *, register_projection: bool = Fal
     else:
         raise DocumentError(f"Unknown command: {op}")
     result["revision"] += 1
-    assert_document(result, register_projection=register_projection)
-    # Geometry preflight is deliberately delegated to the same compositor,
-    # never approximated with a competing document-side layout algorithm.
-    from .layout import validate_linked_geometry
-
-    validate_linked_geometry(document, result, register_projection=register_projection)
     return result

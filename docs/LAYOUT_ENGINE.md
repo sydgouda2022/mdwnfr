@@ -153,3 +153,53 @@ The measurements came from one development machine with other checks
 running during part of the test. They describe the cost of repeatedly
 loading the Python runtime on that machine. Physical device timings may
 differ.
+
+## Opening large documents
+
+A populated library starts the layout runtime without opening a document.
+It follows the same idle and background release rules as a used worker.
+On selection, the two workers independently validate the saved snapshot in
+parallel. The editor must accept the document before the initial layout can
+reach the revision-checked paint queue. The first viewport still comes from
+a complete layout, including artwork that appears later in the source.
+
+The row cache keys include the spelling, measured ratios, width and gap.
+Only immutable geometry is shared. The layout pass also keeps a bounded
+spelling lookup. In clear sectors the final ink edge advances by one spacing
+share per eligible sign. Near artwork, trials reuse the vertical intervals
+at each glyph's fixed horizontal footprint. Borderline decisions go through
+the fully rounded projection. Final placements always use that projection.
+
+Run the browser acceptance test `qa/test_large_open.mjs` with the bundled
+site on port 8123. It reports click-to-viewport time for a 10,000-word roll
+on first open and reopen, including two animation frames. It checks that the
+worker receives one opening request per role and only a window is mounted.
+The initial app launch and offline installation are outside this timing.
+
+## Saved layout and drawing data
+
+Each local save receives a unique key in the library index. The saved file
+and recovery copies retain the original document schema. The layout worker
+stores its compact placement map and each viewed page or roll window in
+IndexedDB under separate array keys. Only visited windows acquire complete
+drawing instructions. Freshly drawn windows include the final positions of
+glyphs, nested content and artwork. A viewport delta is materialized before
+storage and the in-memory acknowledgement token is never saved.
+
+On reopen, the worker checks the release fingerprint, save key, document ID,
+revision, part name and SHA-256 checksum. Python still validates the source
+and checks placement identities. A matching window can go directly to the
+renderer. A different window is projected from the saved map. A missing or
+invalid map uses normal full layout. Live edit history and transient layout
+proofs start fresh. The first edit may need a new layout pass.
+
+Writes follow a successful document save and viewport delivery. They use a
+separate transaction and a 32 MiB per-document limit. The index check in
+that transaction rejects stale background writes. Saving a revision,
+restoring a checkpoint or permanently deleting a file clears the old parts.
+A release change replaces the cache after the first successful layout.
+Imported or exported files never carry the device-local cache.
+
+The large-open browser test requires a saved map and drawing hit on reopen
+and after a tab reload. The Python round-trip tests compare all projections
+and the first edit, undo and redo. Storage tests cover quota and stale saves.

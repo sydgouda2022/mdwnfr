@@ -1,8 +1,8 @@
 import {installFigureGroup} from './figure_group.mjs';
 import {checkRaster,checkBackupDepth} from './import_limits.mjs';
 import {installStripNavigation} from './keyboard_navigation.mjs';
-import {createLayoutDetailGuard} from './layout_detail.mjs';
-import {save,load,list,listTrash,moveToTrash,restoreSelected,emptyTrash,markOpened,setPinned,checkName,nextUntitled,loadProfile,updateProfile,countWords} from './storage.js';
+import {createLayoutDetailGuard,materializeWindow} from './layout_detail.mjs';
+import {save,load,loadForEditor,list,listTrash,moveToTrash,restoreSelected,emptyTrash,markOpened,setPinned,checkName,nextUntitled,loadProfile,updateProfile,updateDocumentIndex} from './storage.js';
 import {createKeyboardFromData} from './vendor/hieroglyphic/keyboard_api.mjs';
 import {OTHER_SIGNS} from './keyboard_extra.mjs';
 import {NO_MIRROR_HIEROGLYPHS,mirrorSign,reverseVisualQuadrat} from './hieroglyph_facing.mjs';
@@ -19,7 +19,7 @@ const numerals=[...('𓏺𓏻𓏼𓏽𓏾𓏿𓐀𓐁𓐂')].map((sign,i)=>({sig
  {sign:'𓂭',value:'10,000'},{sign:'𓆐',value:'100,000'},{sign:'𓁨',value:'1,000,000'}]);
 const worker=new Worker('/worker.js',{type:'module'});
 // Separate Python layout worker: lengthy reflow never blocks document edits.
-// Created lazily by the browser on first layout job; it loads no lexicon.
+// Warm the runtime for a populated library without opening any document.
 let layoutWorker=null,layoutRestarts=0,layoutIdleTimer=null;
 function releaseLayoutWorker(){
  if(layoutIdleTimer!==null){clearTimeout(layoutIdleTimer);layoutIdleTimer=null;}
@@ -247,7 +247,8 @@ let layoutCache=null;
 // They are never authoritative document data or geometry calculations.
 let itemIndexById=new Map(),placementById=new Map();
 // Stable logical indices are independent of viewport and page-detail eviction.
-let logicalIndexById=new Map();
+const logicalIndexById=new Map();
+let totalWords=0;
 function objectById(id){
  if(id==null)return null;
  if(insertDraft?.object?.id===id)return insertDraft.object;
@@ -265,7 +266,7 @@ const VIRTUALIZE_ABOVE_PAGES=10;
 $('canvas-area').addEventListener('scroll',()=>{if(doc?.surface==='papyrus')schedulePapyrusWindow();},{passive:true});
 function clearPageVirtualization(){
  if(pageObserver){pageObserver.disconnect();pageObserver=null;}
- pageSlots=[];itemIndexById.clear();placementById.clear();pageUsageClock=0;
+ pageSlots=[];itemIndexById=new Map();placementById.clear();pageUsageClock=0;
 }
 function unloadPageDetails(index){
  const slot=pageSlots[index];
@@ -298,6 +299,7 @@ async function renderPageDetails(index){
   slot.lastUsed=++pageUsageClock;
   const shell=slot.shell;
   paintPageContent(slot,p,shell);
+  rememberLayout();
   drawInsertionCaret();drawSelectionHandles();
   // Browser retains detailed geometry only for a bounded working set.
   const loaded=pageSlots.map((entry,i)=>({entry,i})).filter(v=>v.entry.page);
@@ -320,7 +322,7 @@ async function renderPageDetails(index){
 }
 // Papyrus is a single long page. Ask Python for a bounded column window;
 // JS computes ONLY the viewport range, never document geometry or text flow.
-let papyrusRequestFrame=0;
+let papyrusRequestFrame=0, paintedWindow=null;
 function schedulePapyrusWindow(){
  if(papyrusRequestFrame)return;
  papyrusRequestFrame=requestAnimationFrame(()=>{papyrusRequestFrame=0;renderPapyrusWindow();});
@@ -381,17 +383,28 @@ async function renderPapyrusWindow(){
  const task=(async()=>{
   // The Python server applies a strict cap; for unusually zoomed-out views,
   // request the first 256 columns and continue shifting as users scroll.
-  const response=await layoutRpc('layout_columns',{
-   document_id:documentId,revision,index:0,start,limit:Math.min(256,end-start)});
+  const previous=paintedWindow?.id===documentId ? paintedWindow : null;
+  // A zoom or resize can request the same verified range. Keep placement
+  // identities and their live glyph nodes, even after a disk-cache hit.
+  const sameWindow=previous?.revision===revision&&previous.windowKey===windowKey;
+  const response=sameWindow
+   ? {page:previous.page,window_token:previous.token}
+   : await layoutRpc('layout_columns',{
+      document_id:documentId,revision,index:0,start,limit:Math.min(256,end-start),
+      window_token:previous?.token||''});
   if(pageSlots[0]!==slot||!detailGuard.current(documentId,revision,generation))return;
+  // A fast scroll can overtake the worker. Never paint a superseded window.
+  if(slot.wantWindow!==windowKey){succeeded=true;return;}
+  const page=materializeWindow(response,previous);
+  paintedWindow={id:documentId,revision,windowKey,token:response.window_token,page};
   const old=slot.page;
   if(old)for(const c of old.columns)for(const p of c.placements)placementById.delete(p.id);
-  const page=response.page;
   slot.page=page;slot.windowKey=windowKey;
   for(const col of page.columns)for(const placement of col.placements)
    placementById.set(placement.id,{placement,column:col,pageIndex:0});
   slot.shell.replaceChildren();
   paintPageContent(slot,page,slot.shell);
+  rememberLayout();
   drawInsertionCaret();drawSelectionHandles();
   succeeded=true;
  })();
@@ -407,6 +420,17 @@ async function renderPapyrusWindow(){
 // One verified font determines exact glyph ink and SVG baseline coordinates.
 // Single SVG rendering path for ordinary, table, cartouche and preview glyphs.
 const renderedWordInk = new WeakMap();
+const renderedWordNodes = new WeakMap();
+// Reused nodes must never retain a previous paper or its layout via closures.
+function beginWordDrag(event){
+ const node=event.currentTarget;
+ beginMouseRangeDrag(event,closestRenderedWordInk(node.closest('.paper'),event.clientX,event.clientY)||node.dataset.id);
+}
+function wordKey(event){
+ const id=event.currentTarget.dataset.id;
+ if(event.key==='Enter')openWord(id);
+ if(event.key===' '){event.preventDefault();selectWord(id,event.shiftKey);}
+}
 function drawQuadratInk(host,quadrat,color,bold,localDirection=null){
  // Attach the compositor's temporary geometry to the rendered word only.
  // It is a view projection, never saved document data.
@@ -629,9 +653,18 @@ function paintPageContent(slot,p,shell,scope=null,registerPath=[]){
     paper.append(node);continue;
    }
    const isArt=item.type==='clipart'||item.type==='image';
+   const itemIndex=itemIndexById.get(item.id);
+   // Only verified unchanged viewport columns retain placement identity.
+   // Refresh mutable selection and logical positions even when ink is identical.
+   const prior=slot&&!scope&&!isArt&&renderedWordNodes.get(item);
+   if(prior){
+    if(prior.dataset.index!==String(itemIndex))prior.dataset.index=String(itemIndex);
+    const active=!!range&&itemIndex>=range.start&&itemIndex<range.end;
+    prior.classList.toggle('selected',active);prior.classList.toggle('in-range',active);
+    paper.append(prior);continue;
+   }
    const sourceObject=isArt?renderOwner(item.id):null;
    const node=document.createElement('div');node.className=isArt?'clipart-object selectable-item':'word selectable-item';node.dataset.id=item.id;
-   const itemIndex=itemIndexById.get(item.id);
    node.dataset.index=String(itemIndex);
    node.style.left=mm(item.x);node.style.top=mm(item.y);
    node.style.width=mm(item.width_mm??c.width);node.style.height=mm(item.height);
@@ -641,13 +674,12 @@ function paintPageContent(slot,p,shell,scope=null,registerPath=[]){
    node.setAttribute('aria-label',isArt?(item.type==='image'?'Image '+(sourceObject?.name||'Imported image'):'Clip art '+(sourceObject?.asset_snapshot?.name||artworkById.get(item.artwork_id)?.name||item.artwork_id)):'Word '+item.signs.join(''));
    if(isArt)node.addEventListener('click',e=>{e.stopPropagation();if(!suppressWordClick)selectWord(item.id,e.shiftKey);});
    if(isArt&&!item.composition_root_id)node.addEventListener('pointerdown',e=>beginObjectDrag(e,item,c,p,node));
-   else if(!scope)node.addEventListener('pointerdown',e=>beginMouseRangeDrag(e,
-    closestRenderedWordInk(paper,e.clientX,e.clientY)||item.id));
+   else if(!scope)node.addEventListener('pointerdown',beginWordDrag);
    if(isArt)node.addEventListener('dblclick',e=>{e.stopPropagation();if(!suppressWordClick){if(item.composition_root_id){selectWord(item.id);if(activePanel!=='format')switchPanel('format');}else void beginInsertSheet(item.type,item.id);}});
-   node.addEventListener('keydown',e=>{
-    if(e.key==='Enter'){if(isArt)void beginInsertSheet(item.type,item.id);else openWord(item.id);}
+   node.addEventListener('keydown',isArt?e=>{
+    if(e.key==='Enter')void beginInsertSheet(item.type,item.id);
     if(e.key===' '){e.preventDefault();selectWord(item.id,e.shiftKey);}
-   });
+   }:wordKey);
    if(isArt){
     const asset=artworkById.get(item.artwork_id);
     const img=document.createElement('img');img.className='clipart-image';
@@ -663,6 +695,7 @@ function paintPageContent(slot,p,shell,scope=null,registerPath=[]){
    }else{
     if(item.heading)node.dataset.heading=item.heading;
     drawQuadratInk(node,item.quadrat,item.color,item.bold,item.direction||direction);
+    if(slot&&!scope)renderedWordNodes.set(item,node);
    }
    paper.append(node);
   }
@@ -848,6 +881,7 @@ function textForSharing(items){
  }).filter(Boolean).join(' ');
 }
 async function shareText(native){
+ await txQueue;
  if(!doc)return;
  const text=textForSharing(doc.items);
  if(!text.trim()){
@@ -1036,7 +1070,7 @@ function updateEditingContext(){
  const path=[];
  let scope=doc;
  for(const id of localPath){
-  const index=scope?.items.findIndex(item=>item.id===id)??-1;
+  const index=scope===doc?(logicalIndexById.get(id)??-1):(scope?.items.findIndex(item=>item.id===id)??-1);
   if(index<0)break;
   path.push('Register '+(index+1));scope=scope.items[index];
  }
@@ -1107,7 +1141,8 @@ function updateFormatState(){
  $('clipart-controls').hidden=!clip;
  if(clip)$('clipart-flip').value=clip.flip;
  updateFigureOptions(clip,local);
- refreshFigureGroup(local||doc,Boolean(local));
+ // The figure picker scans the whole surface. Populate it on opening Format.
+ if(activePanel==='format')refreshFigureGroup(local||doc,Boolean(local));
 
  const words=editableStyleWords(selection);
  updateHeadingControl();
@@ -1561,11 +1596,11 @@ async function prepareImportedImage(file, trustedCatalogue=false){
 // transaction and the page only mirrors the resulting geometry.
 $('insert-cartouche').onclick=()=>insertWritingContainer('cartouche');
 let rootNestedWrite=false,nestedWordId=null,nestedRangeEnd=null,nestedCaret=null,localCaret=null,localAll=false;
-function clearNestedRange(index=null){
- nestedWordId=null;nestedRangeEnd=null;nestedCaret=index;buffer=[];
+function clearNestedRange(index=null,keepDraft=false){
+ nestedWordId=null;nestedRangeEnd=null;nestedCaret=index;if(!keepDraft)buffer=[];
 }
 function nestedSelection(target){
- const words=target.words,a=words.findIndex(w=>w.id===nestedWordId);
+ const words=target.words,a=nestedWordId?words.findIndex(w=>w.id===nestedWordId):-1;
  if(a<0)return {index:Math.min(nestedCaret??words.length,words.length),items:[]};
  const b=words.findIndex(w=>w.id===nestedRangeEnd),end=b<0?a:b;
  return {index:Math.min(a,end),items:words.slice(Math.min(a,end),Math.max(a,end)+1)};
@@ -1579,8 +1614,8 @@ function currentLocalRegister(){
  if(!doc||localDocumentId!==doc.id||!localPath.length||selectedId!==localPath[0])return null;
  let items=doc.items,node=null;
  for(const id of localPath){
-  node=items.find(i=>i.id===id&&i.type==='register');
-  if(!node)return null;
+  node=items===doc.items?items[logicalIndexById.get(id)]:items.find(i=>i.id===id);
+  if(node?.type!=='register')return null;
   items=node.items;
  }
  return node;
@@ -1602,6 +1637,7 @@ function localEditRange(scope=currentLocalRegister()){
  if(localAll)return {start:0,end:scope.items.length};
  const words=localRangeWords(scope);
  const first=words[0]?.id||localSelectedId;
+ if(!first)return null;
  const start=scope.items.findIndex(i=>i.id===first);
  return start<0?null:{start,end:start+(words.length||1)};
 }
@@ -1707,7 +1743,8 @@ function refreshLocalEditor(){
  const rangeWords=localRangeWords(local);
  const key=doc.id+':'+doc.revision+':'+localPath.join('/')+':'+localSelectedId+':'+(localCell?.cellId||'')+':'+localRangeAnchor+':'+localRangeFocus;
  if(key!==localFieldsKey){
-  localFieldsKey=key;
+  // Defer building the two full option lists until Format is visible.
+  localFieldsKey=activePanel==='keyboard'?null:key;
   if(!local.items.some(i=>i.id===localSelectedId)){localSelectedId=null;localCell=null;localNestedWrite=false;}
   if(localCell){
    const table=local.items.find(i=>i.id===localCell.id&&i.type==='table');
@@ -1715,9 +1752,11 @@ function refreshLocalEditor(){
    else{localCell=null;localNestedWrite=false;}
   }
   $('local-depth').textContent=$('editing-scope').textContent.split(' · ')[0]+' · '+local.items.length+(local.items.length===1?' item':' items')+(rangeWords.length>1?' · '+rangeWords.length+' words selected':'');
-  const list=$('local-object');list.replaceChildren(new Option('Choose an item…',''));
-  for(const [i,item] of local.items.entries())list.add(new Option((i+1)+'. '+localObjectName(item),item.id));
-  list.value=localSelectedId||'';
+  if(localFieldsKey){
+   const list=$('local-object');list.replaceChildren(new Option('Choose an item…',''));
+   for(const [i,item] of local.items.entries())list.add(new Option((i+1)+'. '+localObjectName(item),item.id));
+   list.value=localSelectedId||'';
+  }
   const item=local.items.find(i=>i.id===localSelectedId);
   $('local-word-properties').hidden=item?.type!=='word';
   $('local-enter').disabled=!['register','table','cartouche'].includes(item?.type);
@@ -1726,11 +1765,13 @@ function refreshLocalEditor(){
   $('local-delete').disabled=!item;
   const idx=local.items.indexOf(item);
   $('local-earlier').disabled=idx<=0;$('local-later').disabled=idx<0||idx>=local.items.length-1;
-  const targets=$('local-link-target');targets.replaceChildren(new Option('No target',''));
-  for(const other of local.items.filter(o=>o.id!==item?.id&&['image','clipart','register'].includes(o.type)))
-   targets.add(new Option(localObjectName(other),other.id));
   const link=local.relations.find(r=>r.source_id===item?.id);
-  targets.value=link?.target_id||'';
+  if(localFieldsKey){
+   const targets=$('local-link-target');targets.replaceChildren(new Option('No target',''));
+   for(const other of local.items.filter(o=>o.id!==item?.id&&['image','clipart','register'].includes(o.type)))
+    targets.add(new Option(localObjectName(other),other.id));
+   targets.value=link?.target_id||'';
+  }
   setRelationOptions($('local-link-kind'),item,link?.kind);
   $('local-link-x').value=displayPercent(link?.anchor.x??.5);$('local-link-y').value=displayPercent(link?.anchor.y??0);
   $('local-link-save').disabled=!item||!['word','clipart','image','register'].includes(item.type);
@@ -1763,8 +1804,12 @@ function selectLocalItem(id,extend=false){
   localSelectedId=item?.id||null;
   localRangeAnchor=item?.type==='word'?id:null;localRangeFocus=localRangeAnchor;
  }
- nestedWordId=nestedRangeEnd=nestedCaret=localCaret=null;localAll=false;localWordEdit=false;localCell=null;localNestedWrite=false;buffer=[];editingId=null;
+ resetLocalCaret();buffer=[];
  updateFormatState();updateObjectQuickActions();renderComposer();drawSelectionHandles();return true;
+}
+function resetLocalCaret(index=null){
+ nestedWordId=nestedRangeEnd=nestedCaret=null;localCaret=index;
+ localAll=false;localWordEdit=false;localCell=null;localNestedWrite=false;editingId=null;
 }
 function localHitAtPoint(root,x,y,wordsOnly=false){
  if(!root||!currentLocalRegister())return null;
@@ -3156,6 +3201,7 @@ function showLibrary(){
  persistedDocumentId=null;persistedRevision=null;
  $('export-unsaved').hidden=true;
  selectedId=null;selectionAnchorId=null;selectionFocusId=null;selectedTableCell=null;editingId=null;buffer=[];doc=null;caretIndex=0;layoutCache=null;canUndo=false;canRedo=false;updateHistoryState();
+ paintedWindow=null;
  clearPageVirtualization();$('pages').replaceChildren();closePanels();showLibraryError();
  document.title='MdwNfr — Documents';
  personalEditingValue=null;
@@ -3186,7 +3232,8 @@ worker.onmessage=async ev=>{
 worker.onerror=e=>{ready=false;setLibraryBusy(true);showLibraryError('Python runtime error: '+e.message);status('Python runtime unavailable',true);};
 function handleLayoutMessage(ev){
  const m=ev.data;
- if(m.type==='ready')return;
+ if(m.type==='ready'){scheduleLayoutIdle();return;}
+ if(m.type==='fatal'&&!layoutPending.size&&!doc){releaseLayoutWorker();return;}
  if(m.type==='fatal'){handleLayoutError({message:m.error});return;}
  if(m.id!==undefined&&layoutPending.has(m.id)){
   const {resolve,reject}=layoutPending.get(m.id);layoutPending.delete(m.id);
@@ -3202,11 +3249,19 @@ function handleLayoutError(e){
  releaseLayoutWorker();
  if(doc&&!editorScreen.hidden&&++layoutRestarts<=2)void reflow();
 }
-function layoutRpc(method,payload){
+const layoutBuild=document.querySelector('meta[name="mdwnfr-build"]')?.content;
+let persistedLayoutKey=null;
+function rememberLayout(){
+ if(!layoutWorker||!doc||doc.id!==persistedDocumentId||doc.revision!==persistedRevision||
+    layoutSyncedId!==doc.id||layoutSyncedRevision!==doc.revision)return;
+ layoutWorker.postMessage({method:'layout_save',payload:{
+  id:doc.id,revision:doc.revision,saveKey:persistedLayoutKey,build:layoutBuild}});
+}
+function layoutRpc(method,payload,identity){
  if(layoutIdleTimer!==null){clearTimeout(layoutIdleTimer);layoutIdleTimer=null;}
  return new Promise((resolve,reject)=>{
   const id=++nextLayoutReq;layoutPending.set(id,{resolve,reject});
-  getLayoutWorker().postMessage({id,method,payload});
+  getLayoutWorker().postMessage({id,method,payload,identity});
  });
 }
 function recordLayoutReceipt(outcome,documentId){
@@ -3251,16 +3306,15 @@ function rpc(method,payload={}){
  return new Promise((resolve,reject)=>{const id=++nextReq;pending.set(id,{resolve,reject});worker.postMessage({id,method,payload});});
 }
 worker.postMessage({id:0,method:'boot'});
-function setUiFromDoc(){
+function setUiFromDoc(indexReady=false){
  renderNames();
- logicalIndexById=new Map(doc.items.map((item,index)=>[item.id,index]));
+ if(!indexReady)totalWords=updateDocumentIndex(logicalIndexById,0,[],doc.items);
  $('docname').value=doc.name;
  const oldFacing=$('editor-screen').dataset.writingDirection;
  $('editor-screen').dataset.writingDirection=doc.direction;
  if(oldFacing&&oldFacing!==doc.direction){drawKeys();renderComposer();}
  $('papyrus-height').value=doc.papyrus_height_mm;
  $('papyrus-height').disabled=doc.surface!=='papyrus';
- const totalWords=countWords(doc.items);
  $('wordcount').textContent=totalWords+' '+(totalWords===1?'word':'words');
  $('revision').textContent='Revision '+doc.revision;
  updateFormatState();
@@ -3274,16 +3328,28 @@ async function initialize(){
   if(!Array.isArray(writingProfile.personal_entries)) writingProfile.personal_entries=[];
   // No implicit 'Untitled' document, and no last-document auto-open.
   await renderDocList();
- }catch(e){showLibraryError('Unable to load the documents library: '+e.message);status(String(e.message),true);}
+ }catch(e){showLibraryError('Unable to load the documents library: '+e.message);status(String(e.message),true);return;}
+ if(!document.hidden&&!layoutWorker&&!doc&&$('doc-list').querySelector('.document-open')){
+  // An optional warmup must never block library access or a later retry.
+  try{getLayoutWorker().postMessage({method:'boot'});}
+  catch{releaseLayoutWorker();}
+ }
 }
 async function openDocument(id){
  if(libraryBusy||!ready)return;
  setLibraryBusy(true);showLibraryError();
  try{
-  const entry=await load(id);
-  if(entry&&unembeddedArtwork(entry.items).size)await ensureArtworkCatalog();
+  const {entry,saveKey}=await loadForEditor(id);
   if(!entry)throw new Error('Document not found. It may have been deleted.');
-  const opened=await rpc('session_open',{document:entry});
+  // Both workers validate their own snapshot. Let them run in parallel;
+  // only the editor receipt can authorize opening. Settle an early layout
+  // failure here and surface it through the normal revision-checked queue.
+  const initialLayout=layoutRpc('layout_open',{document:entry,summary_only:true},{build:layoutBuild,saveKey})
+   .then(result=>({result}),error=>({error}));
+  const [opened]=await Promise.all([
+   rpc('session_open',{document:entry}),
+   unembeddedArtwork(entry.items).size?ensureArtworkCatalog():null
+  ]);
   figureDigests=opened.figure_digests;
   draftStyles=opened.draft_styles;
   nameCatalog=opened.cartouche_names||{};
@@ -3291,29 +3357,47 @@ async function openDocument(id){
   for(const key of ['name-search','name-label','name-signs'])$(key).value='';
   $('name-notice').textContent='';$('name-add').open=false;
   resetLayoutSynchronization();detailGuard.clear();doc=entry;
-  persistedDocumentId=entry.id;persistedRevision=entry.revision;selectedTableCell=null;selectedId=null;selectionAnchorId=null;selectionFocusId=null;editingId=null;buffer=[];canUndo=false;canRedo=false;layoutCache=null;
+  persistedLayoutKey=saveKey;persistedDocumentId=entry.id;persistedRevision=entry.revision;selectedTableCell=null;selectedId=null;selectionAnchorId=null;selectionFocusId=null;editingId=null;buffer=[];canUndo=false;canRedo=false;layoutCache=null;
   caretIndex=doc.items.length;
   showEditor();alignInitialWritingSurface=true;refreshZoomOptions();setUiFromDoc();drawKeys();renderComposer();
-  await reflow();
+  // An editor can close while its first layout is still running. Start the
+  // recency write now, so the next library read can't overtake it.
+  void reflow(initialLayout);
   await markOpened(id);
  }catch(e){
+  // A failed artwork load may race a successful editor session.
+  if(!doc&&ready)void rpc('session_close').catch(()=>{});
   showLibrary();showLibraryError('Unable to open document: '+e.message);
   status('Could not open document',true);
  }finally{setLibraryBusy(false);}
 }
 async function backToLibrary(){
- // Pending edits must be saved before leaving the editor.
- await txQueue;
- try{await flushAutosave();}catch(e){
-  status('Save failed: '+e.message,true);
-  const choice=await modal({title:'Unsaved document',
-   description:'The document could not be saved. Download a separate copy of your edits before reopening. The editor will remain open.',
-   action:'Download unsaved copy'});
-  if(choice.confirmed)try{await downloadUnsavedDocumentCopy();}
-  catch(error){status('Backup failed: '+error.message,true);}
-  return;
- }
- await profileSaveQueue.catch(()=>{});
+ if(!doc||$('library').disabled)return;
+ $('library').disabled=true;
+ try{await saveAndCloseEditor();}
+ finally{$('library').disabled=false;}
+}
+async function saveAndCloseEditor(){
+ // An edit can arrive during *either* IndexedDB write. Only close after a
+ // stable pass through the edit, document and preference queues.
+ let tail,preferences;
+ do{
+  tail=txQueue;await tail;
+  if(typingFailed){status('Check the unsaved spelling before leaving',true);typingFailed=false;return;}
+  if(tail!==txQueue)continue;
+  try{await flushAutosave();}catch(e){
+   status('Save failed: '+e.message,true);
+   const choice=await modal({title:'Unsaved document',
+    description:'The document could not be saved. Download a separate copy of your edits before reopening. The editor will remain open.',
+    action:'Download unsaved copy'});
+   if(choice.confirmed)try{await downloadUnsavedDocumentCopy();}
+   catch(error){status('Backup failed: '+error.message,true);}
+   return;
+  }
+  preferences=profileSaveQueue;await preferences.catch(()=>{});
+ }while(tail!==txQueue||preferences!==profileSaveQueue);
+ // Never expose cards sorted before the last open while list() is pending.
+ $('doc-list').replaceChildren();
  showLibrary();
  try{await renderDocList();}catch(e){showLibraryError('Could not load documents: '+e.message);}
 }
@@ -3328,31 +3412,31 @@ async function createDocument(){
   await openDocument(entry.id);
  }catch(e){showLibraryError('Could not create document: '+e.message);status('Could not create document',true);setLibraryBusy(false);}
 }
-function finishDocumentChange(updated){
- doc=updated;
- if(selectionAnchorId&&!doc.items.some(i=>i.id===selectionAnchorId))selectionAnchorId=null;
- if(selectionFocusId&&!doc.items.some(i=>i.id===selectionFocusId))selectionFocusId=null;
+function finishDocumentChange(){
+ if(selectionAnchorId&&!logicalIndexById.has(selectionAnchorId))selectionAnchorId=null;
+ if(selectionFocusId&&!logicalIndexById.has(selectionFocusId))selectionFocusId=null;
  selectedId=selectionAnchorId&&selectionAnchorId===selectionFocusId?selectionAnchorId:null;
- if(editingId&&!doc.items.some(i=>i.id===editingId)){editingId=null;buffer=[];renderComposer();}
+ if(editingId&&!logicalIndexById.has(editingId)){editingId=null;buffer=[];renderComposer();}
  caretIndex=Math.max(0,Math.min(caretIndex,doc.items.length));
- setUiFromDoc();
+ setUiFromDoc(true);
 }
 // The browser maintains only a read-only *mirror* of the Python session.
 // Deltas below are canonical results returned by Python; no edit policy lives here.
-function receiveSessionResult(answer){
+function receiveSessionResult(answer,receipt=null){
  $('composition-result').textContent='';
  if(!doc || answer.document_id!==doc.id || answer.revision!==doc.revision+1)
   throw new Error('Document session out of sync; reopen the document');
  const change=answer.change;
- const previousRevision=doc.revision;
- const items=doc.items.slice();
+ const previousRevision=doc.revision,before=doc.items;
+ const items=change.kind==='splice'||change.kind==='properties'?before:before.slice();
  let properties={};
  if(change.kind==='splice'){
   // Never spread a 100,000-element paste into splice(...args): browser argument
   // counts are limited and may throw RangeError. Use concatenated slices.
   if(!Number.isInteger(change.index)||change.index<0||change.index+change.delete_count>items.length)
    throw new Error('Invalid document delta');
-  const nextItems=items.slice(0,change.index).concat(change.objects,items.slice(change.index+change.delete_count));
+  const nextItems=change.index===items.length?items.concat(change.objects)
+   :items.slice(0,change.index).concat(change.objects,items.slice(change.index+change.delete_count));
   doc={...doc,...(change.properties||{}),items:nextItems,revision:answer.revision};
  }else if(change.kind==='update'||change.kind==='adjustment'){
   for(const entry of change.updates){
@@ -3378,7 +3462,11 @@ function receiveSessionResult(answer){
  }else throw new Error('Unknown document session delta');
  canUndo=answer.undo_available;canRedo=answer.redo_available;
  updateHistoryState();
- finishDocumentChange(doc);
+ totalWords=updateDocumentIndex(logicalIndexById,totalWords,before,doc.items,change);
+ // Let typing advance its caret before generic selection cleanup can discard
+ // the new draft when recognition has replaced the edited word with a frame.
+ receipt?.(answer);
+ finishDocumentChange();
  // The delta comes from the authoritative Python editing worker. It contains
  // complete canonical records, so layout replay never invents IDs or spellings.
  layoutDeltas.push({document_id:answer.document_id,base_revision:previousRevision,
@@ -3406,8 +3494,9 @@ async function flushAutosave(){
   const job=autosaveQueue.catch(()=>{}).then(async()=>{
    if(persistedDocumentId!==snapshot.id||persistedRevision===null)
     throw new Error('Save target changed; reopen the document');
-   await save(snapshot,persistedRevision);
+   persistedLayoutKey=await save(snapshot,persistedRevision);
    persistedRevision=snapshot.revision;
+   rememberLayout();
   });
   autosaveQueue=job;
  }
@@ -3423,10 +3512,14 @@ async function flushAutosave(){
  }
  if(autosaveWanted)return flushAutosave();
 }
-function apply(action,guard=null,receipt=null){
+function apply(request,guard=null,receipt=null){
  const task=txQueue.then(async()=>{
   if(!doc||guard&&!guard())return false;
+  let action;
   try{
+   // Resolve queued typing positions against the preceding canonical receipt.
+   action=typeof request==='function'?request():request;
+   if(!action)return false;
    const command=action.op==='edit_register'?action.command:action;
    const recognize=['insert_word','replace_signs','append_register_word','enclose_names'].includes(command.op)
      ||(command.op==='splice'&&command.objects?.length&&command.fresh_ids!==false);
@@ -3441,13 +3534,12 @@ function apply(action,guard=null,receipt=null){
     showAdjustment(answer);
     return false;
    }
-   receiveSessionResult(answer);
+   receiveSessionResult(answer,receipt);
    scheduleAutosave();
-   receipt?.(answer);
    if(action.op==='adjust_document')showAdjustment(answer);
    reflow();return true;
   }catch(e){
-   if(action.op==='adjust_document')$('composition-result').textContent='Could not adjust. '+e.message;
+   if(action?.op==='adjust_document')$('composition-result').textContent='Could not adjust. '+e.message;
    status('Edit failed: '+e.message,true);return false;
   }
  });
@@ -3516,9 +3608,9 @@ $('redo').onclick=()=>replayHistory('redo');
 // Only one geometry calculation is queued at a time. Edits stay on the
 // independent document worker and new revisions replace obsolete queued jobs.
 // The renderer never sees a half-computed layout.
-function reflow(){
+function reflow(initialLayout=null){
  if(!doc || editorScreen.hidden)return Promise.resolve();
- const request={version:++layoutVersion,snapshot:doc};
+ const request={version:++layoutVersion,snapshot:doc,initialLayout};
  queuedLayout=request;
  return pumpLayoutQueue();
 }
@@ -3527,9 +3619,15 @@ async function pumpLayoutQueue(){
  layoutInFlight=true;
  try{
   while(queuedLayout){
-   const {version,snapshot}=queuedLayout;queuedLayout=null;
+   const {version,snapshot,initialLayout}=queuedLayout;queuedLayout=null;
    try{
-    const outcome=await sendLayoutRequest(snapshot);
+    let outcome;
+    if(initialLayout){
+     const {result,error}=await initialLayout;
+     if(error)throw error;
+     outcome=result;
+     recordLayoutReceipt(outcome,snapshot.id);
+    }else outcome=await sendLayoutRequest(snapshot);
     if(version!==layoutVersion||!doc||snapshot.id!==doc.id||
        snapshot.revision!==doc.revision||editorScreen.hidden)continue;
     layoutCache=outcome.layout;paint(outcome.layout);layoutRestarts=0;
@@ -3570,19 +3668,30 @@ function refreshZoomOptions(){
  selector.value=zoomChoice;
 }
 function paint(layout){
+ if(layout.surface!=='papyrus'||!layout.pages[0]?.column_count)paintedWindow=null;
+ // Hold the visible roll until its next verified window is ready. The
+ // outgoing nodes are inert and never provide hit targets for a new edit.
+ const outgoing=paintedWindow?.id===layout.document_id&&pageSlots[0]?.shell.firstElementChild;
  zoom=resolveZoom(layout);
  clearPageVirtualization();
  const root=$('pages');
  // Preserve the editor viewport rather than jumping to document start on reflow.
  const scrollArea=$('canvas-area');
  const previousTop=scrollArea.scrollTop,previousLeft=scrollArea.scrollLeft;
+ const hadOverflow=scrollArea.scrollWidth>scrollArea.clientWidth;
  root.replaceChildren();
- itemIndexById=new Map(doc.items.map((item,index)=>[item.id,index]));
+ itemIndexById=logicalIndexById;
  const fragment=document.createDocumentFragment();
  for(const p of layout.pages){
   const shell=document.createElement('div');shell.className='page-shell';
   shell.dataset.pageIndex=String(p.index);
   shell.style.width=mm(p.width*zoom);shell.style.height=mm(p.height*zoom);
+  if(outgoing&&p.index===0){
+   outgoing.inert=true;
+   outgoing.setAttribute('aria-hidden','true');
+   outgoing.style.pointerEvents='none';
+   shell.append(outgoing);
+  }
   pageSlots.push({summary:p,page:null,shell,pending:null,lastUsed:0});fragment.append(shell);
  }
  root.append(fragment);
@@ -3612,18 +3721,20 @@ function paint(layout){
    }
   },{root:scrollArea,rootMargin:'600px 600px'});
   for(const {shell} of pageSlots)pageObserver.observe(shell);
-  // First page must be usable immediately, before the observer fires.
-  renderPageDetails(0);
  }
  scrollArea.scrollTop=previousTop;scrollArea.scrollLeft=previousLeft;
  if(alignInitialWritingSurface){
   alignInitialWritingSurface=false;
   if(innerWidth<=720&&doc?.direction==='rtl')scrollArea.scrollLeft=scrollArea.scrollWidth;
  }
- if(doc?.surface==='papyrus'&&doc.direction==='rtl'&&previousLeft===0&&previousTop===0){
-  // The first RTL column is at the right-hand edge of the long papyrus.
+ if(doc?.surface==='papyrus'&&doc.direction==='rtl'&&!hadOverflow){
+  // Align the first overflow to the RTL start. On an existing roll, zero
+  // means the writer has deliberately reached the last column.
   scrollArea.scrollLeft=scrollArea.scrollWidth;
  }
+ // Request details after restoring scroll. A provisional request for the
+ // opposite edge would evict the worker's one retained column window.
+ if(pageObserver)renderPageDetails(0);
  if(doc?.surface==='papyrus')schedulePapyrusWindow();
  drawInsertionCaret();drawSelectionHandles();
  // Re-run only the preview that finished before our first page shell existed.
@@ -4562,14 +4673,12 @@ window.addEventListener('resize',()=>{
 });
 
 function typeSign(sign){
- if(commitPending)return;
  recent=[sign,...recent.filter(s=>s!==sign)].slice(0,24);saveShelf();
- buffer.push(sign);renderComposer();
+ buffer.push(sign);renderSpelling();
 }
-let predVersion=0,commitPending=false;
+let predVersion=0,predicting=false,latestPrediction=null;
 // Prediction requests are handled by the headless keyboard worker.
 $('word-suggestions-toggle').onclick=()=>{
- if(commitPending)return;
  wordSuggestionsEnabled=!wordSuggestionsEnabled;
  try{localStorage.setItem(SUGGESTIONS_PREF,wordSuggestionsEnabled?'on':'off');}catch{}
  renderComposer();
@@ -4593,25 +4702,41 @@ function renderComposer(){
  toggle.setAttribute('aria-pressed',String(wordSuggestionsEnabled));
  $('word-suggestions-state').textContent=wordSuggestionsEnabled?'On':'Locked';
  toggle.setAttribute('aria-label',wordSuggestionsEnabled?'Word suggestions. Lock to your spelling':'Word suggestions locked to your spelling. Unlock suggestions');
+ $('backspace').title='Erase one pending sign. Select document text to delete it.';
+ updateEditingContext();
+ renderSpelling();
+}
+// A sign changes the draft only. Leave table selection, the canvas and the
+// editing controls alone until the writing position actually changes.
+function renderSpelling(){
+ const strip=$('suggestions');
  $('backspace').disabled=!buffer.length;
  $('save-personal-word').disabled=!personalSpelling();
  $('keyboard-help').textContent=personalEditingValue?
   'Edit the spelling with the signs below, then choose a candidate to save it to My Words. Escape cancels.':
   wordSuggestionsEnabled?'Tap a spelling to insert. Swipe for more.':'Locked to your spelling. Tap it to insert.';
- toggle.title=wordSuggestionsEnabled?'Lock suggestions to your spelling':'Unlock dictionary suggestions';
- $('backspace').title='Erase one pending sign. Select document text to delete it.';
-
- updateEditingContext();
+ $('word-suggestions-toggle').title=wordSuggestionsEnabled?'Lock suggestions to your spelling':'Unlock dictionary suggestions';
  // The exact spelling is the only draft display and is always first.
  // Prediction never commits a word to the document.
  showSuggestions(buffer.length?[{signs:buffer.slice(),source:'user',direct:!wordSuggestionsEnabled}]:[]);
  strip.setAttribute('aria-busy',String(Boolean(buffer.length&&wordSuggestionsEnabled)));
- const current=++predVersion;
+ const current=++predVersion;latestPrediction=null;
  if(!buffer.length||!wordSuggestionsEnabled)return;
  // All bounded API results share the same horizontal candidate strip.
  const names=nameSuggestions();
  for(const candidate of names)strip.append(suggestionButton(candidate));
- keyboardSuggest(0,80).then(answer=>{
+ // Bound prediction work while the keyboard loads or a long prefix changes.
+ latestPrediction={current,names};
+ void predictLatest();
+}
+async function predictLatest(){
+ if(predicting||!latestPrediction)return;
+ const {current,names}=latestPrediction,strip=$('suggestions');
+ latestPrediction=null;
+ if(current!==predVersion)return;
+ predicting=true;
+ try{
+  const answer=await keyboardSuggest(0,80);
   if(current!==predVersion||!wordSuggestionsEnabled)return;
   strip.setAttribute('aria-busy','false');
   for(const candidate of answer.suggestions)
@@ -4619,11 +4744,14 @@ function renderComposer(){
   const available=strip.childElementCount-1;
   $('word-suggestions-toggle').title=available?available+' other spellings. Lock to your spelling':'No other spellings found';
   $('keyboard-help').textContent=available?'Your spelling and '+available+' alternatives. Swipe or page to browse.':'No other spellings found. Tap your spelling to insert.';
- }).catch(e=>{
+ }catch(e){
   if(current!==predVersion)return;
   strip.setAttribute('aria-busy','false');
   status('Prediction: '+e.message,true);
- });
+ }finally{
+  predicting=false;
+  if(latestPrediction)void predictLatest();
+ }
 }
 function suggestionButton(candidate){
  const button=document.createElement('button');button.type='button';button.append(facingSequenceNode(candidate.signs));
@@ -4649,7 +4777,7 @@ function suggestionButton(candidate){
   detail.textContent=candidate.source==='name'?candidate.name:candidate.source==='user'?'Your spelling':'My Words';
   button.append(detail);
  }
- button.onclick=()=>commit(candidate);
+ button.onclick=()=>{if(button.isConnected)commit(candidate);};
  return button;
 }
 function showSuggestions(candidates){
@@ -4711,52 +4839,116 @@ document.addEventListener('keydown',event=>{
   personalEditingValue=null;buffer=[];renderComposer();status('Personal spelling edit canceled');
  }
 });
+// A sequence of submissions shares an insertion point, never a mutable draft.
+// A click elsewhere detaches the visual caret without redirecting pending words.
+let typingRun=null,pendingWords=0,typingFailed=false;
+function writingPosition(){
+ return JSON.stringify([doc?.id,selectionAnchorId,selectionFocusId,caretIndex,editingId,
+  localPath,localSelectedId,localRangeAnchor,localRangeFocus,localCaret,localWordEdit,
+  localNestedWrite,rootNestedWrite,localCell?.cellId,selectedTableCell?.cellId,
+  nestedWordId,nestedRangeEnd,nestedCaret,personalEditingValue]);
+}
+function startTypingRun(position){
+ const target=activeNestedTarget(),local=currentLocalRegister(),path=local?localPath.slice():[];
+ if(target?.cell?.mode==='formula'){status('Clear the formula to write text in this cell',true);return null;}
+ const register=!local&&selectedRegister();
+ const replace=local?(localWordEdit?localSelectedId:null):editingId;
+ const command=target?nestedWordsAction(target,[])
+  :register?{op:'append_register_word',id:register.id}
+  :replace?{op:'replace_signs',id:replace}
+  :{op:'insert_word',index:local?(localCaret??localEditRange(local)?.end??local.items.length):caretIndex};
+ // A return to the same surface may happen before its earlier edits land.
+ // Resolve end-of-surface insertions against the current canonical length.
+ const append=target?!command.selected_ids.length&&command.index===target.words.length
+  :command.op==='insert_word'&&command.index===(local||doc).items.length;
+ return {position,path,command,append,documentId:doc.id,pending:0,unsaved:[]};
+}
+function typingScope(run){
+ let scope=doc;
+ for(const id of run.path){
+  scope=scope===doc?objectById(id):scope?.items.find(item=>item.id===id);
+  if(scope?.type!=='register')return null;
+ }
+ return scope;
+}
+function typingCommand(run,candidate){
+ if(run.unsaved.length||doc.id!==run.documentId)return null;
+ const scope=typingScope(run);
+ if(!scope)throw Error('The writing level is no longer available');
+ if(run.append){
+  const cmd=run.command;
+  if(cmd.words){
+   const owner=run.path.length?scope.items.find(i=>i.id===cmd.id):objectById(cmd.id);
+   const cell=cmd.cell_id?owner?.rows?.[cmd.row]?.[cmd.column]:null;
+   if(!owner||(cmd.cell_id&&cell?.id!==cmd.cell_id))throw Error('Writing target changed');
+   cmd.index=(cell||owner).items.length;
+  }else cmd.index=scope.items.length;
+ }
+ const word={signs:candidate.signs,lexicon_ref:candidate.lexicon_ref||null};
+ const command=run.command.words?{...run.command,words:[word]}:{...run.command,...word};
+ run.size=scope.items.length;
+ if(command.op==='replace_signs')run.replaceIndex=run.path.length
+  ?scope.items.findIndex(item=>item.id===command.id):logicalIndexById.get(command.id);
+ return run.path.length?{op:'edit_register',id:run.path[0],path:run.path,command}:command;
+}
+function advanceTyping(run,{change}){
+ const command=run.command,local=run.path.length>0;
+ const focused=typingRun===run&&run.position===writingPosition();
+ const scope=typingScope(run);
+ if(!scope)return;
+ if(command.words){
+  run.command={...command,index:command.index+1,word_id:null,selected_ids:[]};
+  if(focused)clearNestedRange(run.command.index,true);
+ }else if(command.op!=='append_register_word'){
+  // Recognition can collapse multiple words into a single cartouche.
+  const after=!local&&change.kind==='splice'?change.index+change.objects.length
+   :(command.op==='insert_word'?command.index:run.replaceIndex+1)+scope.items.length-run.size;
+  run.command={op:'insert_word',index:after};
+  if(focused){
+   if(local){
+    localSelectedId=localRangeAnchor=localRangeFocus=null;
+    resetLocalCaret(after);
+   }
+   else{
+    if(command.op!=='replace_signs'||change.kind==='splice')clearSelection();
+    caretIndex=after;editingId=null;
+   }
+  }
+ }
+ if(focused){
+  run.position=writingPosition();
+  renderComposer();
+ }
+}
 async function commit(candidate){
  if(personalEditingValue){await savePersonalSpelling(candidate?.signs?.join(''));return;}
- if(commitPending||!doc||!candidate?.signs?.length)return;
- commitPending=true;
- try{
- const target=activeNestedTarget();
- if(target){
-  if(target.cell?.mode==='formula'){status('Clear the formula to write text in this cell',true);return;}
-  const selectedWord=nestedWordId;
-  const command=nestedWordsAction(target,[{signs:candidate.signs,lexicon_ref:candidate.lexicon_ref||null}]);
-  if(!await (target.local?editLocal(command):apply(command)))return;
-  if(activeNestedTarget()?.owner.id===target.owner.id&&activeNestedTarget()?.cell?.id===target.cell?.id&&nestedWordId===selectedWord){clearNestedRange(command.index+1);renderComposer();updateFormatState();}
-  await rememberChoice(candidate);return;
- }
- const local=currentLocalRegister();
- if(local){
-  const selected=local.items.find(i=>i.id===localSelectedId);
-  let command=localWordEdit&&selected?.type==='word'?{op:'replace_signs',id:selected.id,signs:candidate.signs,lexicon_ref:candidate.lexicon_ref||null}:{op:'insert_word',index:localCaret??localEditRange(local)?.end??local.items.length,signs:candidate.signs,lexicon_ref:candidate.lexicon_ref||null};
-  if(!await editLocal(command))return;
-  if(command.op==='insert_word'){selectLocalItem(null);localCaret=command.index+1;}
-  await rememberChoice(candidate);buffer=[];localWordEdit=false;editingId=null;renderComposer();return;
- }
- const register=selectedRegister();
- if(register){
-  if(!await apply({op:'append_register_word',id:register.id,signs:candidate.signs,lexicon_ref:candidate.lexicon_ref||null}))return;
-  await rememberChoice(candidate);buffer=[];editingId=null;renderComposer();return;
- }
- let position=caretIndex;
- const editing=editingId;
- let next=null;
- const follow=({change})=>{if(change.kind==='splice')next=change.index+change.objects.length;};
- if(editing){const success=await apply({op:'replace_signs',id:editing,signs:candidate.signs,lexicon_ref:candidate.lexicon_ref||null},null,follow);
-  if(!success)return;
-  if(next!==null){clearSelection();caretIndex=next;}
-  else{selectionAnchorId=editing;selectionFocusId=editing;selectedId=editing;caretIndex=doc.items.findIndex(i=>i.id===editing)+1;}
+ if(!doc||!candidate?.signs?.length)return;
+ const position=writingPosition();
+ if(typingRun?.position!==position)typingRun=startTypingRun(position);
+ const run=typingRun;if(!run)return;
+ run.pending++;pendingWords++;
+ status(pendingWords===1?'Inserting word…':'Inserting '+pendingWords+' words…');
+ buffer=[];renderSpelling();
+ const success=await apply(()=>typingCommand(run,candidate),null,answer=>{
+  advanceTyping(run,answer);
+  // Preference writes already have their own ordered queue, drained on exit.
+  void rememberChoice(candidate);
+ });
+ if(!success)run.unsaved.push(candidate.signs);
+ pendingWords--;
+ if(--run.pending)return;
+ const focused=typingRun===run&&run.position===writingPosition();
+ if(typingRun===run)typingRun=null;
+ if(!run.unsaved.length){if(focused)typingFailed=false;return;}
+ typingFailed=true;
+ if(focused&&!buffer.length&&run.unsaved.length===1){
+  buffer=run.unsaved[0].slice();renderComposer();
  }else{
-  position=Math.max(0,Math.min(position,doc.items.length));
-  const success=await apply({op:'insert_word',index:position,signs:candidate.signs,lexicon_ref:candidate.lexicon_ref||null},null,follow);
-  if(!success)return;caretIndex=next??(position+1);clearSelection();
+  void modal({title:'Words could not be inserted',description:'Copy these unsaved words before closing.',
+   initialValue:run.unsaved.map(signs=>signs.join('')).join(' '),inputLabel:'Unsaved words',action:'Close'});
  }
- // Preference updates never change the chosen spelling or lexicon contents.
- await rememberChoice(candidate);
- editingId=null;buffer=[];renderComposer();
- }finally{commitPending=false;}
 }
-$('backspace').onclick=()=>{if(commitPending)return;buffer.pop();renderComposer();};
+$('backspace').onclick=()=>{buffer.pop();renderSpelling();};
 for(const tab of document.querySelectorAll('.tab'))tab.onclick=()=>{activeGroup=tab.dataset.tab;drawKeys();requestAnimationFrame(keepWritingTargetVisible);};
 $('zoom').onchange=e=>{zoomChoice=e.target.value;repaintCurrentLayout();};
 window.addEventListener('resize',()=>{if(!editorScreen.hidden&&zoomChoice.startsWith('fit-'))repaintCurrentLayout();});
@@ -5296,12 +5488,13 @@ $('offline-retry').onclick=async()=>{
 
 // Emergency backups use the current schema and the same validated import path.
 async function downloadUnsavedDocumentCopy(){
+ await txQueue;
  if(!doc)throw Error('No document to export');
  await downloadEditableBackup(doc);
 }
 $('export-unsaved').onclick=async()=>{try{await downloadUnsavedDocumentCopy();}catch(e){status('Recovery export failed: '+e.message,true);}};
 window.addEventListener('beforeunload',event=>{
- if(doc&&doc.id===persistedDocumentId&&doc.revision!==persistedRevision){
+ if(doc&&doc.id===persistedDocumentId&&(pendingWords||doc.revision!==persistedRevision)){
   event.preventDefault();event.returnValue='';
  }
 });
