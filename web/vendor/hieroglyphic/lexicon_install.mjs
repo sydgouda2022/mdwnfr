@@ -1,7 +1,7 @@
 /** Versioned, local-first Egyptian lexicon installer. Integrity is not authentication. */
 export const DB_NAME='egyptian-lexicon-install-v1';
 const FORMAT='egyptian-lexicon-install-v1';
-const SOURCES=new Set(['TLA-LE19','AES-LATE-CURATED','TLA-LE19+AES-LATE-CURATED','RAMSES-WORD-MODEL-2023']);
+const SOURCES=new Set(['TLA-LE19','AES-LATE-CURATED','TLA-LE19+AES-LATE-CURATED','RAMSES-WORD-MODEL-2023','ORAEC']);
 const HASH=/^[0-9a-f]{64}$/;
 const hex=buffer=>Array.from(new Uint8Array(buffer),b=>b.toString(16).padStart(2,'0')).join('');
 const hash=async bytes=>hex(await crypto.subtle.digest('SHA-256',bytes));
@@ -26,7 +26,7 @@ export function validEgyptianWord(value){
 export function validateCatalog(payload){
  if(payload?.format!=='mdwnfr-predict-v1'||!payload.metadata||!Array.isArray(payload.entries)||!payload.entries.length)throw Error('Invalid Egyptian catalog');
  const meta=payload.metadata;
- if(meta.stage!=='Late Egyptian'||typeof meta.complete!=='boolean'||meta.spelling_records!==payload.entries.length)throw Error('Invalid Egyptian catalog metadata');
+ if(!['Late Egyptian','Multiple periods'].includes(meta.stage)||typeof meta.complete!=='boolean'||meta.spelling_records!==payload.entries.length)throw Error('Invalid Egyptian catalog metadata');
  const refs=new Set();
  for(const entry of payload.entries){
   if(!entry||typeof entry.ref!=='string'||!entry.ref||refs.has(entry.ref)||!validEgyptianWord(entry.signs))throw Error('Invalid or duplicate native spelling');
@@ -39,7 +39,7 @@ export function validateCatalog(payload){
  return payload;
 }
 export function validateManifest(m){
- if(m?.format!==FORMAT||m.language!=='egy'||m.stage!=='Late Egyptian'||typeof m.release!=='string'||!m.release||
+ if(m?.format!==FORMAT||m.language!=='egy'||!['Late Egyptian','Multiple periods'].includes(m.stage)||typeof m.release!=='string'||!m.release||
  !Number.isSafeInteger(m.bytes)||m.bytes<1||m.bytes>128*1024*1024||
  !Number.isSafeInteger(m.spelling_records)||m.spelling_records<1||
  !HASH.test(m.sha256)||typeof m.complete!=='boolean')throw Error('Invalid Egyptian release manifest');

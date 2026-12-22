@@ -1,0 +1,108 @@
+name: Lexicon research
+on:
+  push:
+    branches: [research/unified-lexicon]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: git clone --depth 1 https://github.com/oraec/text-analysis-data.git /tmp/oraec
+      - name: Locate existing vocabulary
+        run: |
+          git ls-files | grep -Ei 'lex|dict|vocab|suggest|word|predict|keyboard' || true
+      - name: Extract attested spellings
+        run: |
+          mkdir -p lexicon-output
+          python - <<'PY'
+          import pathlib, re, json, collections, unicodedata, subprocess
+          root = pathlib.Path('/tmp/oraec')
+          counts = collections.Counter()
+          credits = []
+          files = 0
+          for p in sorted(root.rglob('*.txt')):
+              raw = p.read_text(encoding='utf-8')
+              body, sep, meta = raw.partition('Source:')
+              if not sep or not re.search(r'cc-by-sa-4\.0|cc-by-4\.0|cc0', meta, re.I):
+                  continue
+              files += 1
+              credits.append({'file':str(p.relative_to(root)), 'credits':meta})
+              for token in body.split():
+                  token = unicodedata.normalize('NFC',token)
+                  if re.fullmatch(r'[\U00013000-\U0001342F\U00013430-\U00013455\uFE00-\uFE0F]+',token) and re.search(r'[\U00013000-\U0001342F]',token):
+                      counts[token] += 1
+          assert counts, 'No eligible words extracted'
+          out = pathlib.Path('lexicon-output')
+          report = {'source':'ORAEC','revision':subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=True).strip(),'files':files,'occurrences':sum(counts.values()),'unique_written_forms':len(counts),'net_contribution':len(counts),'cumulative_total':len(counts)}
+          (out/'report.json').write_text(json.dumps(report,indent=2))
+          (out/'words.json').write_text(json.dumps(counts,ensure_ascii=False))
+          (out/'credits.json').write_text(json.dumps(credits,ensure_ascii=False))
+          import hashlib
+          original = json.loads(pathlib.Path('web/lexicon/lexicon.json').read_text())
+          original['entries'] = [e for e in original['entries'] if e['source'] != 'ORAEC']
+          existing = {unicodedata.normalize('NFC', e['signs']) for e in original['entries']}
+          new = set(counts) - existing
+          for word in sorted(new):
+              original['entries'].append({'ref':'oraec:'+hashlib.sha256(word.encode()).hexdigest()[:24], 'signs':word,'source':'ORAEC','primary':True,'attestations':counts[word]})
+          report.update(original_unique=len(existing), overlap=len(existing & set(counts)), net_contribution=len(new), cumulative_total=len(existing | set(counts)))
+          original['metadata'].update(name='Unified Egyptian Lexicon',stage='Multiple periods',unique_native_surfaces=report['cumulative_total'],spelling_records=len(original['entries']),oraec_revision=report['revision'],oraec_new_forms=len(new))
+          (out/'lexicon.json').write_text(json.dumps(original,ensure_ascii=False))
+          (out/'report.json').write_text(json.dumps(report,indent=2))
+          print(json.dumps(report,indent=2))
+          PY
+      - name: Validate and stage application integration
+        run: |
+          python - <<'PY'
+          import json, pathlib, hashlib
+          p=pathlib.Path('web/vendor/hieroglyphic/lexicon_install.mjs')
+          s=p.read_text().replace("'RAMSES-WORD-MODEL-2023']);","'RAMSES-WORD-MODEL-2023','ORAEC']);").replace("meta.stage!=='Late Egyptian'","!['Late Egyptian','Multiple periods'].includes(meta.stage)").replace("m.stage!=='Late Egyptian'","!['Late Egyptian','Multiple periods'].includes(m.stage)")
+          p.write_text(s)
+          q=pathlib.Path('web/vendor/hieroglyphic/keyboard_search.mjs')
+          q.write_text(q.read_text().replace("'TLA-LE19+AES-LATE-CURATED']);","'TLA-LE19+AES-LATE-CURATED','ORAEC']);").replace("source:model?'RAMSES-CORPUS':'LATE'","source:model?'RAMSES-CORPUS':item.source==='ORAEC'?'ORAEC':'LATE'"))
+          PY
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import {validEgyptianWord,validateCatalog} from './web/vendor/hieroglyphic/lexicon_install.mjs';
+          const p=JSON.parse(fs.readFileSync('lexicon-output/lexicon.json'));
+          const rejected=p.entries.filter(e=>e.source==='ORAEC'&&!validEgyptianWord(e.signs));
+          p.entries=p.entries.filter(e=>e.source!=='ORAEC'||validEgyptianWord(e.signs));
+          for(const e of p.entries)if(e.source==='ORAEC')e.lexical_identity_verified=false;
+          p.metadata.spelling_records=p.entries.length;
+          p.metadata.unique_native_surfaces=new Set(p.entries.map(e=>e.signs)).size;
+          p.metadata.oraec_new_forms=p.entries.filter(e=>e.source==='ORAEC').length;
+          validateCatalog(p);
+          fs.writeFileSync('web/lexicon/lexicon.json',JSON.stringify(p));
+          console.log(JSON.stringify({rejected:rejected.length,unique:p.metadata.unique_native_surfaces,new:p.metadata.oraec_new_forms}));
+          JS
+          python - <<'PY'
+          import json,pathlib,hashlib
+          root=pathlib.Path('web/lexicon')
+          raw=(root/'lexicon.json').read_bytes()
+          p=json.loads(raw)
+          h=hashlib.sha256(raw).hexdigest()
+          m=json.loads((root/'manifest.json').read_text())
+          m.update(bytes=len(raw),sha256=h,release='unified-development-'+h[:16],stage='Multiple periods',spelling_records=len(p['entries']))
+          (root/'manifest.json').write_text(json.dumps(m,separators=(',',':'))+'\n')
+          lock=pathlib.Path('keyboard-lock.json')
+          j=json.loads(lock.read_text())
+          e=j['dependencies']['hieroglyphic-keyboard']
+          e.update(version=m['release'],lexicon_sha256=h,manifest_sha256=hashlib.sha256((root/'manifest.json').read_bytes()).hexdigest())
+          for name in e['api_git_blobs']:
+              b=(pathlib.Path('web/vendor/hieroglyphic')/name).read_bytes()
+              e['api_git_blobs'][name]=hashlib.sha1(b'blob '+str(len(b)).encode()+bytes([0])+b).hexdigest()
+          lock.write_text(json.dumps(j,indent=2)+'\n')
+          (root/'ORAEC-ATTRIBUTION.json').write_bytes(pathlib.Path('lexicon-output/credits.json').read_bytes())
+          PY
+          python tools/sync_keyboards.py --verify
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add web/lexicon web/vendor/hieroglyphic/lexicon_install.mjs web/vendor/hieroglyphic/keyboard_search.mjs keyboard-lock.json
+          git commit -m "Stage validated unified Egyptian lexicon"
+          git push
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oraec-lexicon
+          path: lexicon-output/
