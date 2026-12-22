@@ -29,7 +29,7 @@ jobs:
               credits.append({'file':str(p.relative_to(root)), 'credits':meta})
               for token in body.split():
                   token = unicodedata.normalize('NFC',token)
-                  if re.fullmatch(r'[\U00013000-\U0001342F\U00013430-\U00013455\U000FE00-\U000FE0F]+',token) and re.search(r'[\U00013000-\U0001342F]',token):
+                  if re.fullmatch(r'[\U00013000-\U0001342F\U00013430-\U00013455\uFE00-\uFE0F]+',token) and re.search(r'[\U00013000-\U0001342F]',token):
                       counts[token] += 1
           assert counts, 'No eligible words extracted'
           out = pathlib.Path('lexicon-output')
