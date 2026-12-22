@@ -11,6 +11,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: git clone --depth 1 https://github.com/oraec/text-analysis-data.git /tmp/oraec
+      - name: Locate existing vocabulary
+        run: |
+          git ls-files | grep -Ei 'lex|dict|vocab|suggest|word|predict|keyboard' || true
       - name: Extract attested spellings
         run: |
           mkdir -p lexicon-output
