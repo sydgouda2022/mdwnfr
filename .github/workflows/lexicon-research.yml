@@ -40,6 +40,16 @@ jobs:
           (out/'report.json').write_text(json.dumps(report,indent=2))
           (out/'words.json').write_text(json.dumps(counts,ensure_ascii=False))
           (out/'credits.json').write_text(json.dumps(credits,ensure_ascii=False))
+          import hashlib
+          original = json.loads(pathlib.Path('web/lexicon/lexicon.json').read_text())
+          existing = {unicodedata.normalize('NFC', e['signs']) for e in original['entries']}
+          new = set(counts) - existing
+          for word in sorted(new):
+              original['entries'].append({'ref':'oraec:'+hashlib.sha256(word.encode()).hexdigest()[:24], 'signs':word,'source':'ORAEC','primary':True,'attestations':counts[word]})
+          report.update(original_unique=len(existing), overlap=len(existing & set(counts)), net_contribution=len(new), cumulative_total=len(existing | set(counts)))
+          original['metadata'].update(name='Unified Egyptian Lexicon',stage='Multiple periods',unique_native_surfaces=report['cumulative_total'],spelling_records=len(original['entries']),oraec_revision=report['revision'],oraec_new_forms=len(new))
+          (out/'lexicon.json').write_text(json.dumps(original,ensure_ascii=False))
+          (out/'report.json').write_text(json.dumps(report,indent=2))
           print(json.dumps(report,indent=2))
           PY
       - uses: actions/upload-artifact@v4
