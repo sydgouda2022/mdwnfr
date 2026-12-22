@@ -10,7 +10,7 @@
       "lexicon_sha256": "e5a8dcab00e4de49c4d52f48fc0fcdb8d086528977aae2990b84af95ed37f815",
       "api_git_blobs": {
         "keyboard_api.mjs": "ec2286f72a891acd7c07ff4ad38a7d30337feba7",
-        "keyboard_search.mjs": "cc3604ba21e7d09d674c4e41576a0f38928ce567",
+        "keyboard_search.mjs": "be5d797a4a2d328f40bc9f04b192be0a48e5e64e",
         "keyboard_catalog.js": "96088c7fe134aedd3652b7ae4ba72331c3de33b9",
         "lexicon_install.mjs": "93bda3b5648c3891363c8a07b8283838f529618b",
         "THIRD_PARTY_NOTICES.md": "3ec5e2f79fa37fe39a66a51d4aba96ee04e602ae"

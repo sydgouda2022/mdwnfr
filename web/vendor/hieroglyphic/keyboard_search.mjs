@@ -5,7 +5,7 @@
  */
 import {validEgyptianWord} from './lexicon_install.mjs';
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
-const TEXT_SOURCES=new Set(['TLA-LE19','AES-LATE-CURATED','TLA-LE19+AES-LATE-CURATED']);
+const TEXT_SOURCES=new Set(['TLA-LE19','AES-LATE-CURATED','TLA-LE19+AES-LATE-CURATED','ORAEC']);
 const MODEL_SOURCE='RAMSES-WORD-MODEL-2023';
 export function keyboardKey(text,language='egy'){
  if(language!=='egy')throw new RangeError('This keyboard supports Egyptian Unicode only');
@@ -29,7 +29,7 @@ export function prepareKeyboardIndex(language,pack){
   const verified=!model&&item.lexical_identity_verified!==false&&
    typeof item.lemma==='string'&&!item.lemma.startsWith('unresolved:');
   return Object.freeze({text,key:text,id:item.ref,
-   source:model?'RAMSES-CORPUS':'LATE',sourceId:item.source,
+   source:model?'RAMSES-CORPUS':item.source==='ORAEC'?'ORAEC':'LATE',sourceId:item.source,
    sourceRef:item.ref,frequency:item.attestations,
    attested:!model,lexicalIdentityVerified:verified,
    lemma:typeof item.lemma==='string'?item.lemma:null});
