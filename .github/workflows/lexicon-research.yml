@@ -42,6 +42,7 @@ jobs:
           (out/'credits.json').write_text(json.dumps(credits,ensure_ascii=False))
           import hashlib
           original = json.loads(pathlib.Path('web/lexicon/lexicon.json').read_text())
+          original['entries'] = [e for e in original['entries'] if e['source'] != 'ORAEC']
           existing = {unicodedata.normalize('NFC', e['signs']) for e in original['entries']}
           new = set(counts) - existing
           for word in sorted(new):
@@ -59,6 +60,8 @@ jobs:
           p=pathlib.Path('web/vendor/hieroglyphic/lexicon_install.mjs')
           s=p.read_text().replace("'RAMSES-WORD-MODEL-2023']);","'RAMSES-WORD-MODEL-2023','ORAEC']);").replace("meta.stage!=='Late Egyptian'","!['Late Egyptian','Multiple periods'].includes(meta.stage)").replace("m.stage!=='Late Egyptian'","!['Late Egyptian','Multiple periods'].includes(m.stage)")
           p.write_text(s)
+          q=pathlib.Path('web/vendor/hieroglyphic/keyboard_search.mjs')
+          q.write_text(q.read_text().replace("'TLA-LE19+AES-LATE-CURATED']);","'TLA-LE19+AES-LATE-CURATED','ORAEC']);").replace("source:model?'RAMSES-CORPUS':'LATE'","source:model?'RAMSES-CORPUS':item.source==='ORAEC'?'ORAEC':'LATE'"))
           PY
           node --input-type=module <<'JS'
           import fs from 'node:fs';
@@ -96,7 +99,7 @@ jobs:
           python tools/sync_keyboards.py --verify
           git config user.name github-actions
           git config user.email github-actions@users.noreply.github.com
-          git add web/lexicon web/vendor/hieroglyphic/lexicon_install.mjs keyboard-lock.json
+          git add web/lexicon web/vendor/hieroglyphic/lexicon_install.mjs web/vendor/hieroglyphic/keyboard_search.mjs keyboard-lock.json
           git commit -m "Stage validated unified Egyptian lexicon"
           git push
       - uses: actions/upload-artifact@v4
